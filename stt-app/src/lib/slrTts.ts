@@ -78,7 +78,7 @@ export function stopSpeech(): void {
   notify('');
 }
 
-/** Read only a user-confirmed sentence; never read an AI draft automatically. */
+/** Call after confirmation or explicit opt-in to live rule-based speech. */
 export function speakSentence(sentence: string, onStatus?: (status: string) => void): void {
   if (typeof window === 'undefined' || !window.speechSynthesis) {
     onStatus?.('Thiết bị chưa hỗ trợ đọc câu.'); return;
@@ -88,7 +88,7 @@ export function speakSentence(sentence: string, onStatus?: (status: string) => v
   utterance.lang = 'vi-VN';
   const voice = window.speechSynthesis.getVoices().find(v => v.lang.toLowerCase().startsWith('vi'));
   if (voice) utterance.voice = voice;
-  utterance.onstart = () => onStatus?.('Đang đọc câu đã gửi…');
+  utterance.onstart = () => onStatus?.('Đang đọc…');
   utterance.onend = () => onStatus?.('');
   utterance.onerror = () => onStatus?.('Không đọc được câu trên thiết bị này.');
   window.speechSynthesis.speak(utterance);

@@ -118,6 +118,7 @@ export function HistoryDrawer({
           </button>
         </div>
 
+        <a href="/live" className="block px-5 py-3 font-semibold text-teal-800">Giao tiếp bằng ký hiệu →</a>
         {/* Top of drawer: + Hội thoại mới button */}
         <div className="p-4 border-b border-[#BAC5D0]">
           <button
