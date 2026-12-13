@@ -1,0 +1,27 @@
+/data/
+__pycache__/
+.ipynb_checkpoints/
+
+# Obsidian editor workspace & plugins
+.obsidian/
+
+# Local SLR demo outputs & recorded clips
+slr-app/MVP/outputs/
+slr-app/MVP/local_data/*.avi
+
+# Node / Electron build artifacts
+dist/
+.next/
+node_modules/
+
+# Local demo runtimes, private recordings and working notes
+/slr-m2/.local-demo/
+/slr-m2/outputs/local/
+/docs/management/
+/.mockup/
+/slr-app/MVP/deployment/slgcn_feature_trial/reference.rar
+*.tsbuildinfo
+.env.local
+
+
+/slr-m2/outputs/*.json
