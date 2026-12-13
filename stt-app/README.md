@@ -2,6 +2,8 @@
 
 Mở `/live` hoặc chọn **Hội thoại → Giao tiếp bằng ký hiệu**. Trang nhận kết quả M2 qua WebSocket. Lúc nghỉ, trang ghép câu bằng quy tắc cục bộ, giữ nguyên nhãn nếu chưa rõ và chỉ tự đọc khi người dùng bật. Trang này không ghi lịch sử. Trang `/` giữ chức năng soạn và lưu tin nhắn. Xem [cách chạy và kiểm tra](../reports/demo.html).
 
+Nếu trình duyệt thiếu giọng Việt, /api/live-voice dùng eSpeak NG (gói @echogarden/espeak-ng-emscripten, GPL-3.0) trên máy chủ ứng dụng. Chạy npm ci sau khi cập nhật nhánh.
+
 ## Hồ sơ cũ của mốc P1
 
 Ứng dụng nằm trong repository PBL6 hiện tại, dùng React/TypeScript/Tailwind CSS, Next.js/Node.js và Electron. Mốc này xây đường **nhập key tại máy → chọn một file → Deepgram `language=vi` → chữ cuối hoặc lỗi**. Chưa phải V1 hoàn chỉnh: thu micro Pi và triển khai Pi/kiosk thực tế còn ở các bước tiếp theo. V2/V3 chưa triển khai.

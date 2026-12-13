@@ -27,6 +27,52 @@ export default function Live() {
   const [speech, notify] = useState('');
   const [auto, enable] = useState(false);
   const voice = useRef(false);
+  const audio = useRef<AudioContext | null>(null);
+  const playing = useRef<AudioBufferSourceNode | null>(null);
+  const generation = useRef(0);
+
+  function silence() {
+    generation.current++;
+    playing.current?.stop();
+    playing.current = null;
+    stopSpeech();
+    notify('');
+  }
+
+  function unlock() {
+    if (window.AudioContext) {
+      audio.current ??= new AudioContext();
+      void audio.current.resume().catch(() => notify('Bấm Đọc lại để bật tiếng.'));
+    }
+  }
+
+  async function read(text: string) {
+    silence();
+    const id = generation.current;
+    if (window.speechSynthesis?.getVoices().some(v => v.lang.startsWith('vi'))) {
+      speakSentence(text, notify);
+      return;
+    }
+    try {
+      const ctx = audio.current;
+      if (!ctx) throw new Error();
+      notify('Đang tạo tiếng Việt…');
+      const res = await fetch('/api/live-voice', {method:'POST', headers:{'Content-Type':'text/plain'}, body:text});
+      if (!res.ok) throw new Error();
+      const pcm = new Int16Array(await res.arrayBuffer());
+      if (id !== generation.current) return;
+      if (ctx.state !== 'running') throw new Error();
+      const buffer = ctx.createBuffer(1, pcm.length, Number(res.headers.get('X-Sample-Rate')));
+      buffer.getChannelData(0).set(Float32Array.from(pcm, n => n / 32768));
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.onended = () => { if (id === generation.current) { playing.current = null; notify(''); } };
+      playing.current = source;
+      notify('Đang đọc…');
+      source.start();
+    } catch { if (id === generation.current) notify('Chưa phát được tiếng. Bấm Đọc lại.'); }
+  }
 
   useEffect(() => {
     let dead = false;
@@ -39,8 +85,7 @@ export default function Live() {
       seen.clear();
       show([]);
       finish(null);
-      stopSpeech();
-      notify('');
+      silence();
       warn('');
     }
     function closeTurn(u: SlrUtteranceRecord, audible: boolean) {
@@ -49,7 +94,7 @@ export default function Live() {
       const turn = renderTurn(u.segments);
       finish(turn);
       show(prev => prev.filter(g => g.utterance_id !== u.utterance_id));
-      if (audible && voice.current && turn.sentence) speakSentence(turn.sentence, notify);
+      if (audible && voice.current && turn.sentence) void read(turn.sentence);
     }
     function open() {
       const url = resolveSlrBaseUrl(loadSlrSettings().slrBaseUrl);
@@ -90,7 +135,7 @@ export default function Live() {
       };
     }
     open();
-    return () => { dead = true; clearTimeout(retry); socket?.close(); stopSpeech(); };
+    return () => { dead = true; clearTimeout(retry); socket?.close(); silence(); void audio.current?.close(); audio.current = null; };
   }, []);
 
   async function toggle() {
@@ -131,9 +176,9 @@ export default function Live() {
       <button className={btn} aria-pressed={auto} onClick={() => {
         voice.current = !auto;
         enable(!auto);
-        if (auto) { stopSpeech(); notify(''); }
+        if (auto) silence(); else unlock();
       }}>Tự đọc câu mới · {auto ? 'Bật' : 'Tắt'}</button>
-      <button className={btn} disabled={!last?.sentence} onClick={() => last?.sentence && speakSentence(last.sentence, notify)}>Đọc lại</button>
+      <button className={btn} disabled={!last?.sentence} onClick={() => { unlock(); if (last?.sentence) void read(last.sentence); }}>Đọc lại</button>
       <span role="status">{speech}</span>
     </footer>
   </main>;
