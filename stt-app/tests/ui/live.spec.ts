@@ -20,8 +20,11 @@ test('M2 video to visible sentence', async ({page, request}) => {
 test('continuous signing, speech consent, duplicate and unclear turns', async ({page}) => {
   await page.setViewportSize({width: 360, height: 740});
   await page.addInitScript(() => {
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {value: class {
+      constructor(public text:string) {}
+    }});
     Object.defineProperty(window, 'speechSynthesis', {value: {
-      getVoices: () => [], cancel() {}, speak(u: SpeechSynthesisUtterance) {
+      getVoices: () => [{lang:'vi-VN'}], cancel() {}, speak(u: SpeechSynthesisUtterance) {
         document.body.dataset.spoken = (document.body.dataset.spoken || '') + u.text;
       }
     }});
@@ -54,4 +57,26 @@ test('continuous signing, speech consent, duplicate and unclear turns', async ({
   await expect(page.getByText(/Chưa ghép/)).toBeVisible();
   await expect(page.locator('body')).toHaveAttribute('data-spoken','Anh muốn đi chợ.');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test('Vietnamese fallback produces audible samples and finishes playback', async ({page}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'speechSynthesis', {value: {getVoices:()=>[], cancel(){}}});
+  });
+  await page.routeWebSocket('**/ws/live', ws => {
+    ws.send(JSON.stringify({type:'snapshot',snapshot:{running:true,session_id:'s',utterances:[
+      {utterance_id:'1',segments:['Dài','Khăn quàng cổ'].map(label=>({raw:{top1_label:label}}))}
+    ]}}));
+  });
+  await page.goto('/live');
+  const response = page.waitForResponse(r => r.url().endsWith('/api/live-voice'));
+  await page.getByText('Đọc lại').click();
+  const result = await response;
+  expect(result.status()).toBe(200);
+  const bytes = await result.body();
+  expect(bytes.length).toBeGreaterThan(22050);
+  expect(bytes.some(x=>x!==0)).toBeTruthy();
+  await expect(page.getByText('Đang đọc…')).toBeVisible();
+  await expect(page.getByText('Đang đọc…')).toBeHidden();
+  await expect(page.getByText(/Chưa phát/)).toHaveCount(0);
 });
