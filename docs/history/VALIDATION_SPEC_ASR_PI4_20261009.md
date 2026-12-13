@@ -1,6 +1,6 @@
 # Kiểm tra bộ tài liệu lean
 
-Ngày 09/10/2026, phiên bản phạm vi 2.0. Kiểm tra [đặc tả](SPEC_ASR_PI4_RESEARCH_20261009.md), [kế hoạch](PLAN_DEMO_STT_7_BUOI.md), [ghi chú học tập](REVIEW_CONCEPTS_20261009.md), trang đặc tả cũ và [README](README.md). Đây là kiểm tra tài liệu, chưa phải thực nghiệm ASR.
+Ngày 09/10/2026, phiên bản phạm vi 2.0. Kiểm tra [đặc tả](../../SPEC_ASR_PI4_RESEARCH_20261009.md), [kế hoạch](../../PLAN_DEMO_STT_7_BUOI.md), [ghi chú học tập](REVIEW_CONCEPTS_20261009.md), trang đặc tả cũ và [README](../../README.md). Đây là kiểm tra tài liệu, chưa phải thực nghiệm ASR.
 
 ## Phạm vi được thống nhất
 

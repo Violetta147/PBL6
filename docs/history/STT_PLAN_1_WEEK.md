@@ -6,11 +6,11 @@ Updated 2026-11-08. The original target was Thursday, 2026-11-05. A replacement 
 
 Start with [the current session handoff](START_NEXT_CHAT_STT.md). The 1024 × 600 wireframe shows the confirmed microphone states. Use it as the reference for recording, stopping, reviewing the recognized text in the shared composer, and sending it to the conversation. The first successful send adds the conversation to History. Implementation, device tests, benchmarks, and purchases follow separate user requests.
 
-Use [the BOM](STT_BOM.md) for the confirmed purchase and pending hardware checks. The 7-inch NH2067 and its HDMI cable have been purchased and initially tested on Pi 4. The total project spending ceiling, test distance, exact board revision, and stand remain open. DSI is an optional later upgrade after HDMI and USB touch are stable.
+Use [the BOM](../../STT_BOM.md) for the confirmed purchase and pending hardware checks. The 7-inch NH2067 and its HDMI cable have been purchased and initially tested on Pi 4. The total project spending ceiling, test distance, exact board revision, and stand remain open. DSI is an optional later upgrade after HDMI and USB touch are stable.
 
 ## Product UI/UX decisions
 
-Two people share a screen and composer. PBL6 handles speech-to-text, text-to-speech, and Settings. Text can come from another project, including sign recognition. The user has deferred the details of TTS, with **Đọc to** and **Gửi** kept as separate actions; in V1 UI, sent message cards hide the Read button. Read [the UI/UX specification](STT_PRODUCT_UI_UX.md) for confirmed rules and open choices. The implementation milestones below cover STT.
+Two people share a screen and composer. PBL6 handles speech-to-text, text-to-speech, and Settings. Text can come from another project, including sign recognition. The user has deferred the details of TTS, with **Đọc to** and **Gửi** kept as separate actions; in V1 UI, sent message cards hide the Read button. Read [the UI/UX specification](../../STT_PRODUCT_UI_UX.md) for confirmed rules and open choices. The implementation milestones below cover STT.
 
 ## 1. Scope and dependencies
 
@@ -20,7 +20,7 @@ Recognize speech from a microphone and show the result in the shared application
 
 ==**Display integration order (2026-11-06): stabilize HDMI video and USB touch first, then consider DSI as an optional upgrade.**== Preserve the approved V1/V2/V3 order. Before any DSI switch, keep the working HDMI configuration, verify the exact Pi 4, OS, display, and cable combination, and repeat display, touch, on-screen input, and kiosk startup checks.
 
-**The tested HDMI and USB setup** uses NH2067, a micro-HDMI-to-HDMI cable, and one USB data cable for screen power and touch. The existing 5 V, 3 A adapter powers the Pi. Display output and touch response were confirmed by the user. Active resolution, swiping, touch accuracy, and kiosk behavior remain device acceptance checks. [BOM](STT_BOM.md) · [NH2067 guide](HUONG_DAN_NH2067_PI4.md)
+**The tested HDMI and USB setup** uses NH2067, a micro-HDMI-to-HDMI cable, and one USB data cable for screen power and touch. The existing 5 V, 3 A adapter powers the Pi. Display output and touch response were confirmed by the user. Active resolution, swiping, touch accuracy, and kiosk behavior remain device acceptance checks. [BOM](../../STT_BOM.md) · [NH2067 guide](../../HUONG_DAN_NH2067_PI4.md)
 
 Carry forward the longer-term target of allowing microphone capture during TTS playback. Revisit it after TTS design resumes. Test echo with an actual speaker before choosing acoustic echo cancellation (AEC). Headphone playback has been verified as an audio-output check.
 
@@ -40,7 +40,7 @@ The user confirms that Deepgram API access is ready. ==**The implementation must
 
 V1 Stage 1 and Stage 2 are complete (92/92 tests passing). Stage 3 completes the sliding History drawer, Settings modal, and cross-platform Web Audio microphone capture for both Windows desktop and Raspberry Pi OS Bookworm. All temporary test pages have been removed to keep the repo clean. Keep fixture tests and real API checks distinct. Include clean startup commands and trial instructions.
 
-The user confirmed on 2026-11-10 that batch processing is outside V1 acceptance. Research batches run against a manifest through experiment runners. Use known audio files in the existing P1 path for integration checks when needed. [Product UI scope](STT_PRODUCT_UI_UX.md#phương-án-đang-thảo-luận) · [Experiment inventory](experiments/inventory_20261102/README.md)
+The user confirmed on 2026-11-10 that batch processing is outside V1 acceptance. Research batches run against a manifest through experiment runners. Use known audio files in the existing P1 path for integration checks when needed. [Product UI scope](../../STT_PRODUCT_UI_UX.md#phương-án-đang-thảo-luận) · [Experiment inventory](../../experiments/inventory_20261102/README.md)
 
 ## Implementation checkpoint — V1-P1, 2026-11-07
 
@@ -134,6 +134,6 @@ Verify Vietnamese language support, service model, region, terms, and price for 
 | V2 | Stream audio while recording; display final transcript after Stop | Capture/send/receive do not block each other; Stop preserves the audio tail and final text. |
 | V3 | Show revisable interim text and committed final segments | Replacement, event ordering, duplicate prevention and late results pass tests. |
 
-For V1 verification, the user runs the tests on the Pi and the agent prepares instructions and analyzes the returned output. **Settings** has an adjustable maximum recording duration in seconds, with a default of **120 seconds** and a validated range of **5 to 300 seconds** (rejecting empty or out-of-range inputs with an inline prompt). For the duration series, the user sets 10, 30 and 60 seconds in turn, starts recording through the normal microphone control and lets it stop automatically. Record the actual captured duration, backend memory baseline and peak, including the upload stage. Use test timestamps from automatic Stop until the final text is visible in the composer. Keep any manual Stop timing case separate and restore the previous duration setting after the series. [Audio sizing and measurement rationale](reports/NGHIEN_CUU_AM_THANH_TAM_STT.md#số-tệp-tải-ghi-và-tốc-độ-nói)
+For V1 verification, the user runs the tests on the Pi and the agent prepares instructions and analyzes the returned output. **Settings** has an adjustable maximum recording duration in seconds, with a default of **120 seconds** and a validated range of **5 to 300 seconds** (rejecting empty or out-of-range inputs with an inline prompt). For the duration series, the user sets 10, 30 and 60 seconds in turn, starts recording through the normal microphone control and lets it stop automatically. Record the actual captured duration, backend memory baseline and peak, including the upload stage. Use test timestamps from automatic Stop until the final text is visible in the composer. Keep any manual Stop timing case separate and restore the previous duration setting after the series. [Audio sizing and measurement rationale](../../reports/NGHIEN_CUU_AM_THANH_TAM_STT.md#số-tệp-tải-ghi-và-tốc-độ-nói)
 
 ==**Complete V1 before V2, and V2 before V3.**== Experimental WER_ws, CER, timing, RTF and RAM remain research measurements. They do not add a product resource-management system. Do not use library adoption as evidence that a provider has better recognition quality. Compare the actual configurations on the same data.

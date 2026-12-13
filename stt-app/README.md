@@ -1,4 +1,8 @@
-# STT V1 — mốc P1: Settings và một file
+# PBL6 · Giao tiếp trực tiếp
+
+Mở `/live` hoặc chọn **Hội thoại → Giao tiếp bằng ký hiệu**. Trang nhận kết quả M2 qua WebSocket. Lúc nghỉ, trang ghép câu bằng quy tắc cục bộ, giữ nguyên nhãn nếu chưa rõ và chỉ tự đọc khi người dùng bật. Trang này không ghi lịch sử. Trang `/` giữ chức năng soạn và lưu tin nhắn. Xem [cách chạy và kiểm tra](../reports/demo.html).
+
+## Hồ sơ cũ của mốc P1
 
 Ứng dụng nằm trong repository PBL6 hiện tại, dùng React/TypeScript/Tailwind CSS, Next.js/Node.js và Electron. Mốc này xây đường **nhập key tại máy → chọn một file → Deepgram `language=vi` → chữ cuối hoặc lỗi**. Chưa phải V1 hoàn chỉnh: thu micro Pi và triển khai Pi/kiosk thực tế còn ở các bước tiếp theo. V2/V3 chưa triển khai.
 
@@ -53,7 +57,7 @@ Backend tests dùng thư mục tạm và transport mô phỏng, không gọi Dee
 
 ## Bước tiếp theo
 
-Sau khi duyệt luồng giao diện, hoàn thiện thu và dừng trên Pi cùng các kiểm thử tích hợp V1. Dùng đường một file hiện có khi cần kiểm tra Deepgram. Chạy batch thí nghiệm bằng bộ chạy riêng. Trước thao tác Pi phải có lệnh, nơi chạy và đầu ra cần gửi lại. N02 còn thiếu lượt đo so sánh theo cùng phạm vi thời gian. Hoàn thành N02 trước khi xếp hạng tốc độ hoặc chọn bộ nhận dạng chạy tại máy dựa trên tốc độ. [Tiêu chí V1](../STT_PLAN_1_WEEK.md#approved-version-order)
+Sau khi duyệt luồng giao diện, hoàn thiện thu và dừng trên Pi cùng các kiểm thử tích hợp V1. Dùng đường một file hiện có khi cần kiểm tra Deepgram. Chạy batch thí nghiệm bằng bộ chạy riêng. Trước thao tác Pi phải có lệnh, nơi chạy và đầu ra cần gửi lại. N02 còn thiếu lượt đo so sánh theo cùng phạm vi thời gian. Hoàn thành N02 trước khi xếp hạng tốc độ hoặc chọn bộ nhận dạng chạy tại máy dựa trên tốc độ. [Tiêu chí V1](../docs/history/STT_PLAN_1_WEEK.md#approved-version-order)
 
 ## Tài liệu API đã đối chiếu
 

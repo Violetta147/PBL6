@@ -6,7 +6,7 @@
 ---
 
 > [!IMPORTANT]
-> **BOM chính của dự án.** Phiếu bán hàng Điện tử Nguyễn Hiền lúc **17:25 ngày 07/11/2026** ghi **1 màn NH2067, 7 inch, 1024 × 600** và **1 cáp micro-HDMI sang HDMI**, tổng tiền hàng **1.165.000 VNĐ**. Người dùng đã thử kết nối với Pi 4 và xác nhận màn hoạt động, có nhận thao tác chạm. P1 mới có Settings, một file và Electron trên Windows. Capture Pi, batch và kiosk phần cứng chưa hoàn thành. Xem [bàn giao](START_NEXT_CHAT_STT.md) và [báo cáo P1](reports/stt_v1_p1_20261107/BAO_CAO.md).
+> **BOM chính của dự án.** Phiếu bán hàng Điện tử Nguyễn Hiền lúc **17:25 ngày 07/11/2026** ghi **1 màn NH2067, 7 inch, 1024 × 600** và **1 cáp micro-HDMI sang HDMI**, tổng tiền hàng **1.165.000 VNĐ**. Người dùng đã thử kết nối với Pi 4 và xác nhận màn hoạt động, có nhận thao tác chạm. P1 mới có Settings, một file và Electron trên Windows. Capture Pi, batch và kiosk phần cứng chưa hoàn thành. Xem [bàn giao](docs/history/START_NEXT_CHAT_STT.md) và [báo cáo P1](reports/stt_v1_p1_20261107/BAO_CAO.md).
 
 > **Giá đỡ là phụ kiện.** Hai người có thể cùng nhìn màn khi ngồi cạnh hoặc chếch nhau và xoay cả thiết bị để đổi hướng nhìn. Khi chọn kiểu lắp, đối chiếu kích thước, lỗ bắt vít và chỗ ra dây trên NH2067 thực tế. [Bản phác hội thoại 1024 × 600](reports/ui_ux_20261107/assets/wireframe-hoi-thoai-1024x600.pen)
 

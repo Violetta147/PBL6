@@ -2,7 +2,7 @@
 
 Phiên bản 2.0 — 09/10/2026. Một người phụ trách STT, bảy tuần, một buổi demo mỗi tuần. Phạm vi được rút gọn theo yêu cầu học tập, thử nghiệm và đánh giá.
 
-Đọc tài liệu này để biết mục tiêu/cách đo; làm theo [kế hoạch 7 buổi](PLAN_DEMO_STT_7_BUOI.md) để thực hiện. [Ghi chú khái niệm](REVIEW_CONCEPTS_20261009.md) giải thích các điểm dễ nhầm.
+Đọc tài liệu này để biết mục tiêu/cách đo; làm theo [kế hoạch 7 buổi](PLAN_DEMO_STT_7_BUOI.md) để thực hiện. [Ghi chú khái niệm](docs/history/REVIEW_CONCEPTS_20261009.md) giải thích các điểm dễ nhầm.
 
 ## 1. Mục tiêu cần giải quyết
 

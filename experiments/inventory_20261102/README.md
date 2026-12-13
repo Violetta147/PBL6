@@ -1,6 +1,6 @@
 # STT evidence inventory — 2026-11-02
 
-Use [the current work plan](../../STT_PLAN_1_WEEK.md) and [the single BOM](../../STT_BOM.md) for new work. ==This inventory did not run ASR, call APIs or deploy to the Pi.==
+Use [the current work plan](../../docs/history/STT_PLAN_1_WEEK.md) and [the single BOM](../../STT_BOM.md) for new work. ==This inventory did not run ASR, call APIs or deploy to the Pi.==
 
 ## Evidence files
 

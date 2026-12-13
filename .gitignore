@@ -14,3 +14,12 @@ dist/
 .next/
 node_modules/
 
+# Local demo runtimes, private recordings and working notes
+/slr-m2/.local-demo/
+/slr-m2/outputs/local/
+/docs/management/
+/.mockup/
+/slr-app/MVP/deployment/slgcn_feature_trial/reference.rar
+*.tsbuildinfo
+.env.local
+

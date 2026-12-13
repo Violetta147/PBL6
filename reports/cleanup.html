@@ -1,0 +1,20 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PBL6 · Sắp xếp kho mã</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f6f4;color:#183335;font:17px/1.6 system-ui;margin:0}main{max-width:940px;padding:4vw;margin:auto}header{background:#0d383a;color:white;padding:clamp(20px,4vw,46px);border-radius:24px}header a,header small{color:#91efcf}small{font-weight:700;letter-spacing:.07em}h1,h2{line-height:1.17;letter-spacing:-.035em}h1{font-size:clamp(32px,5vw,54px);margin:.5em 0}section,details{background:white;padding:clamp(16px,3vw,30px);border:1px solid #d8e3df;border-radius:18px;margin:18px 0}summary{cursor:pointer;font-weight:700}h2{margin:0 0 16px}a,b{color:#00665c}li{margin:.65em 0}pre{padding:16px;background:#112f36;color:#ddfff4;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}code{overflow-wrap:anywhere}button,select,input{font:inherit;background:white;padding:10px;border:1px solid #91a9a3;border-radius:9px;max-width:100%}button{background:#00665c;color:white;cursor:pointer;margin:6px 0}label{display:grid;gap:4px}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:14px}output{display:block;margin:10px 0;font-weight:bold}.note{border-left:5px solid #db9d33;padding-left:15px}p:last-child{margin-bottom:0}@media print{body{background:white}section{break-inside:avoid}}</style><main>
+<header><small>PBL6　/　14.12.2026　/　01</small><h1>Mở kho mã, bắt đầu từ đâu?</h1>
+<p>Nhánh <code>codex/pbl6-live-demo</code> bắt đầu từ <code>4288d643</code> của Minh trên <code>latency-optimization</code>. Nhánh chính và nhánh của Minh giữ nguyên.</p>
+<a href="demo.html">Mở hướng dẫn chạy demo →</a></header>
+<section><h2>Ba nơi cần biết</h2>
+<p><b>1　Nhận dạng</b> · <code>slr-m2/deployment/m2/</code> xử lý camera và trả các nhãn ký hiệu. Mã trên Pi và máy chạy Vision cần cùng phiên bản.</p>
+<p><b>2　Giao tiếp</b> · <code>stt-app/app/live/</code> hiện chữ và đọc câu. <code>stt-app/src/lib/liveSentence.ts</code> chứa quy tắc ghép câu. Trang hội thoại cũ vẫn ở <code>/</code>.</p>
+<p><b>3　Bằng chứng</b> · <code>experiments/</code> giữ kết quả nghiên cứu. <code>stt-app/tests/</code> và các tệp <code>test_m2*.py</code> kiểm tra ứng dụng và máy nhận dạng.</p></section>
+<section><h2>Đã dọn những gì?</h2>
+<p>README trước đây mở đầu bằng kế hoạch nghiên cứu kính thông minh và hạn tháng 11. Phần đầu giờ dẫn thẳng tới demo. Mình chuyển năm tài liệu cũ vào <code>docs/history/</code> và chỉnh liên kết tương đối trong tài liệu liên quan.</p>
+<ul><li>Hai kế hoạch và bàn giao ngắn hạn <code>STT_PLAN_1_WEEK.md</code>, <code>STT_SHIFT_HANDOFF.md</code></li><li>Ghi chú tiếp tục <code>START_NEXT_CHAT_STT.md</code></li><li>Hai tài liệu đối chiếu <code>REVIEW_CONCEPTS_20261009.md</code>, <code>VALIDATION_SPEC_ASR_PI4_20261009.md</code></li></ul>
+<p>Git bỏ qua môi trường thử, thư mục kết quả cục bộ mới, bản phác thảo, dashboard cá nhân và tệp nén tham chiếu. Mình giữ dữ liệu cũ để nhóm còn đối chiếu. Các thay đổi riêng đang làm trên máy nằm ngoài các commit này.</p>
+<p>Bài kiểm tra Electron từng tìm bản web trong <code>resources/app/.next</code>. Mình đối chiếu với trình khởi động và sửa để kiểm tra máy chủ, mã bản dựng, phần xử lý và tệp tĩnh ở <code>resources/server/standalone</code>.</p></section>
+<section><h2>Cách đối chiếu</h2><pre>git fetch origin
+git diff --stat 4288d643 origin/codex/pbl6-live-demo
+git diff --name-status -M 4288d643 origin/codex/pbl6-live-demo
+git diff 4288d643 origin/codex/pbl6-live-demo -- slr-m2/models slr-m2/preprocessing slr-m2/deployment/m2/pipeline.py slr-app/MVP/deployment</pre>
+<p>Lệnh cuối dự kiến không in thay đổi. Nhóm có thể xem lại từng tài liệu ở mốc cũ bằng <code>git show 4288d643:STT_PLAN_1_WEEK.md</code>.</p></section></main></html>

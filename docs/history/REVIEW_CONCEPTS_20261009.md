@@ -1,6 +1,6 @@
 # Ghi chú ASR để làm đề tài lean
 
-Bản rút gọn — 09/10/2026. Đây là tài liệu học để tra khi thực hành, không phải danh sách chức năng phải xây. Phạm vi thực hiện theo [đặc tả lean](SPEC_ASR_PI4_RESEARCH_20261009.md) và [kế hoạch 7 buổi](PLAN_DEMO_STT_7_BUOI.md).
+Bản rút gọn — 09/10/2026. Đây là tài liệu học để tra khi thực hành, không phải danh sách chức năng phải xây. Phạm vi thực hiện theo [đặc tả lean](../../SPEC_ASR_PI4_RESEARCH_20261009.md) và [kế hoạch 7 buổi](../../PLAN_DEMO_STT_7_BUOI.md).
 
 ## 1. STT, ASR và baseline
 

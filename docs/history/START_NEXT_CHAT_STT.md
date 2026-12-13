@@ -16,13 +16,13 @@ Cập nhật 08/11/2026. Dự án giữ tại `C:\Users\LAPTOP T&T\VIOLETTA\Docu
 
 **Bản phác V1 đặt nút mic ngay bên trái Gửi.** Các khung dừng thu, chờ nhận dạng và báo lỗi dùng chung vị trí nút. Dùng bản phác làm tham chiếu khi triển khai.
 
-**Bấm Gửi khi đang thu** sẽ dừng mic, đợi chữ rồi gửi toàn bộ bản nháp đã ghép. Bấm **Gửi** khi đang chờ thì đợi cùng lượt nhận dạng. Nếu nhận dạng lỗi, bỏ yêu cầu gửi và giữ bản nháp. [Khảo sát và quyết định V1](reports/NGHIEN_CUU_GUI_KHI_DANG_THU.md)
+**Bấm Gửi khi đang thu** sẽ dừng mic, đợi chữ rồi gửi toàn bộ bản nháp đã ghép. Bấm **Gửi** khi đang chờ thì đợi cùng lượt nhận dạng. Nếu nhận dạng lỗi, bỏ yêu cầu gửi và giữ bản nháp. [Khảo sát và quyết định V1](../../reports/NGHIEN_CUU_GUI_KHI_DANG_THU.md)
 
-1. [AGENTS.md](AGENTS.md). Đọc quy tắc làm việc, kiểm thử và commit. Kiểm tra Git status trước khi sửa.
-2. [STT_PRODUCT_UI_UX.md](STT_PRODUCT_UI_UX.md). Đọc mục 1–3 để nắm phạm vi, cách dùng vùng soạn, luồng mic và các quy tắc Lịch sử đã chốt. Dùng mục 5–6 để duyệt kịch bản phiên mới.
-3. [Bản phác Pencil 1024 × 600](reports/ui_ux_20261107/assets/wireframe-hoi-thoai-1024x600.pen). Xem ba khung Trao đổi, Mở lịch sử và Bàn phím mở. Đối chiếu vùng soạn, mic, nút Gửi và chỗ đọc tin khi bàn phím hiện.
-4. [STT_BOM.md](STT_BOM.md) và [HUONG_DAN_NH2067_PI4.md](HUONG_DAN_NH2067_PI4.md). Đọc cấu hình màn đã dùng và mục kết quả thử để tách bằng chứng thực tế khỏi phụ kiện và phép thử còn chờ.
-5. [STT_SHIFT_HANDOFF.md](STT_SHIFT_HANDOFF.md) và [báo cáo P1](reports/stt_v1_p1_20261107/BAO_CAO.md). Đọc phần `Implementation checkpoint` và mục 3 của báo cáo khi cần xác nhận phạm vi phần mềm, kiểm thử trên Windows hoặc kết quả dùng thử một file.
+1. [AGENTS.md](../../AGENTS.md). Đọc quy tắc làm việc, kiểm thử và commit. Kiểm tra Git status trước khi sửa.
+2. [STT_PRODUCT_UI_UX.md](../../STT_PRODUCT_UI_UX.md). Đọc mục 1–3 để nắm phạm vi, cách dùng vùng soạn, luồng mic và các quy tắc Lịch sử đã chốt. Dùng mục 5–6 để duyệt kịch bản phiên mới.
+3. [Bản phác Pencil 1024 × 600](../../reports/ui_ux_20261107/assets/wireframe-hoi-thoai-1024x600.pen). Xem ba khung Trao đổi, Mở lịch sử và Bàn phím mở. Đối chiếu vùng soạn, mic, nút Gửi và chỗ đọc tin khi bàn phím hiện.
+4. [STT_BOM.md](../../STT_BOM.md) và [HUONG_DAN_NH2067_PI4.md](../../HUONG_DAN_NH2067_PI4.md). Đọc cấu hình màn đã dùng và mục kết quả thử để tách bằng chứng thực tế khỏi phụ kiện và phép thử còn chờ.
+5. [STT_SHIFT_HANDOFF.md](STT_SHIFT_HANDOFF.md) và [báo cáo P1](../../reports/stt_v1_p1_20261107/BAO_CAO.md). Đọc phần `Implementation checkpoint` và mục 3 của báo cáo khi cần xác nhận phạm vi phần mềm, kiểm thử trên Windows hoặc kết quả dùng thử một file.
 
 Dùng bàn giao và bằng chứng trong repo để tiếp tục. Chỉ tra một đoạn chat cũ khi cần làm rõ một quyết định cụ thể. Đọc `STT_SYSTEM_SPEC.md`, `STT_PLAN_1_WEEK.md`, `stt-app/README.md` và `experiments/inventory_20261102/README.md` khi quay lại triển khai hoặc đánh giá STT.
 
@@ -48,16 +48,16 @@ Dependencies và build đã có trên máy. Ứng dụng có thể vẫn đang c
 
 ## 3. Quyết định thiết kế đã chốt
 
-- **Phạm vi.** Hai người dùng chung một màn hình và một vùng soạn. Ai cũng có thể nhập. Người dùng tự chọn cách đặt, cầm hoặc xoay thiết bị để xem, tương tự khi đưa màn hình điện thoại cho người khác đọc. Giá đỡ là phụ kiện. PBL6 phụ trách STT, TTS và Settings. Chữ để đọc có thể đến từ luồng khác, kể cả dự án nhận dạng ký hiệu. Phần nhận dạng ký hiệu và camera phục vụ nhận dạng nằm ngoài luồng STT đang duyệt. [Khảo sát vùng soạn và tình huống dùng một màn hình](reports/NGHIEN_CUU_COMPOSER_ANTIGRAVITY.md)
+- **Phạm vi.** Hai người dùng chung một màn hình và một vùng soạn. Ai cũng có thể nhập. Người dùng tự chọn cách đặt, cầm hoặc xoay thiết bị để xem, tương tự khi đưa màn hình điện thoại cho người khác đọc. Giá đỡ là phụ kiện. PBL6 phụ trách STT, TTS và Settings. Chữ để đọc có thể đến từ luồng khác, kể cả dự án nhận dạng ký hiệu. Phần nhận dạng ký hiệu và camera phục vụ nhận dạng nằm ngoài luồng STT đang duyệt. [Khảo sát vùng soạn và tình huống dùng một màn hình](../../reports/NGHIEN_CUU_COMPOSER_ANTIGRAVITY.md)
 - **Thu, sửa và gửi.** Chạm mic một lần để bắt đầu thu, chạm lần nữa để dừng. Trong lúc nhận dạng, giao diện hiện vòng chờ. Chữ nhận được vào vùng soạn để đọc lại và sửa. Người dùng cũng có thể gõ trực tiếp. Chỉ mở bàn phím ảo khi chạm vùng soạn, dùng Backspace trên bàn phím để xóa chữ. Bấm **Gửi** mới đưa câu vào hội thoại.
 - **Lịch sử.** Mở ứng dụng vào hội thoại mới. Trong Lịch sử có nút **+ Hội thoại mới**. Hội thoại được lưu từ lần gửi thành công đầu tiên và mở lại được sau khi tắt ứng dụng. Người dùng có thể soạn và gửi tiếp trong hội thoại đã mở lại. Sắp theo thời điểm gửi thành công tin gần nhất, theo quy tắc **Last updated** của DeepSeek Harness. Xem lại, đổi tên và đọc to giữ nguyên vị trí. Trong **Settings**, mục **Xóa lịch sử** cho chọn hội thoại, rồi bấm **Delete** để xóa ngay các mục đã chọn.
-- **TTS.** **Đọc to** và **Gửi** là hai thao tác riêng. Vị trí nút, phần chữ được đọc và giải pháp tạo giọng đang tạm hoãn. Giao diện Codex là tham chiếu, còn TTS của PBL6 phải hoạt động độc lập với gói đăng ký ChatGPT. [Khảo sát Đọc to](reports/NGHIEN_CUU_DOC_TO_CAC_HARNESS.md)
+- **TTS.** **Đọc to** và **Gửi** là hai thao tác riêng. Vị trí nút, phần chữ được đọc và giải pháp tạo giọng đang tạm hoãn. Giao diện Codex là tham chiếu, còn TTS của PBL6 phải hoạt động độc lập với gói đăng ký ChatGPT. [Khảo sát Đọc to](../../reports/NGHIEN_CUU_DOC_TO_CAC_HARNESS.md)
 
 **Tên và cách đổi tên hội thoại.** Dùng tin đầu tiên được gửi thành công để tạo tên theo LearnHarness, rút gọn câu dài ở ranh giới từ. Chạm tiêu đề của hội thoại đang mở để sửa tên tại chỗ. Khi dùng chuột, nhấn chuột phải vào mục trong **Lịch sử** rồi chọn **Đổi tên**. ID hội thoại tách với tên hiển thị.
 
-**Bản nháp.** V1 giữ chữ chưa gửi trong vùng soạn của hội thoại đang mở theo LearnHarness. Chuyển hội thoại hoặc đóng ứng dụng sẽ bỏ bản nháp. Nếu gửi lỗi khi hội thoại vẫn mở, ứng dụng giữ chữ để sửa hoặc thử gửi lại. [Khảo sát cách giữ bản nháp](reports/NGHIEN_CUU_BAN_NHAP_HOI_THOAI.md)
+**Bản nháp.** V1 giữ chữ chưa gửi trong vùng soạn của hội thoại đang mở theo LearnHarness. Chuyển hội thoại hoặc đóng ứng dụng sẽ bỏ bản nháp. Nếu gửi lỗi khi hội thoại vẫn mở, ứng dụng giữ chữ để sửa hoặc thử gửi lại. [Khảo sát cách giữ bản nháp](../../reports/NGHIEN_CUU_BAN_NHAP_HOI_THOAI.md)
 
-**Còn để duyệt.** Màu sắc, các mục Settings còn lại, cách xử lý audio thô, tệp tạm và định dạng lưu. Phần nghiên cứu Codex, LearnHarness và DeepSeek Harness dùng để tham khảo hành vi. Cordis và kiến trúc plugin vẫn là chủ đề thảo luận. Chỉ đọc [bản so sánh Cordis](comparision_everything_is_a_plugin.md) và [ghi chú Everything is a Plugin](everything_is_a_plugin_cordis.md) khi quay lại câu hỏi kiến trúc.
+**Còn để duyệt.** Màu sắc, các mục Settings còn lại, cách xử lý audio thô, tệp tạm và định dạng lưu. Phần nghiên cứu Codex, LearnHarness và DeepSeek Harness dùng để tham khảo hành vi. Cordis và kiến trúc plugin vẫn là chủ đề thảo luận. Chỉ đọc [bản so sánh Cordis](../../comparision_everything_is_a_plugin.md) và [ghi chú Everything is a Plugin](../../everything_is_a_plugin_cordis.md) khi quay lại câu hỏi kiến trúc.
 
 ## 4. Phần cứng đã thử và việc để sau
 
@@ -65,7 +65,7 @@ Dependencies và build đã có trên máy. Ứng dụng có thể vẫn đang c
 
 Màn đã lên hình và nhận chạm với Pi 4. HDMI truyền hình ảnh. Một dây USB dữ liệu nối từ Pi đến cổng Touch đã thử mang cả nguồn và dữ liệu chạm. Pi dùng adapter **5 V – 3 A** sẵn có. Bo thực tế có hai cổng Touch, mã bo vẫn cần xác minh. Đầu ra tai nghe 3,5 mm đã thử nghe được. Mic tích hợp trên webcam Aioneus đã thử thu âm, chất lượng nhận dạng ở khoảng cách sử dụng còn cần đo.
 
-Giữ ưu tiên HDMI và USB touch cho tích hợp đầu tiên. Bài thử vuốt trong Chromium được tạm hoãn. Độ phân giải đang dùng, vị trí chạm, bàn phím tiếng Việt và kiosk trên Pi vẫn cần kiểm tra. Loa ngoài, hub có nguồn và DSI là các hạng mục xem xét khi có nhu cầu thực tế. Bài thử RealVNC chờ ở [kế hoạch riêng](reports/KE_HOACH_THU_AM_THANH_REALVNC.md).
+Giữ ưu tiên HDMI và USB touch cho tích hợp đầu tiên. Bài thử vuốt trong Chromium được tạm hoãn. Độ phân giải đang dùng, vị trí chạm, bàn phím tiếng Việt và kiosk trên Pi vẫn cần kiểm tra. Loa ngoài, hub có nguồn và DSI là các hạng mục xem xét khi có nhu cầu thực tế. Bài thử RealVNC chờ ở [kế hoạch riêng](../../reports/KE_HOACH_THU_AM_THANH_REALVNC.md).
 
 ## 5. Việc tiếp theo và thứ tự triển khai hiện có
 

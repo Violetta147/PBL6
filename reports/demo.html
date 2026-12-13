@@ -1,0 +1,84 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PBL6 · Buổi thử ký hiệu</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f6f4;color:#183335;font:17px/1.6 system-ui;margin:0}main{max-width:940px;padding:4vw;margin:auto}header{background:#0d383a;color:white;padding:clamp(20px,4vw,46px);border-radius:24px}header a,header small{color:#91efcf}small{font-weight:700;letter-spacing:.07em}h1,h2{line-height:1.17;letter-spacing:-.035em}h1{font-size:clamp(32px,5vw,54px);margin:.5em 0}section,details{background:white;padding:clamp(16px,3vw,30px);border:1px solid #d8e3df;border-radius:18px;margin:18px 0}summary{cursor:pointer;font-weight:700}h2{margin:0 0 16px}a,b{color:#00665c}li{margin:.65em 0}pre{padding:16px;background:#112f36;color:#ddfff4;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}code{overflow-wrap:anywhere}button,select,input{font:inherit;background:white;padding:10px;border:1px solid #91a9a3;border-radius:9px;max-width:100%}button{background:#00665c;color:white;cursor:pointer;margin:6px 0}label{display:grid;gap:4px}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:14px}output{display:block;margin:10px 0;font-weight:bold}.note{border-left:5px solid #db9d33;padding-left:15px}p:last-child{margin-bottom:0}@media print{body{background:white}section{break-inside:avoid}}</style><main>
+<header><small>PBL6　/　14.12.2026　/　02</small><h1>Ký một câu, để máy đọc</h1>
+<p>Mục tiêu cho buổi IoT ngày 21/12 là để người ký đứng trước camera, nghỉ tay khi hết câu và người đối diện đọc hoặc nghe kết quả. Khoa đề xuất ưu tiên luồng này. Camera xoay vẫn là ý tưởng.</p>
+<a href="http://127.0.0.1:3100/live">Mở màn hình giao tiếp trên máy này →</a></header>
+<section><h2>Thử trong một phút</h2>
+<ol><li>Đưa vai và hai tay vào khung hình. Mở <b>/live</b> trên thiết bị muốn dùng. Bật <b>Tự đọc câu mới</b> trên một máy có giọng Việt. Bấm <b>Bắt đầu ký</b> một lần.</li>
+<li>Thử hai ký hiệu <b>Dài → Khăn quàng cổ</b>. Hạ hai tay, giữ trong khung và nghỉ ít nhất 4 giây. Khi máy nhận đủ và chắc, màn hình hiện <b>Khăn quàng cổ dài.</b></li>
+<li>Ký câu tiếp theo. Nếu nhận sai, ký lại. Bấm <b>Đọc lại</b> nếu trình duyệt chặn phát tự động. Chọn <b>Hội thoại</b> để gõ câu bất kỳ hoặc dùng mic khi đã cấu hình. Trang trực tiếp không ghi vào lịch sử trò chuyện.</li></ol>
+<p class="note">Mẫu trên đến từ video có sẵn. Nhóm chưa duyệt bộ từ trình diễn. Quy tắc cục bộ chỉ ghép được một số cấu trúc. Nhãn chưa chắc hoặc ngoài mẫu được hiện để kiểm tra và không tự phát tiếng. Nhận sai với độ tin cậy cao vẫn có thể làm sai câu.</p></section>
+<section><h2>Ai dùng phần nào?</h2><p><b>Người khó hoặc không thể nói</b> có thể ký hoặc gõ để máy đọc. Không yêu cầu ra lệnh bằng giọng nói.</p>
+<p><b>Người điếc hoặc nghe kém</b> có thể nhìn chữ lớn và trạng thái bằng chữ. Người đối diện có thể gõ phản hồi trong Hội thoại. Người khó cả nghe lẫn nói có thể dùng chữ theo cả hai chiều nếu phù hợp với họ.</p>
+<p><b>Người khó vận động tay</b> có thể gặp khó với tư thế nghỉ. Khi đó hãy thử nhập chữ hoặc mic nếu người dùng nói được. Không mặc định ai cũng dùng được cùng một phương thức.</p></section>
+<details><summary>Cách chạy trên laptop Windows · ba cửa sổ PowerShell</summary>
+<p>Mỗi cửa sổ bắt đầu từ thư mục gốc của bản mã. Dùng Node 22.12 trở lên và uv. Lần đầu cần tải gói. Môi trường thử dùng MediaPipe 0.10.21 vì bản 0.10.14 mà repo ghi không có trên nguồn gói đã thử. Giữ nguyên cấu hình và trọng số gốc.</p>
+<pre>cd slr-m2
+uv venv --python 3.11 .local-demo/venv
+uv pip install -q --python .local-demo/venv/Scripts/python.exe mediapipe==0.10.21 opencv-contrib-python==4.11.0.86 numpy==1.26.4 pytest==8.4.2 torch==2.5.1 onnxruntime fastapi==0.115.6 uvicorn==0.34.0 httpx==0.28.1 websockets==14.2 python-multipart
+.local-demo/venv/Scripts/python.exe -m deployment.m2.vision_backend --host 127.0.0.1 --port 8767 --no-fallback-classifier</pre>
+<pre>cd slr-m2
+$env:OMP_NUM_THREADS='1'
+$env:OPENBLAS_NUM_THREADS='1'
+.local-demo/venv/Scripts/python.exe -m deployment.m2.server --host 127.0.0.1 --port 8765 --inference-mode pi-split --vision-backend-url http://127.0.0.1:8767 --fallback-threshold 0 --pose-transport websocket --measure-pose</pre>
+<pre>cd stt-app
+npm.cmd ci
+npm.cmd run build
+npm.cmd start</pre>
+<p>Trên máy đã cài sẵn, bỏ qua hai lệnh uv và npm ci. Chạy lại build khi đổi mã. Nếu hiện “Đang kết nối lại”, kiểm tra <a href="http://127.0.0.1:8765/api/health">máy nhận dạng</a> và địa chỉ đã đặt ở Cài đặt. Nếu treo camera, đóng ứng dụng khác đang dùng camera và kiểm tra số camera.</p>
+<p><b>Pi và điện thoại</b> · Dùng <a href="../docs/M2_POSE_BENCHMARK.md">hướng dẫn M2</a> cho Vision trên laptop và M2 trên Pi. Trên Pi dùng npm run start:lan thay npm start. Mở http://IP-CỦA-PI:3100/live từ điện thoại cùng mạng riêng, thay IP bằng địa chỉ thật. Cổng 8765 cũng phải truy cập được. Chỉ dùng mạng riêng tin cậy vì giao diện có thể điều khiển phiên và máy chủ có lịch sử. Điện thoại đang nghe phiên thì không cần bấm bắt đầu lần nữa.</p></details>
+<section><h2>Có cần đặt hàng ngay?</h2><p><b>Chưa cần mua cho luồng chính.</b> Giữ webcam cố định. Thử giọng Việt trên thiết bị sẵn có và mang tai nghe 3,5 mm để kiểm tra âm thanh. Phát trên điện thoại còn cần thử với máy thật.</p>
+<p>Hai loa 3525 và amply đang tạm dừng vì nhóm cân nhắc dùng điện thoại. Gá FPV, vít, MG90S, cảm biến và LCD không cần cho lượt thử trên. Chưa có bằng chứng về ren đáy, tải thực tế hoặc độ vừa của webcam. SG90 yếu mới là lo ngại. Chưa chốt mua hay triển khai bám người.</p></section><section><h2>Đã thử đến đâu?</h2>
+<p><b>Chrome trên laptop</b> · Video 9,2 giây qua M2 và Vision trên cùng máy trả “Dài · Khăn quàng cổ”. Trang /live hiện “Khăn quàng cổ dài.” khi video kết thúc. Video ghép hai lượt có thêm 5 giây giữ tư thế nghỉ mỗi lượt tự chốt được hai lần. Đường đọc tệp xử lý từng khung nên lượt ghép mất 90,31 giây khi máy còn chạy việc khác.</p>
+<p><b>Mô phỏng webcam bằng cùng clip</b> · Lần đầu thiếu ký hiệu thứ hai. Sau khi tắt hai máy chủ thừa và giới hạn luồng tính toán, ba lần tiếp theo đều đủ hai nhãn, tự chốt sau 12,31 / 12,95 / 12,25 giây tính từ đầu lượt, gồm thời gian ký và nghỉ. Tốc độ thu tại lúc chốt là 20,6 / 20,3 / 19,3 hình mỗi giây. Chưa xác định riêng tác động của từng thay đổi.</p>
+<p><b>Kiểm tra phần mềm</b> · Build web đạt, 144 kiểm tra ứng dụng và 33 kiểm tra M2 đạt. Hai bài Chrome kiểm tra video đến câu và các tình huống mô phỏng ở chiều rộng 360 px, gồm chặn đọc lặp và câu chưa rõ. Bài kiểm tra âm thanh dùng giọng giả lập. Bài đóng gói kiểm tra cấu trúc bản Windows sẵn có. Hãy dùng bản web mới cho lượt thử này.</p>
+<p class="note">Windows trên máy thử chỉ liệt kê giọng tiếng Anh. Trước khi trình diễn, bấm Đọc lại để nghe thử trên thiết bị định dùng. Nếu phát âm sai, tắt tự đọc và thử trình duyệt có giọng Việt trên điện thoại. Chưa đo với người ký thật, Pi, loa điện thoại hay độ trễ tới khi nghe được tiếng. Chưa thể dùng kết quả của một clip để công bố độ chính xác hoặc độ mượt khi dùng thực tế.</p>
+<details><summary>Chạy lại phép đo</summary><p>Giữ Vision ở cổng 8767. Dùng một cửa sổ mới từ gốc repo cho phép thử camera mô phỏng.</p><pre>cd slr-m2
+$env:OMP_NUM_THREADS='1'
+$env:OPENBLAS_NUM_THREADS='1'
+.local-demo/venv/Scripts/python.exe -X utf8 -m deployment.m2.check_live_replay</pre><p>Để kiểm tra Chrome, dùng máy chủ M2 thử riêng, đang rảnh ở cổng 8765 trên cùng laptop, không dùng phiên của người khác. Chạy sau khi build.</p><pre>cd stt-app
+$env:PBL6_REPLAY_URL='http://127.0.0.1:8765'
+npm.cmd run test:ui -- live.spec.ts</pre></details></section><section><h2>Phiếu thử tại lớp</h2>
+<p>Đây là các ca đề xuất. Mỗi người thử hai lần mỗi ca nếu có thời gian. Trước khi ký, thống nhất ý định với người ký. Để người nghe nhắc lại câu nghe được rồi mới cho xem màn hình. Không lưu tên hoặc video vào phiếu.</p>
+<form id="trial">
+<label>Mã người ký<input name="signer" required placeholder="P01"></label>
+<label>Nguồn<select name="source"><option>Camera thật</option><option>Phát lại</option><option>Chỉ thử tạo câu</option></select></label>
+<label>Ca thử<select name="caseId" id="caseId"><option>Dài · Khăn quàng cổ</option><option>Mẹ · Uống · Sữa</option><option>Anh · Uống · Sữa</option><option>Em · Không cần · Nước</option><option>Chị · Muốn · Đi · Chợ</option><option>Cần · Giúp đỡ</option><option>Đứng yên, không ký</option><option>Hai câu liên tiếp có nghỉ</option><option>Ngắt mạng rồi nối lại</option><option>Nhãn chưa chắc</option></select></label>
+<label>Kết quả mong đợi<input required name="target" id="target" value="Khăn quàng cổ dài."></label>
+<label>Nhãn nhận được<input required name="labels" placeholder="Ghi ∅ nếu không có"></label>
+<label>Câu trên màn hình<input required name="sentence" placeholder="Ghi ∅ nếu không có"></label>
+<label>Ý nghĩa<select name="meaning"><option>Chưa chấm</option><option>Đúng ý</option><option>Sai người</option><option>Sai phủ định</option><option>Thiếu hoặc thêm ý</option><option>Hỏi lại</option></select></label>
+<label>Nghe có tự nhiên?<select name="natural"><option>Chưa chấm</option><option>Nói như vậy được</option><option>Hiểu nhưng gượng</option><option>Khó hiểu</option></select></label>
+<label>Âm thanh<select name="sound"><option>Chưa thử</option><option>Nghe đúng</option><option>Nghe sai</option><option>Không có tiếng</option><option>Đọc lặp</option></select></label>
+<label>Hạ tay → hiện câu (giây)<input name="visual" type="number" min="0" step="any"></label>
+<label>Hạ tay → nghe tiếng (giây)<input name="audio" type="number" min="0" step="any"></label>
+<label>Thiết bị, phiên bản, lỗi<input name="note" placeholder="Pi, điện thoại, khoảng cách…"></label>
+<button>Lưu lượt thử</button></form>
+<output id="stats"></output><button id="save">Tải kết quả JSON</button>
+<p id="status" role="status">Lưu cục bộ trong trình duyệt. Tải kết quả trước khi đổi máy.</p></section>
+<script>
+const by=id=>document.getElementById(id), key='pbl6-trials-dec14-v1';
+let rows=[];
+try {rows=JSON.parse(localStorage.getItem(key)||'[]')}catch {by('status').textContent='Không đọc được dữ liệu đã lưu.'}
+by('caseId').onchange=e=>by('target').value=['Khăn quàng cổ dài.','Mẹ uống sữa.','Anh uống sữa.','Em không cần nước.','Chị muốn đi chợ.','Cần giúp đỡ.','Không phát câu','Hai câu, mỗi câu một lần','Không đọc lại câu cũ','Hiện nhãn, không tự đọc'][e.target.selectedIndex];
+function render(){
+ const real=rows.filter(r=>r.source==='Camera thật'), rated=real.filter(r=>r.meaning!=='Chưa chấm');
+ const times=real.filter(r=>r.visual!=='').map(r=>Number(r.visual)).sort((a,b)=>a-b);
+ const quant=p=>times[Math.ceil(times.length*p)-1];
+ by('stats').textContent=rows.length+' lượt đã ghi · '+real.length+' camera thật · '+rated.filter(r=>r.meaning==='Đúng ý').length+'/'+rated.length+' lượt chấm đúng ý'+(times.length?' · Hiện câu p50 / p95 trên '+times.length+' lượt đo là '+quant(.5)+' / '+quant(.95)+' giây':'');
+ by('save').disabled=!rows.length;
+}
+by('trial').onsubmit=e=>{
+ e.preventDefault();
+ const f=e.target;
+ rows.push({...Object.fromEntries(new FormData(f)),time:new Date().toISOString()});
+ try {localStorage.setItem(key,JSON.stringify(rows));by('status').textContent='Đã lưu trên máy này.'} catch {by('status').textContent='Chỉ còn trong bộ nhớ. Tải JSON ngay.'}
+ for(const k of ['labels','sentence','visual','audio','note'])f.elements[k].value='';
+ for(const k of ['meaning','natural','sound'])f.elements[k].selectedIndex=0;
+ render();
+};
+by('save').onclick=()=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));a.download='pbl6-trials.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+};render();
+</script></main></html>

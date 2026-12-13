@@ -6,7 +6,7 @@ Mục tiêu: hiểu và so sánh các model có sẵn đủ để lựa chọn c
 
 **Trạng thái hiện tại:** B01–B03 có output và bảng dev. B04 đã có số đo riêng của Zipformer và khảo sát Whisper, nhưng **C0 Whisper-base chưa chạy đủ self dev20/Pi và phép so tốc độ cùng điều kiện chưa hoàn tất**. Tiny không thay C0-base. B05 chưa triển khai; Pi chưa có micro. Chưa xác nhận đã trình bày với thầy.
 
-Dùng kế hoạch này để xác định việc tiếp theo. [Tiến độ thực hành](experiments/PROGRESS.md), [báo cáo demo gồm sơ đồ và điểm chưa chặt](reports/DEMO_BUOI_01_04.md) dẫn tới bằng chứng. [Đặc tả](SPEC_ASR_PI4_RESEARCH_20261009.md) và [ghi chú khái niệm](REVIEW_CONCEPTS_20261009.md) là tài liệu tra cứu; chưa mặc định mọi phần của chúng đã đồng bộ với quyết định mới trong kế hoạch này.
+Dùng kế hoạch này để xác định việc tiếp theo. [Tiến độ thực hành](experiments/PROGRESS.md), [báo cáo demo gồm sơ đồ và điểm chưa chặt](reports/DEMO_BUOI_01_04.md) dẫn tới bằng chứng. [Đặc tả](SPEC_ASR_PI4_RESEARCH_20261009.md) và [ghi chú khái niệm](docs/history/REVIEW_CONCEPTS_20261009.md) là tài liệu tra cứu; chưa mặc định mọi phần của chúng đã đồng bộ với quyết định mới trong kế hoạch này.
 
 ## Nhịp làm việc mỗi tuần
 

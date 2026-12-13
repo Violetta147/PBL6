@@ -10,7 +10,7 @@ Two people share one screen and composer. PBL6 handles speech recognition, readi
 
 **V1 Stage 1 (Backend Storage, APIs, 92 unit/integration tests) and Stage 2 (1024×600 light-theme UI, Smart Latch composer, inline editing) are complete.** The temporary single-file test route (`/file-upload`) has been removed to keep the repository clean. Stage 3 completes the sliding History drawer (360px), full Settings modal, and cross-platform Web Audio microphone capture for both Windows desktop and Raspberry Pi 4 kiosk mode. All tests (92 passing) run in Node.js test runner with zero external binary dependencies.
 
-Read `reports/stt_v1_p1_20261107/BAO_CAO.md` and `stt-app/README.md` for evidence and startup commands. Use [the current session handoff](START_NEXT_CHAT_STT.md) to begin the next design review. V1 acceptance covers Pi capture and the conversation flow. Use the existing one-file path for integration checks and the experiment runners for batches. Comparable Pi timing results remain pending in N02.
+Read `reports/stt_v1_p1_20261107/BAO_CAO.md` and `stt-app/README.md` for evidence and startup commands. Use [the current session handoff](docs/history/START_NEXT_CHAT_STT.md) to begin the next design review. V1 acceptance covers Pi capture and the conversation flow. Use the existing one-file path for integration checks and the experiment runners for batches. Comparable Pi timing results remain pending in N02.
 
 ## Final device: touchscreen and kiosk (confirmed 2026-11-06)
 

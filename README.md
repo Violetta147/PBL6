@@ -1,8 +1,18 @@
-# PBL6 — nghiên cứu STT tiếng Việt cho kính thông minh
+# PBL6 · Giao tiếp bằng ký hiệu và tiếng Việt
+
+**Chạy thử** · [Hướng dẫn demo và phiếu thử trực tiếp](reports/demo.html) · [Các thay đổi trong kho mã](reports/cleanup.html). Tải về và mở hai tệp HTML bằng trình duyệt.
+
+1. Chạy [Vision và M2](docs/M2_POSE_BENCHMARK.md) cho phần nhận dạng. Thư mục `slr-m2` chứa mô hình và máy chủ.
+2. Trong `stt-app`, chạy `npm ci`, `npm run build` rồi `npm start`. Mở [Giao tiếp](http://127.0.0.1:3100/live) khi M2 ở cổng 8765 cùng máy. Dùng [Hội thoại](http://127.0.0.1:3100/) để nhập chữ, xem lịch sử hoặc đặt địa chỉ máy nhận dạng.
+3. Bật **Tự đọc câu mới** trên một thiết bị nếu cần tiếng. Bấm **Bắt đầu ký** một lần. Giữ vai và hai tay trong hình. Hạ tay nghỉ 4 giây giữa các câu theo cấu hình mặc định. Chỉ một số mẫu câu được hỗ trợ.
+
+Mã thử nghiệm cũ ở `slr-app/MVP`, kết quả nghiên cứu ở `experiments`, bàn giao STT trước đây ở [docs/history](docs/history/). Các mốc bên dưới phục vụ tra cứu.
+
+## Hồ sơ nghiên cứu trước đây
 
 > **[BÀN GIAO MỚI NHẤT CHO ĐỒNG ĐỘI & AI AGENT — ĐỌC TẠI ĐÂY NẾU BẠN MỚI PULL VỀ LÀM TIẾP]:** Xem [HANDOFF_TEAMMATE_M2_PI.md](HANDOFF_TEAMMATE_M2_PI.md) để nắm toàn bộ kiến trúc M2.2 + nhánh tối ưu realtime **`perf/streaming-onnx`** (SL-GCN ONNX `0.74s` trên Pi + Streaming Extraction 1 luồng `0.49s–0.77s` + 3 điểm cần tinh chỉnh tiếp), cách cài môi trường, kết nối **SSH / TightVNC (`:5900`)** vào **Raspberry Pi 4B**, chạy **Vision Backend (`:8767`)** và đồng bộ code bằng `-FastSync`. Kiến trúc & các quyết định đã chốt (`1A, 2A, 3A, 4A, 5B`) nằm tại [docs/PBL6_DECISION_AND_ARCHITECTURE.md](docs/PBL6_DECISION_AND_ARCHITECTURE.md).
 
-> Giữ dự án STT tại thư mục C hiện tại. Hạn hoàn thành là thứ Năm 05/11/2026. Dùng [kế hoạch hiện tại](STT_PLAN_1_WEEK.md), [đặc tả Settings/phụ đề/IoT](STT_SYSTEM_SPEC.md), [bàn giao năm ca nối tiếp](STT_SHIFT_HANDOFF.md), [BOM tổng thể](STT_BOM.md) và [kiểm kê bằng chứng](experiments/inventory_20261102/README.md). Các tài liệu cũ bên dưới giữ vai trò lịch sử và tra cứu; không tự động là phạm vi hiện tại.
+> Giữ dự án STT tại thư mục C hiện tại. Hạn hoàn thành là thứ Năm 05/11/2026. Dùng [kế hoạch hiện tại](docs/history/STT_PLAN_1_WEEK.md), [đặc tả Settings/phụ đề/IoT](STT_SYSTEM_SPEC.md), [bàn giao năm ca nối tiếp](docs/history/STT_SHIFT_HANDOFF.md), [BOM tổng thể](STT_BOM.md) và [kiểm kê bằng chứng](experiments/inventory_20261102/README.md). Các tài liệu cũ bên dưới giữ vai trò lịch sử và tra cứu; không tự động là phạm vi hiện tại.
 
 ## Tài liệu định hướng hiện tại
 
@@ -12,7 +22,7 @@
 
 [Đặc tả lean ASR trên Pi 4, phiên bản 2.0](SPEC_ASR_PI4_RESEARCH_20261009.md) tập trung vào Whisper-base, Zipformer-30M và Qwen3-ASR-0.6B; WER/CER, tốc độ/RAM và demo thu âm → chữ. Dùng model có sẵn, baseline đủ tốt thì giữ. Một notebook, script/CLI Pi khi cần và báo cáo ngắn là đủ; tích hợp kính và phần mở rộng làm sau nếu sẵn sàng.
 
-[Ghi chú khái niệm](REVIEW_CONCEPTS_20261009.md) là tài liệu tra ngắn khi thực hành. [Trang đặc tả cũ](SPEC_STT_SMART_GLASSES.md) dẫn về phạm vi hiện hành; các bản chi tiết trước đây còn trong Git. [Kiểm tra bộ tài liệu](VALIDATION_SPEC_ASR_PI4_20261009.md) phân biệt kế hoạch với kết quả đã đo. Không bắt buộc làm đủ 35 bước ML hoặc tự huấn luyện STT.
+[Ghi chú khái niệm](docs/history/REVIEW_CONCEPTS_20261009.md) là tài liệu tra ngắn khi thực hành. [Trang đặc tả cũ](SPEC_STT_SMART_GLASSES.md) dẫn về phạm vi hiện hành; các bản chi tiết trước đây còn trong Git. [Kiểm tra bộ tài liệu](docs/history/VALIDATION_SPEC_ASR_PI4_20261009.md) phân biệt kế hoạch với kết quả đã đo. Không bắt buộc làm đủ 35 bước ML hoặc tự huấn luyện STT.
 
 Các mục dưới đây giữ nguồn, phiên bản và cách khôi phục dataset đã lưu. Đây là kho tham khảo, không phải danh sách corpus cần dùng hết. Phần lean chỉ cần subset FLEURS và bộ tự thu nhỏ.
 

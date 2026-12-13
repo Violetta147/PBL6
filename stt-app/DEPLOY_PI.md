@@ -2,7 +2,7 @@
 
 Mục tiêu là chạy **Pi 4 và màn cảm ứng NH2067** độc lập. Sau khi khởi động, ứng dụng mở toàn màn hình và cho phép **thu giọng tiếng Việt → dừng → sửa bản chép lời → gửi → mở lại trong Lịch sử**. Backend chạy trên Pi tại `127.0.0.1:3100`. Cần Internet khi gửi bản thu đến Deepgram.
 
-Màn NH2067 đã lên hình và nhận chạm qua HDMI và USB trong lần thử thiết bị. Bản STT `8855f3cc` đã có launcher Electron, thu micro và đóng gói. Cần xác nhận luồng thu, gửi và tự mở kiosk trên Pi thật. Dùng commit này làm mốc thử có thể tái lập. [Bàn giao STT](../STT_SHIFT_HANDOFF.md) · [Hướng dẫn màn hình](../HUONG_DAN_NH2067_PI4.md) · [Cấu hình ứng dụng](package.json)
+Màn NH2067 đã lên hình và nhận chạm qua HDMI và USB trong lần thử thiết bị. Bản STT `8855f3cc` đã có launcher Electron, thu micro và đóng gói. Cần xác nhận luồng thu, gửi và tự mở kiosk trên Pi thật. Dùng commit này làm mốc thử có thể tái lập. [Bàn giao STT](../docs/history/STT_SHIFT_HANDOFF.md) · [Hướng dẫn màn hình](../HUONG_DAN_NH2067_PI4.md) · [Cấu hình ứng dụng](package.json)
 
 ## 1. Kiểm tra môi trường trên Pi
 
