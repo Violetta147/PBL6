@@ -18,6 +18,7 @@ class PoseMetrics:
         self._samples: deque[dict[str, Any]] = deque(maxlen=15000)
         self._counts: Counter[str] = Counter()
         self._peak_pending = 0
+        self._peak_in_flight = 0
 
     def capture(self, seq: int, captured_at: float) -> None:
         with self._lock:
@@ -56,17 +57,30 @@ class PoseMetrics:
             self._counts["pose_replies" if sample["ok"] else "pose_errors"] += 1
             self._samples.append(sample)
 
+    def submitted(self, in_flight: int) -> None:
+        with self._lock:
+            self._peak_in_flight = max(self._peak_in_flight, in_flight)
+
+    def discard_in_flight(self, sample: dict[str, Any] | None) -> None:
+        with self._lock:
+            self._counts["sent"] += int(sample is not None and "send_at" in sample)
+            self._counts["discarded_in_flight_at_stop"] += 1
+
     def report(self, include_frames: bool) -> dict[str, Any]:
         with self._lock:
             elapsed = (self._capture_ended or time.perf_counter()) - self._started
             counts = dict.fromkeys(
                 ("captured", "dequeued", "sent", "pose_replies", "pose_errors",
-                 "discarded_at_stop", "dropped_before_send"), 0,
+                 "discarded_at_stop", "discarded_in_flight_at_stop", "dropped_before_send"), 0,
             )
             counts.update(self._counts)
             counts["pending"] = len(self._pending)
-            counts["in_flight"] = counts["dequeued"] - counts["pose_replies"] - counts["pose_errors"]
+            counts["in_flight"] = (
+                counts["dequeued"] - counts["pose_replies"] - counts["pose_errors"]
+                - counts["discarded_in_flight_at_stop"]
+            )
             peak_pending = self._peak_pending
+            peak_in_flight = max(self._peak_in_flight, int(counts["sent"] > 0))
             samples = list(self._samples)
         values: dict[str, list[float]] = {}
         for sample in samples:
@@ -89,6 +103,7 @@ class PoseMetrics:
             "capture_seconds": round(elapsed, 3),
             "fifo_capacity": self.fifo_capacity,
             "fifo_peak_pending": peak_pending,
+            "pose_peak_in_flight": peak_in_flight,
             "counts": counts,
             "retained_frames": len(samples),
             "evicted_frame_samples": counts["pose_replies"] + counts["pose_errors"] - len(samples),

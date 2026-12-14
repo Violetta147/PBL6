@@ -148,6 +148,8 @@ def create_vision_app(
     pose_runner = LivePoseRunner(pose_detector=pose_detector)
     stream_buffer = SessionStreamBuffer(max_seconds=20.0)
     extract_lock = threading.Lock()
+    pose_sockets: dict[str, WebSocket] = {}
+    pose_socket_worker = asyncio.Lock()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -263,6 +265,7 @@ def create_vision_app(
     @app.websocket(POSE_WS_PATH)
     async def vision_pose_socket(websocket: WebSocket, session_id: str):
         await websocket.accept()
+        pose_sockets[session_id] = websocket
         try:
             while True:
                 event = await websocket.receive()
@@ -280,17 +283,25 @@ def create_vision_app(
                     await websocket.close(code=1003)
                     return
                 started = time.perf_counter() if flags & POSE_MEASURE else None
-                try:
-                    result = await process_pose_frame(
-                        message[POSE_FRAME_HEADER.size:], session_id,
-                        ts if seq else None, seq or None, bool(flags & POSE_RUN_HANDS), started,
-                    )
-                except HTTPException as exc:
-                    await websocket.send_json({"seq": seq, "error": exc.detail})
-                else:
-                    await websocket.send_json(result)
+                # ASGI can buffer the next binary message while this one runs.
+                # After reconnect, ignore any buffered messages from the old socket.
+                async with pose_socket_worker:
+                    if pose_sockets.get(session_id) is not websocket:
+                        await websocket.close(code=1000)
+                        return
+                    try:
+                        result = await process_pose_frame(
+                            message[POSE_FRAME_HEADER.size:], session_id,
+                            ts if seq else None, seq or None, bool(flags & POSE_RUN_HANDS), started,
+                        )
+                    except HTTPException as exc:
+                        result = {"seq": seq, "error": exc.detail}
+                await websocket.send_json(result)
         except WebSocketDisconnect:
             return
+        finally:
+            if pose_sockets.get(session_id) is websocket:
+                pose_sockets.pop(session_id)
 
     async def process_pose_frame(
         body: bytes,

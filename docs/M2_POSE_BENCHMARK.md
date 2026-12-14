@@ -32,7 +32,7 @@ cd slr-m2
 
 ## Chạy SLR Edge trên Pi
 
-Cập nhật cùng bản mã trên cả hai máy. Đường pose mặc định dùng WebSocket nhị phân với đúng một frame đang chờ phản hồi. Đổi sang `--pose-transport http` trên Pi để chạy đối chứng HTTP ở cùng cấu hình JPEG. Đứng tại Pi, thay `<IP_LAPTOP>` bằng địa chỉ LAN của laptop.
+Cập nhật cùng bản mã trên cả hai máy. Đường pose mặc định dùng WebSocket nhị phân với một frame đang chờ phản hồi. Dùng `--pose-max-in-flight 2` để thử gửi frame kế tiếp trong lúc laptop xử lý frame trước. Chế độ này dùng cho camera live và laptop vẫn xử lý pose theo thứ tự. Khi cả hai lượt gửi chưa có kết quả, Pi chỉ giữ frame chờ mới nhất. Đổi sang `--pose-transport http` với giới hạn 1 nếu cần đo đối chứng HTTP. Đứng tại Pi, thay `<IP_LAPTOP>` bằng địa chỉ LAN của laptop.
 
 ```bash
 cd ~/PBL6/slr-m2
@@ -49,6 +49,15 @@ curl -fsS "http://$LAPTOP_IP:8767/api/vision/health"
 ```bash
 bash ~/PBL6/slr-m2/deployment/m2/pi_start.sh '<IP_LAPTOP>' --pose-transport websocket --measure-pose
 ```
+
+Để so sánh WebSocket tuần tự và gửi chồng, chạy cùng một bài ký với giá trị `1` và `2`. Ví dụ khởi động kiosk ở chế độ thử:
+
+```bash
+bash ~/PBL6/slr-m2/deployment/m2/pi_start.sh '<IP_LAPTOP>' \
+  --pose-transport websocket --pose-max-in-flight 2 --measure-pose
+```
+
+Lưu hai báo cáo với tên khác nhau trước khi đổi chế độ. So sánh tốc độ nhận pose, `pose_roundtrip_ms`, `frame_age_ms` và tỷ lệ frame bị thay. Kiểm tra `pose_peak_in_flight = 2` để xác nhận phiên thử đã có thời điểm gửi chồng. Quyết định bật Hands cho frame gửi sớm dựa trên pose gần nhất Pi đã nhận. Laptop vẫn có bước tính bù Hands cho frame cần dùng khi lấy lát cắt. Khi đánh giá, dùng cùng bài ký và so cả thời gian tới gloss, số ký hiệu đúng, thiếu, tách sai hoặc gộp sai.
 
 ## Thu một lượt ký
 
@@ -71,7 +80,8 @@ Tải báo cáo trước khi mở phiên mới. Phiên camera mới tạo bộ �
 
 | Trường | Ý nghĩa |
 | --- | --- |
-| `counts` | Frame đọc thành công và nhận vào FIFO (`captured`), frame lấy ra (`dequeued`), request đã bắt đầu gửi và đã ghi nhận kết quả hoặc lỗi (`sent`), phản hồi pose hợp lệ (`pose_replies`), và lỗi xử lý (`pose_errors`). `discarded_at_stop` là frame còn chờ khi bấm Stop. |
+| `counts` | Frame đọc thành công và nhận vào FIFO (`captured`), frame lấy ra (`dequeued`), request đã bắt đầu gửi và đã ghi nhận kết quả hoặc lỗi (`sent`), phản hồi pose hợp lệ (`pose_replies`), và lỗi xử lý (`pose_errors`). `discarded_at_stop` đếm frame còn trong ô chờ khi bấm Stop. `discarded_in_flight_at_stop` đếm frame đã lấy khỏi ô chờ nhưng pipeline ngừng chờ kết quả khi Stop. |
+| `pose_max_in_flight`, `pose_peak_in_flight` | Số yêu cầu tối đa được cấu hình và số yêu cầu chờ phản hồi cao nhất mà Pi ghi nhận trong phiên. |
 | `dropped_before_send` | Số frame chờ bị thay bằng frame mới trước khi gửi. `fifo_peak_pending` là số frame chờ cao nhất. |
 | `fifo_ms`, `encode_ms`, `pose_roundtrip_ms`, `frame_age_ms` | Từ đọc frame tới lấy khỏi FIFO, mã hóa JPEG, thời gian gửi JPEG và nhận pose hai chiều, và từ đọc frame tới nhận xong phản hồi HTTP. |
 | `laptop_decode_ms`, `laptop_worker_wait_ms`, `laptop_mediapipe_lock_wait_ms`, `laptop_mediapipe_ms` | Giải mã JPEG, chờ luồng xử lý, chờ khóa MediaPipe, và thời gian chạy Pose/Hands. Khi chạy đồng thời, Pose/Hands tính thời gian thực trôi qua. |

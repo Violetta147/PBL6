@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from queue import Empty, Queue
 import subprocess
 import sys
 import threading
@@ -202,6 +203,7 @@ class M2SplitContractAndFallbackTests(unittest.TestCase):
             with client.websocket_connect("/ws/vision/pose?session_id=socket-test") as socket:
                 for seq, timestamp in ((1, 0.10), (3, 0.15)):
                     socket.send_bytes(POSE_FRAME_HEADER.pack(seq, timestamp, POSE_MEASURE) + jpeg)
+                for seq in (1, 3):
                     result = socket.receive_json()
                     self.assertEqual(result["seq"], seq)
                     self.assertEqual(len(result["pose"]), 8)
@@ -211,6 +213,40 @@ class M2SplitContractAndFallbackTests(unittest.TestCase):
             })
         self.assertEqual(extracted.status_code, 200)
         self.assertEqual(extractor.calls, 1)
+
+    def test_reconnect_skips_queued_frames_from_replaced_vision_socket(self):
+        first_started = threading.Event()
+        release_first = threading.Event()
+        calls: list[int] = []
+
+        def detect_pose(frame, _session):
+            calls.append(int(frame[0, 0, 0]))
+            if calls[-1] == 0:
+                first_started.set()
+                release_first.wait(timeout=2)
+            return [[0.0, 0.0, 0.0]] * 8, [0.0] * 8
+
+        frames, _ = _dummy_bgr_frames(count=3)
+        messages = [
+            POSE_FRAME_HEADER.pack(seq, seq * 0.04, 0) + cv2.imencode(".jpg", frame)[1].tobytes()
+            for seq, frame in enumerate(frames, start=1)
+        ]
+        app = create_vision_app(
+            enable_fallback_classifier=False, vision_extractor=_fake_vision_extractor(), pose_detector=detect_pose,
+        )
+        url = "/ws/vision/pose?session_id=reconnecting"
+        with TestClient(app) as client, client.websocket_connect(url) as first:
+            first.send_bytes(messages[0])
+            try:
+                self.assertTrue(first_started.wait(timeout=2))
+                first.send_bytes(messages[1])
+                with client.websocket_connect(url) as replacement:
+                    replacement.send_bytes(messages[2])
+                    release_first.set()
+                    self.assertEqual(replacement.receive_json()["seq"], 3)
+            finally:
+                release_first.set()
+        self.assertEqual(calls, [0, 50])
 
     def test_vision_backend_contract_and_size_bounds(self):
         fake_pose = lambda _bgr, _sid: ([[0.5, 0.5, 0.0]] * 8, [0.95] * 8)
@@ -630,6 +666,77 @@ class M2RealSplitParityTests(unittest.TestCase):
 
 
 class LinuxCameraProbeTests(unittest.TestCase):
+    def test_live_websocket_can_send_second_frame_before_first_reply(self):
+        frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        capture = mock.Mock()
+        capture.read.return_value = (True, frame)
+        sent: Queue[int] = Queue()
+        replies: Queue[str] = Queue()
+        replacement_sent: Queue[int] = Queue()
+        replacement_replies: Queue[str] = Queue()
+
+        def fake_socket(sent, replies):
+            socket = mock.Mock()
+            socket.send.side_effect = lambda message: sent.put(POSE_FRAME_HEADER.unpack_from(message)[0])
+
+            def receive(*, timeout):
+                try:
+                    return replies.get(timeout=timeout)
+                except Empty:
+                    raise TimeoutError from None
+
+            socket.recv.side_effect = receive
+            return socket
+
+        def pose_reply(seq):
+            return json.dumps({"seq": seq, "pose": [[0.0, 0.0, 0.0]] * 8, "visibility": [0.0] * 8})
+
+        first_socket = fake_socket(sent, replies)
+        second_socket = fake_socket(replacement_sent, replacement_replies)
+        with (
+            mock.patch("deployment.m2.server.BoneClassifier", return_value=_fake_bone_classifier()),
+            mock.patch("deployment.m2.remote_clients.connect", side_effect=[first_socket, second_socket]) as connect,
+            mock.patch.object(RemotePoseClient, "reset"),
+        ):
+            app = create_app(
+                inference_mode="pi-split", vision_backend_url="http://vision.test",
+                pose_max_in_flight=2, measure_pose=True,
+            )
+            with (
+                mock.patch.object(app.state.manager, "_open_capture", return_value=capture),
+                TestClient(app) as client,
+            ):
+                self.assertEqual(client.post("/api/session/start").status_code, 200)
+                first, second = sent.get(timeout=2), sent.get(timeout=2)
+                self.assertLess(first, second)
+                with self.assertRaises(Empty):
+                    sent.get(timeout=0.08)
+                replies.put(pose_reply(first))
+                replies.put(pose_reply(second))
+                third = sent.get(timeout=2)
+                self.assertGreater(third, second)
+                # A mismatched reply invalidates the old connection and its queued replies.
+                replies.put(pose_reply(first))
+                reconnected = replacement_sent.get(timeout=2)
+                self.assertGreater(reconnected, third)
+                replacement_replies.put(pose_reply(reconnected))
+                until = time.monotonic() + 2
+                while client.get("/api/metrics/pose").json()["counts"]["pose_replies"] < 3:
+                    self.assertLess(time.monotonic(), until)
+                    time.sleep(0.005)
+                self.assertEqual(client.post("/api/session/stop").status_code, 200)
+                report = client.get("/api/metrics/pose?include_frames=1").json()
+
+        self.assertEqual(report["pose_max_in_flight"], 2)
+        self.assertEqual(report["pose_peak_in_flight"], 2)
+        self.assertEqual(report["counts"]["in_flight"], 0)
+        self.assertGreaterEqual(report["counts"]["pose_errors"], 1)
+        self.assertEqual([sample["seq"] for sample in report["frames"] if sample["ok"]], [first, second, reconnected])
+        self.assertLess(report["frames"][1]["send_at"], report["frames"][0]["response_at"])
+        self.assertEqual(connect.call_count, 2)
+        first_socket.close.assert_called_once()
+        second_socket.close.assert_called_once()
+
     def test_live_pose_metrics_reports_fifo_http_and_laptop_timings(self):
         frame = np.zeros((16, 16, 3), dtype=np.uint8)
         capture = mock.Mock()

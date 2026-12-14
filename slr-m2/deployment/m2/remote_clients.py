@@ -31,7 +31,7 @@ def _clean_base_url(base_url: str) -> str:
 
 
 class RemotePoseClient:
-    """Single in-flight pose request over a persistent WebSocket or HTTP for comparison."""
+    """Encode pose frames and exchange ordered requests with the LAN Vision Backend."""
 
     def __init__(
         self,
@@ -99,6 +99,18 @@ class RemotePoseClient:
         run_hands: bool = False,
         timing: dict[str, Any] | None = None,
     ) -> tuple[list[list[float]], list[float]]:
+        payload, params = self._prepare_frame(bgr, session_id, ts, seq, run_hands, timing)
+        with self._lock:
+            if self.transport == "websocket":
+                data = self._request_websocket(session_id, params, payload, timing)
+            else:
+                data = self._request_http(params, payload, timing)
+        return self._pose_result(data, timing)
+
+    def _prepare_frame(
+        self, bgr: np.ndarray, session_id: str, ts: float | None, seq: int | None,
+        run_hands: bool, timing: dict[str, Any] | None,
+    ) -> tuple[bytes, dict[str, Any]]:
         if timing is not None:
             encode_started = time.perf_counter()
         frame = bgr
@@ -126,11 +138,10 @@ class RemotePoseClient:
             params["seq"] = int(seq)
             params["run_hands"] = 1 if run_hands else 0
 
-        with self._lock:
-            if self.transport == "websocket":
-                data = self._request_websocket(session_id, params, payload, timing)
-            else:
-                data = self._request_http(params, payload, timing)
+        return payload, params
+
+    @staticmethod
+    def _pose_result(data, timing) -> tuple[list[list[float]], list[float]]:
         if timing is not None:
             vision = data.get("timing_ms", {})
             for key in ("handler", "body_read", "decode", "worker_wait", "mediapipe_lock_wait", "mediapipe"):
@@ -160,35 +171,78 @@ class RemotePoseClient:
         return response.json()
 
     def _request_websocket(self, session_id, params, jpeg, timing) -> dict[str, Any]:
-        flags = (POSE_RUN_HANDS if params.get("run_hands") else 0) | (POSE_MEASURE if timing is not None else 0)
-        seq = params.get("seq", 0)
-        message = POSE_FRAME_HEADER.pack(seq, params.get("ts", 0.0), flags) + jpeg
         try:
-            if timing is not None and (self._socket is None or self._socket_session != session_id):
-                connect_started = time.perf_counter()
-                try:
-                    socket = self._pose_socket(session_id)
-                finally:
-                    timing["websocket_connect_ms"] = (time.perf_counter() - connect_started) * 1000
-            else:
-                socket = self._pose_socket(session_id)
-            if timing is not None:
-                timing["send_at"] = time.perf_counter()
             try:
-                socket.send(message)
+                socket, _ = self._send_websocket(session_id, params, jpeg, timing)
                 reply = socket.recv(timeout=self._timeout)
             finally:
-                self._record_roundtrip(timing)
-            response = json.loads(reply)
-            if response.get("error"):
-                raise RuntimeError(response["error"])
-            if response.get("seq", 0) != seq:
-                raise RuntimeError("Vision WebSocket returned a mismatched frame sequence")
-            return response
+                if timing is not None and "send_at" in timing:
+                    self._record_roundtrip(timing)
+            return self._validate_websocket_reply(reply, params.get("seq", 0))
         except Exception:
-            # A late reply from this socket must never be consumed by the next request.
             self._close_socket()
             raise
+
+    def _send_websocket(
+        self, session_id: str, params: dict[str, Any], jpeg: bytes, timing: dict[str, Any] | None,
+    ) -> tuple[ClientConnection, float]:
+        flags = (POSE_RUN_HANDS if params.get("run_hands") else 0) | (POSE_MEASURE if timing is not None else 0)
+        message = POSE_FRAME_HEADER.pack(params.get("seq", 0), params.get("ts", 0.0), flags) + jpeg
+        if timing is not None and (self._socket is None or self._socket_session != session_id):
+            connect_started = time.perf_counter()
+            try:
+                socket = self._pose_socket(session_id)
+            finally:
+                timing["websocket_connect_ms"] = (time.perf_counter() - connect_started) * 1000
+        else:
+            socket = self._pose_socket(session_id)
+        sent_at = time.perf_counter()
+        if timing is not None:
+            timing["send_at"] = sent_at
+        socket.send(message)
+        return socket, sent_at + self._timeout
+
+    @staticmethod
+    def _validate_websocket_reply(reply: str | bytes, seq: int) -> dict[str, Any]:
+        response = json.loads(reply)
+        if response.get("seq", 0) != seq:
+            raise RuntimeError("Vision WebSocket returned a mismatched frame sequence")
+        if response.get("error"):
+            raise RuntimeError(response["error"])
+        return response
+
+    def send_pose_frame(
+        self, bgr: np.ndarray, session_id: str, *, ts: float, seq: int,
+        run_hands: bool, timing: dict[str, Any] | None,
+    ) -> float:
+        """Send without waiting for pose. Return the response deadline on the Pi clock."""
+        jpeg, params = self._prepare_frame(bgr, session_id, ts, seq, run_hands, timing)
+        with self._lock:
+            _, deadline = self._send_websocket(session_id, params, jpeg, timing)
+            return deadline
+
+    def receive_pose(
+        self, session_id: str, seq: int, deadline: float,
+        timing: dict[str, Any] | None, *, wait_seconds: float,
+    ) -> tuple[list[list[float]], list[float]] | None:
+        """Read the oldest outstanding reply, or return None if only the poll timed out."""
+        with self._lock:
+            if self._socket is None or self._socket_session != session_id:
+                raise RuntimeError("Vision WebSocket closed or changed session")
+            remaining = deadline - time.perf_counter()
+            try:
+                reply = self._socket.recv(timeout=max(0.0, min(wait_seconds, remaining)))
+            except TimeoutError:
+                if time.perf_counter() >= deadline:
+                    raise TimeoutError(f"Vision WebSocket timed out waiting for frame {seq}") from None
+                return None
+            self._record_roundtrip(timing)
+            return self._pose_result(self._validate_websocket_reply(reply, seq), timing)
+
+    def disconnect_pose_socket(self, session_id: str) -> None:
+        with self._lock:
+            if self._socket_session == session_id:
+                self._close_socket()
 
     def _record_roundtrip(self, timing: dict[str, Any] | None) -> None:
         if timing is not None:

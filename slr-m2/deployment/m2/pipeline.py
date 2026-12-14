@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import deque
 from contextlib import contextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 import inspect
 import json
 import math
@@ -12,7 +12,7 @@ import queue
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, TYPE_CHECKING
 import uuid
 
 import cv2
@@ -22,6 +22,9 @@ from deployment.m1.common import ROOT
 from deployment.m1.segmenter import Config, Segmenter, arm_states
 from deployment.m2.classifier import POSE_SLOTS, extract_pose_8
 from deployment.m2.pose_metrics import PoseMetrics
+
+if TYPE_CHECKING:
+    from deployment.m2.remote_clients import RemotePoseClient
 
 SCHEMA_VERSION = "m2.v1"
 FROZEN_CONFIG_PATH = ROOT / "deployment/m1/frozen-config.json"
@@ -114,6 +117,15 @@ class _UtteranceRestTimer:
         return self._rest_seconds + TIMESTAMP_TOLERANCE >= self._config.utterance_rest
 
 
+@dataclass
+class _PendingPose:
+    seq: int
+    timestamp: float
+    run_hands: bool
+    timing: dict[str, Any] | None
+    deadline: float = 0.0
+
+
 class LiveSessionManager:
     """Coordinates live capture, M1 arms-down segmentation, FIFO 07b worker, and event broadcasts."""
 
@@ -127,6 +139,7 @@ class LiveSessionManager:
         pose_provider: Callable[[np.ndarray, str], tuple[list[list[float]], list[float]]] | None = None,
         on_capture_start: Callable[[str], None] | None = None,
         measure_pose: bool = False,
+        pipelined_pose_client: RemotePoseClient | None = None,
     ) -> None:
         self._classifier_fn = classifier_fn
         self._classifier_accepts_stream = _accepts_kwargs(
@@ -139,6 +152,7 @@ class LiveSessionManager:
         self._pose_provider = pose_provider
         self._on_capture_start = on_capture_start
         self._measure_pose = measure_pose
+        self._pipelined_pose_client = pipelined_pose_client
         self.pose_metrics: PoseMetrics | None = None
 
         self._state_lock = threading.RLock()
@@ -672,12 +686,31 @@ class LiveSessionManager:
         metrics: PoseMetrics | None = None,
         timing: dict[str, Any] | None = None,
     ) -> tuple[list[str | None] | None, float]:
+        try:
+            pose = estimate_pose(bgr, ts=ts, seq=seq, run_hands=run_hands, timing=timing)
+        except Exception as exc:
+            pose = exc
+        return self._pose_arm_states(
+            pose, last_pose_err_emit, epoch=epoch, seq=seq,
+            run_hands=run_hands, metrics=metrics, timing=timing,
+        )
+
+    def _pose_arm_states(
+        self,
+        result: tuple[list[list[float]], list[float]] | Exception,
+        last_pose_err_emit: float,
+        *,
+        epoch: int,
+        seq: int | None,
+        run_hands: bool,
+        metrics: PoseMetrics | None,
+        timing: dict[str, Any] | None,
+    ) -> tuple[list[str | None] | None, float]:
         pose_error: Exception | None = None
         try:
-            pose, visibility = estimate_pose(
-                bgr, ts=ts, seq=seq, run_hands=run_hands, timing=timing,
-            )
-            arms = arm_states(pose, visibility, self.config)
+            if isinstance(result, Exception):
+                raise result
+            arms = arm_states(*result, self.config)
         except Exception as exc:
             pose_error = exc
             arms = [None, None]
@@ -821,6 +854,9 @@ class LiveSessionManager:
     def _pose_consumer_loop(self, session_id: str, epoch: int) -> None:
         metrics = self.pose_metrics
         try:
+            if self._pipelined_pose_client is not None:
+                self._pipelined_pose_loop(self._pipelined_pose_client, session_id, epoch, metrics)
+                return
             fps_window: deque[float] = deque(maxlen=30)
             last_pose_err_emit = -10.0
 
@@ -868,6 +904,98 @@ class LiveSessionManager:
                     return
                 self._last_error = str(error)
             self._emit("error", {"message": str(error)})
+
+    def _pipelined_pose_loop(
+        self, client: RemotePoseClient, session_id: str, epoch: int, metrics: PoseMetrics | None,
+    ) -> None:
+        pending: deque[_PendingPose] = deque()
+        fps_window: deque[float] = deque(maxlen=30)
+        last_pose_err_emit = -10.0
+
+        def active() -> bool:
+            return not self._stop_event.is_set() and epoch == self._epoch
+
+        def apply(
+            request: _PendingPose, result: tuple[list[list[float]], list[float]] | Exception,
+        ) -> None:
+            nonlocal last_pose_err_emit
+            with self._state_lock:
+                # Keep the epoch check and the feed atomic across Stop/Start.
+                arms, last_pose_err_emit = self._pose_arm_states(
+                    result, last_pose_err_emit, epoch=epoch, seq=request.seq,
+                    run_hands=request.run_hands, metrics=metrics, timing=request.timing,
+                )
+                if arms is not None:
+                    now = time.perf_counter()
+                    fps_window.append(now)
+                    if len(fps_window) > 1 and now > fps_window[0]:
+                        self._pose_fps = (len(fps_window) - 1) / (now - fps_window[0])
+                    self._feed_step(request.timestamp, arms, frame=None)
+
+        try:
+            # Reuse the session reset before streaming. Camera replay still uses the single-request path.
+            with self._pose_context(session_id):
+                while active():
+                    failure = None
+                    if pending:
+                        oldest = pending[0]
+                        with self._pose_cond:
+                            can_send = len(pending) < 2 and bool(self._pose_frames)
+                        # Poll first when a frame can go out now, so an already-ready
+                        # pose can update the Hands decision. Otherwise wait briefly.
+                        wait_seconds = 0.005 if len(pending) < 2 else 0.05
+                        if can_send:
+                            wait_seconds = 0
+                        try:
+                            result = client.receive_pose(
+                                session_id, oldest.seq, oldest.deadline, oldest.timing,
+                                wait_seconds=wait_seconds,
+                            )
+                        except Exception as error:
+                            failure = error
+                        else:
+                            if result is not None:
+                                apply(pending.popleft(), result)
+                                continue
+                            if not can_send:
+                                continue
+
+                    if failure is None:
+                        with self._pose_cond:
+                            if not pending:
+                                self._pose_cond.wait_for(lambda: not active() or bool(self._pose_frames))
+                            if not active():
+                                break
+                            seq, timestamp, bgr = self._pose_frames.popleft()
+                            timing = metrics.dequeue(seq) if metrics is not None else None
+                        with self._state_lock:
+                            run_hands = (
+                                self._segmenter.state in ("CAPTURING", "END_PENDING")
+                                or self._segmenter.onset_since is not None
+                            )
+                        request = _PendingPose(seq, timestamp, run_hands, timing)
+                        pending.append(request)
+                        try:
+                            request.deadline = client.send_pose_frame(
+                                bgr, session_id, ts=timestamp, seq=seq, run_hands=run_hands, timing=timing,
+                            )
+                        except Exception as error:
+                            failure = error
+                        else:
+                            if metrics is not None:
+                                metrics.submitted(len(pending))
+
+                    if failure is not None:
+                        # Close before sending again. Later replies on this socket
+                        # can no longer be matched reliably after a failed exchange.
+                        client.disconnect_pose_socket(session_id)
+                        while pending and active():
+                            apply(pending.popleft(), failure)
+        finally:
+            if metrics is not None:
+                for request in pending:
+                    metrics.discard_in_flight(request.timing)
+            client.disconnect_pose_socket(session_id)
 
     def _capture_loop(
         self,

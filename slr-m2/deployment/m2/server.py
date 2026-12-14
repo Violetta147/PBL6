@@ -180,6 +180,7 @@ def _build_runtime(
             "on_capture_start": on_capture_start,
             "controller": split_client,
             "closables": closables,
+            "remote_pose": remote_pose,
         }
 
     loaded_classifier = classifier
@@ -215,7 +216,15 @@ def create_app(
     crop_rescue_enabled: bool = False,
     measure_pose: bool = False,
     pose_transport: str = "websocket",
+    pose_max_in_flight: int = 1,
 ) -> FastAPI:
+    if pose_max_in_flight not in (1, 2):
+        raise ValueError("pose_max_in_flight must be 1 or 2")
+    if pose_max_in_flight == 2 and (
+        pose_transport != "websocket" or inference_mode == "local"
+        or pose_provider is not None or classifier_fn is not None
+    ):
+        raise ValueError("Two in-flight frames require remote WebSocket pose")
     hub = WebSocketHub()
     rt = _build_runtime(
         bundle=bundle,
@@ -245,6 +254,7 @@ def create_app(
         pose_provider=rt["pose_provider"],
         on_capture_start=rt["on_capture_start"],
         measure_pose=measure_pose,
+        pipelined_pose_client=rt.get("remote_pose") if pose_max_in_flight == 2 else None,
     )
     idle_jpeg = _make_idle_jpeg()
 
@@ -315,7 +325,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Start the edge server with --measure-pose")
         if metrics is None:
             raise HTTPException(status_code=409, detail="Start a live camera session with remote vision")
-        return {**metrics.report(include_frames), "pose_transport": pose_transport}
+        return {
+            **metrics.report(include_frames),
+            "pose_transport": pose_transport,
+            "pose_max_in_flight": pose_max_in_flight,
+        }
 
     @app.post("/api/runtime/fallback")
     def runtime_fallback(req: RuntimeFallbackRequest):
@@ -435,6 +449,10 @@ def main() -> None:
     parser.add_argument("--vision-backend-url", default=None)
     parser.add_argument("--pose-transport", choices=("websocket", "http"), default="websocket")
     parser.add_argument(
+        "--pose-max-in-flight", type=int, choices=(1, 2), default=1,
+        help="Use 2 to overlap binary WebSocket requests during live LAN camera capture",
+    )
+    parser.add_argument(
         "--fallback-threshold", type=float, default=DEFAULT_FALLBACK_THRESHOLD_SECONDS,
         help="Enable automatic LAN inference fallback above this many seconds (0 disables it)",
     )
@@ -449,6 +467,10 @@ def main() -> None:
     )
     parser.add_argument("--tts-dir", type=Path, default=DEFAULT_TTS_DIR)
     args = parser.parse_args()
+    if args.pose_max_in_flight == 2 and (
+        args.pose_transport != "websocket" or args.inference_mode == "local"
+    ):
+        parser.error("--pose-max-in-flight 2 requires WebSocket and remote vision")
 
     import uvicorn
 
@@ -463,6 +485,7 @@ def main() -> None:
         crop_rescue_enabled=args.crop_rescue,
         measure_pose=args.measure_pose,
         pose_transport=args.pose_transport,
+        pose_max_in_flight=args.pose_max_in_flight,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 
