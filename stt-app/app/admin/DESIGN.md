@@ -67,7 +67,7 @@ Dùng Segoe UI với phông hệ thống dự phòng. Chỉ số dùng chữ s�
 
 ## Layout & Spacing
 
-Ở màn rộng, giữ điều hướng bên trái, chỉ số chính ở đầu trang, biểu đồ và chi tiết ở dưới. Ở màn hẹp, chuyển điều hướng lên trên và xếp các khu vực thành một cột. Bảng có thể cuộn ngang.
+Ở màn rộng, giữ điều hướng bên trái. Đặt trạng thái Pi và Vision cạnh việc cần xử lý ở đầu trang Tổng quan. Đưa thống kê tin nhắn và hội thoại xuống dưới. Ở màn hẹp, chuyển điều hướng lên trên và xếp các khu vực thành một cột. Bảng có thể cuộn ngang.
 
 ## Components
 

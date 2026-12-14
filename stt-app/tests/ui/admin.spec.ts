@@ -43,6 +43,41 @@ test('admin manages stored conversations and reflects their counts', async ({ pa
   await expect(page.getByText('Không tìm thấy hội thoại phù hợp.')).toBeVisible();
 });
 
+test('overview separates Pi reachability from Vision and puts the incident before statistics', async ({ page }) => {
+  let state: 'legacy' | 'vision-offline' | 'healthy' | 'unreachable' = 'legacy';
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.route('**/api/state', route => {
+    if (state === 'unreachable') return route.abort();
+    return route.fulfill({ json: {
+      running: false, draining: false, capture_fps: 0, last_error: null,
+      vision_status: state === 'legacy' ? undefined : state === 'vision-offline' ? 'offline' : 'online',
+    } });
+  });
+  await page.goto('/admin');
+  const status = page.getByRole('region', { name: 'Trạng thái thiết bị' });
+  const work = page.getByRole('region', { name: 'Việc cần xử lý' });
+  const stats = page.getByRole('region', { name: 'Thống kê tin nhắn và hội thoại' });
+  await expect(status).toContainText('Đã kết nối');
+  await expect(status).toContainText('Chưa xác định');
+  await expect(work).toContainText('Chưa có dữ liệu');
+  expect((await work.boundingBox())!.y).toBeLessThan((await stats.boundingBox())!.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+
+  state = 'vision-offline';
+  await expect(work.getByRole('alert')).toContainText('Mất kết nối với Vision');
+  await expect(status.getByText('Đã kết nối', { exact: true })).toBeVisible();
+  await expect(status.getByText('Mất kết nối', { exact: true })).toBeVisible();
+
+  state = 'healthy';
+  await expect(work).toContainText('Chưa phát hiện cảnh báo');
+
+  state = 'unreachable';
+  await expect(work.getByRole('alert')).toContainText('Mất kết nối với máy nhận dạng');
+  await expect(status).toContainText('Chưa xác định');
+  await work.getByRole('link', { name: 'Xem diễn biến' }).click();
+  await expect(page.getByRole('heading', { name: 'Lịch sử & cảnh báo' })).toBeVisible();
+});
+
 test('device view renders measured fields and stops polling on request', async ({ page }) => {
   let requests = 0;
   await page.route('**/api/state', route => {
@@ -158,13 +193,22 @@ test('roles, logout, audit, offline alert, recovery and persistent history', asy
   const details = async () => (await page.request.get('/api/admin?details=1&device=' + encodeURIComponent(device))).json();
   expect((await send({action:'sample',device,state:'idle'})).status()).toBe(400);
   await expect.poll(async () => (await details()).alerts[0]?.state).toBe('offline');
+  let visionStatus = 'offline';
   const m2 = createServer((_req,res) => {
-    res.end(JSON.stringify({running:true,capture_fps:24,pose_fps:17,queue_depth:1}));
+    res.end(JSON.stringify({running:true,capture_fps:24,pose_fps:17,queue_depth:1,
+      vision_status: visionStatus, utterances: ['private'], config: { private: true }}));
   });
   m2.listen(18876,'127.0.0.1');
   await once(m2,'listening');
   try {
-    await expect.poll(async () => (await details()).readings[0]?.camera, {timeout:10000}).toBe(24);
+    await expect.poll(async () => (await details()).alerts[0]?.state, {timeout:10000}).toBe('vision_offline');
+    expect((await details()).readings[0]?.camera).toBe(24);
+    const live = await (await page.request.get('/api/admin/overview?live')).json();
+    expect(live).toMatchObject({ running: true, vision_status: 'offline' });
+    expect(live).not.toHaveProperty('utterances');
+    expect(live).not.toHaveProperty('config');
+    visionStatus = 'online';
+    await expect.poll(async () => (await details()).alerts[0]?.resolved, {timeout:10000}).toBeTruthy();
   } finally {
     m2.close();
     m2.closeAllConnections();

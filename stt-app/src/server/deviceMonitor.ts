@@ -20,7 +20,8 @@ async function readDevice(device: string) {
       return { device, state: 'error' };
     return {
       device,
-      state: snapshot.last_error ? 'error' : snapshot.running || snapshot.draining ? 'running' : 'idle',
+      state: snapshot.vision_status === 'offline' ? 'vision_offline'
+        : snapshot.last_error ? 'error' : snapshot.running || snapshot.draining ? 'running' : 'idle',
       camera: snapshot.running ? snapshot.capture_fps : null,
       pose: snapshot.running ? snapshot.pose_fps : null,
       queue: snapshot.queue_depth,

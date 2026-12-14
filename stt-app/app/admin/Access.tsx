@@ -16,7 +16,7 @@ type Data = {
   invites:{name:string;email:string;expires:number}[];
 };
 const stamp = (time: number) => new Date(time).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
-const stateLabel: Record<string,string> = { offline: 'Mất kết nối', error: 'M2 báo lỗi', running: 'Đang nhận dạng', idle: 'Đang nghỉ' };
+const stateLabel: Record<string,string> = { offline: 'Mất kết nối với máy nhận dạng', vision_offline: 'Mất kết nối với Vision', error: 'M2 báo lỗi', running: 'Đang nhận dạng', idle: 'Đang nghỉ' };
 const roleLabel = (role: string) => role === 'admin' ? 'Quản trị viên' : 'Người xem';
 const reason = (e: unknown) => e instanceof Error ? e.message : 'Hãy thử lại.';
 
@@ -279,7 +279,9 @@ export function Operations({ device, tab, user, revision, openGmail }: { device:
           <div><strong>{stateLabel[item.state]}</strong><p className={s.muted}>Từ {stamp(item.time)}</p></div>
           {item.acknowledged ? <span>Đã xem · {item.acknowledged}</span> :
             user.role==='admin' && <button className={s.button} disabled={busy} onClick={()=>void submit({action:'ack',id:item.id})}>Đánh dấu đã xem</button>}
-          <p>{item.state==='offline'?'Kiểm tra nguồn của Pi, mạng và dịch vụ nhận dạng.':'Kiểm tra lỗi trên máy nhận dạng.'} Cảnh báo tự đóng khi trạng thái thay đổi.</p>
+          <p>{item.state === 'offline' ? 'Kiểm tra nguồn của Pi, mạng và dịch vụ nhận dạng.'
+            : item.state === 'vision_offline' ? 'Kiểm tra máy tính chạy Vision và kết nối mạng với Pi.'
+            : 'Kiểm tra lỗi trên máy nhận dạng.'} Cảnh báo tự đóng khi trạng thái thay đổi.</p>
         </div>)}
         {!!closed.length && <details><summary>Cảnh báo đã đóng · {closed.length}</summary>
           {closed.map(item=><p key={item.id}>{stateLabel[item.state]} · {stamp(item.time)} → {stamp(item.resolved!)}</p>)}

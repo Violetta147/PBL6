@@ -21,6 +21,8 @@ export async function GET(request: Request) {
         running: state.running, draining: state.draining, segmenter_state: state.segmenter_state,
         queue_depth: state.queue_depth, capture_fps: state.capture_fps, pose_fps: state.pose_fps,
         turnCount: state.utterances?.length, last_error: state.last_error ? 'M2 báo lỗi' : null,
+        vision_status: state.vision_status === 'online' || state.vision_status === 'offline'
+          ? state.vision_status : 'unknown',
       });
     }
     const { conversations, messages } = await readStorage();

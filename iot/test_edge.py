@@ -24,14 +24,15 @@ def test_read_only_status_accepts_only_homelab_tailnet_address():
     assert not can_read_status("not-an-address", "100.109.58.58")
 
 
-def test_monitor_snapshot_excludes_sign_content_and_configuration():
+@pytest.mark.parametrize(("vision", "status"), [(None, "unknown"), (True, "online"), (False, "offline")])
+def test_monitor_snapshot_excludes_sign_content_and_configuration(vision, status):
     assert monitor_snapshot({
         "running": False, "draining": False, "capture_fps": 0.0, "pose_fps": 0.0,
         "queue_depth": 0, "last_error": None, "utterances": ["private sentence"],
         "config": {"threshold": 0.2},
-    }) == {
+    }, vision) == {
         "running": False, "draining": False, "capture_fps": 0.0, "pose_fps": 0.0,
-        "queue_depth": 0, "last_error": None,
+        "queue_depth": 0, "last_error": None, "vision_status": status,
     }
 
 

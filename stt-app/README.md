@@ -75,6 +75,6 @@ flowchart LR
 
 - **Quản lý hội thoại:** xem, tạo, đổi tên, xóa và xuất danh sách.
 - **Quản lý thành viên:** phân quyền, mời người dùng và tự đặt lại mật khẩu qua Gmail.
-- **Theo dõi hệ thống:** trạng thái Pi, lịch sử kết nối, hoạt động nhận dạng và cảnh báo.
+- **Theo dõi hệ thống:** Tổng quan ưu tiên trạng thái Pi, Vision và việc cần xử lý. Thống kê tin nhắn nằm bên dưới. Trạng thái Pi dựa trên phản hồi của dịch vụ M2. Web Admin hiện “Chưa xác định” khi Pi chưa gửi trạng thái kết nối Vision.
 - **Lưu dữ liệu:** Web Admin ghi dữ liệu trên homelab, kể cả khi không có ai mở trang. Dữ liệu riêng trên laptop chưa đồng bộ lên homelab.
 - **Số liệu thiết bị:** máy chủ lấy trạng thái M2 để ghi lịch sử và cảnh báo. Bảng nhóm không lưu nội dung ký hiệu hay câu dịch.

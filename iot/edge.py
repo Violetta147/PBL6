@@ -51,9 +51,10 @@ def can_read_status(peer, trusted):
         return False
 
 
-def monitor_snapshot(state):
+def monitor_snapshot(state, vision):
     keys = ("running", "draining", "capture_fps", "pose_fps", "queue_depth", "last_error")
-    return {key: state.get(key) for key in keys}
+    status = "unknown" if vision is None else "online" if vision else "offline"
+    return {**{key: state.get(key) for key in keys}, "vision_status": status}
 
 
 def offline(status):
@@ -342,7 +343,7 @@ class Edge:
                     elif self.path != "/api/state":
                         self.send_json(404, {"error": "not found"})
                     else:
-                        self.send_json(200, monitor_snapshot(edge.manager.snapshot()))
+                        self.send_json(200, monitor_snapshot(edge.manager.snapshot(), edge.vision))
 
                 def do_POST(self):
                     self.send_json(405, {"error": "method not allowed"})

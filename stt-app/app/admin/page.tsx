@@ -16,7 +16,7 @@ type Overview = {
   days: { date: string; messages: number; sign: number }[];
 };
 type Detail = { conversation: Conversation; messages: Message[] };
-type Device = SlrSnapshot & { pose_fps?: number; turnCount?: number };
+type Device = SlrSnapshot & { pose_fps?: number; turnCount?: number; vision_status?: 'online' | 'offline' | 'unknown' };
 type Sample = { time: number; camera: number; pose: number | undefined };
 type Tab = 'overview' | 'history' | 'device' | 'events' | 'accounts' | 'audit';
 
@@ -165,7 +165,7 @@ function Dashboard({ user }: { user: User }) {
     }
     void readDevice();
     return () => { active = false; request?.abort(); clearTimeout(timer); };
-  }, [base, monitoring, ready]);
+  }, [base, monitoring, ready, revision]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -209,7 +209,19 @@ function Dashboard({ user }: { user: User }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const warning = monitoring && (connection === 'offline' || device?.last_error);
+  const vision = monitoring && connection === 'online' ? device?.vision_status : undefined;
+  const incident = !monitoring ? undefined
+    : connection === 'offline' ? {
+        title: 'Mất kết nối với máy nhận dạng',
+        next: 'Kiểm tra Pi có bật, dịch vụ M2 đang chạy và mạng từ máy chủ quản trị đến Pi.',
+      } : vision === 'offline' ? {
+        title: 'Mất kết nối với Vision',
+        next: 'Kiểm tra máy tính chạy Vision và kết nối mạng giữa máy đó với Pi.',
+      } : device?.last_error ? {
+        title: 'Máy nhận dạng báo lỗi',
+        next: 'Mở mục Thiết bị để xem lỗi gần nhất của máy nhận dạng.',
+      } : undefined;
+  const warning = Boolean(incident);
   function openGmail() {
     setProfile(false);
     dialog.current?.showModal();
@@ -245,7 +257,7 @@ function Dashboard({ user }: { user: User }) {
     <main className={s.main}>
       <header className={s.header}>
         <div><h1>{tabs[tab]}</h1><p>{{
-          overview: 'Hoạt động sử dụng và dữ liệu đã lưu trên máy này.',
+          overview: 'Trạng thái hệ thống và dữ liệu đã lưu.',
           history: 'Xem, chỉnh sửa và xuất danh sách hội thoại.',
           device: 'Chỉ số đọc trực tiếp từ dịch vụ nhận dạng ký hiệu.',
           events: 'Theo dõi các lần mất kết nối và lỗi nhận dạng.',
@@ -264,18 +276,51 @@ function Dashboard({ user }: { user: User }) {
       {loading && <p role="status">Đang tải dữ liệu…</p>}
       {error && <p className={s.error} role="alert">{error}</p>}
       {notice && <p className={s.notice} role="status">{notice}</p>}
-      {warning && (tab==='overview'||tab==='device') && <div role="alert" className={s.error}>
-        {connection === 'offline' ? 'Mất kết nối với máy nhận dạng.' : 'M2 báo lỗi.'}
+      {incident && tab === 'device' && <div role="alert" className={s.error}>
+        {incident.title}
         <button className={s.button} onClick={() => location.hash='events'}>Xem cảnh báo</button>
+      </div>}
+      {tab === 'overview' && <div className={s.opsGrid}>
+        <section className={s.panel} aria-labelledby="device-summary">
+          <h2 id="device-summary">Trạng thái thiết bị</h2>
+          <dl className={s.healthList}>
+            <div>
+              <dt>Raspberry Pi <small>Dịch vụ M2</small></dt>
+              <dd data-state={monitoring ? connection : 'unknown'}><span>{health}</span>
+                {lastSeen && <small>Phản hồi gần nhất · {timestamp(lastSeen)}</small>}
+              </dd>
+            </div>
+            <div>
+              <dt>Vision <small>Xử lý hình ảnh</small></dt>
+              <dd data-state={vision ?? 'unknown'}>{vision === 'online' ? 'Đã kết nối'
+                : vision === 'offline' ? 'Mất kết nối' : 'Chưa xác định'}</dd>
+            </div>
+          </dl>
+        </section>
+        <section className={s.panel} data-incident={Boolean(incident)} aria-labelledby="incident-summary">
+          <h2 id="incident-summary">Việc cần xử lý</h2>
+          {incident ? <>
+            <div role="alert" className={s.incidentSummary}><strong>{incident.title}</strong><p>{incident.next}</p></div>
+            <div className={s.toolbar}>
+              {connection === 'online' && <a href="#device" className={s.button}>Xem thiết bị</a>}
+              <a href="#events" className={s.textButton}>Xem diễn biến</a>
+            </div>
+          </> : <p className={s.muted}>{!monitoring ? 'Đã tạm dừng theo dõi trực tiếp.'
+            : connection === 'checking' ? 'Đang kiểm tra kết nối.'
+            : vision === 'online' ? 'Chưa phát hiện cảnh báo.'
+            : 'Chưa có dữ liệu về kết nối Vision.'}</p>}
+        </section>
       </div>}
       {(tab === 'events' || tab === 'accounts' || tab === 'audit') && <Operations key={tab} revision={revision} openGmail={openGmail} device={base} tab={tab} user={user} />}
       {overview && tab === 'overview' && <>
-        <div className={s.metrics}>
-          <Metric label="Hội thoại" value={count(overview.conversations)} note="Đang lưu" />
-          <Metric label="Tin nhắn" value={count(overview.messages)} note="Mọi nguồn nhập" />
-          <Metric label="Tin nhắn từ ký hiệu" value={count(overview.sources.sign)} note="Đã được lưu vào lịch sử" />
-          <Metric label="Máy nhận dạng" value={health} note={lastSeen ? 'Phản hồi lúc ' + timestamp(lastSeen) : 'Dịch vụ M2'} />
-        </div>
+        <section aria-labelledby="stats-summary">
+          <h2 className={s.statsHeading} id="stats-summary">Thống kê tin nhắn và hội thoại</h2>
+          <div className={s.summaryMetrics}>
+            <Metric label="Hội thoại" value={count(overview.conversations)} note="Đã lưu trên máy" />
+            <Metric label="Tin nhắn" value={count(overview.messages)} note="Mọi nguồn nhập" />
+            <Metric label="Tin từ ký hiệu" value={count(overview.sources.sign)} note="Đã lưu vào lịch sử" />
+          </div>
+        </section>
         <div className={s.overviewGrid}>
           <section className={s.panel}>
             <div className={s.sectionHead}><h2>Tin nhắn theo ngày</h2>
@@ -283,7 +328,7 @@ function Dashboard({ user }: { user: User }) {
                 <option value={7}>7 ngày</option><option value={30}>30 ngày</option>
               </select></div>
             <div className={s.legend}><span><i /> Tin nhắn từ ký hiệu</span><span><i /> Nguồn khác</span></div>
-            <div className={s.chart} role="img" aria-label="Biểu đồ tin nhắn đã lưu theo ngày">
+            <div className={[s.chart, s.messageChart].join(' ')} role="img" aria-label="Biểu đồ tin nhắn đã lưu theo ngày">
               {days.map((day, index) => <div className={s.column} key={day.date}>
                 <div className={s.barArea} title={day.date + ' · ' + day.messages + ' tin, ' + day.sign + ' từ ký hiệu'}>
                   <div className={s.total} style={{ height: (day.messages / peak * 100) + '%' }}>

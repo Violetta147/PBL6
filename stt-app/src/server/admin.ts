@@ -100,7 +100,7 @@ export function sessionCookie(name?: string) {
 export function record(data: Record<string, unknown>) {
   const {device, state, camera, pose, queue} = data;
   if (typeof device !== 'string' || !/^https?:\/\/[\w.:[\]-]+$/.test(device) || device.length > 200 ||
-      typeof state !== 'string' || !['offline','error','running','idle'].includes(state))
+      typeof state !== 'string' || !['offline','vision_offline','error','running','idle'].includes(state))
     throw new AppError('invalid', 'Địa chỉ hoặc trạng thái không hợp lệ.');
   const metric = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
   const db = database();
@@ -116,7 +116,7 @@ export function record(data: Record<string, unknown>) {
     }
     if (changed) {
       db.prepare('UPDATE alerts SET resolved=? WHERE device=? AND resolved IS NULL').run(now,device);
-      if (state === 'offline' || state === 'error')
+      if (state === 'offline' || state === 'vision_offline' || state === 'error')
         db.prepare('INSERT INTO alerts(device,state,time) VALUES(?,?,?)').run(device,state,now);
     }
     db.exec('COMMIT');

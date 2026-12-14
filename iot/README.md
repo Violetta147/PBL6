@@ -17,5 +17,5 @@ flowchart LR
 - **Mất mạng.** Pi tự kết nối lại và gửi bù các mẫu độ trễ còn lưu. Biểu đồ tốc độ có thể bị trống trong lúc mất kết nối.
 - **Cập nhật từ xa.** Pi kiểm tra gói rồi chờ hết phiên mới đổi bản. Nếu gói lỗi, Pi giữ bản đang dùng. Lần thử này dùng lại cùng trọng số.
 - **Đọc trạng thái.** “Mất kết nối Vision” nghĩa là Pi chưa liên lạc được với phần xử lý hình ảnh. Nếu số liệu ngừng cập nhật, xem thời điểm gửi cuối trước khi kết luận Pi đã tắt.
-- **Lịch sử thiết bị.** Web Admin trên homelab chỉ đọc trạng thái M2 từ Pi qua Tailscale rồi lưu lịch sử và cảnh báo.
+- **Lịch sử thiết bị.** Web Admin trên homelab đọc trạng thái M2 và kết quả kiểm tra Vision từ Pi qua Tailscale. Máy chủ lưu một cảnh báo khi phát hiện mất kết nối Vision và đóng cảnh báo khi trạng thái thay đổi.
 - **Nhật ký.** Homelab lưu hoạt động kết nối và cập nhật tại `~/pbl6-thingsboard/logs/`, giữ 30 ngày.
