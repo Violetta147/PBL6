@@ -2,7 +2,7 @@
 
 Ứng dụng nằm trong repository PBL6 hiện tại, dùng React/TypeScript/Tailwind CSS, Next.js/Node.js và Electron. Mốc này xây đường **nhập key tại máy → chọn một file → Deepgram `language=vi` → chữ cuối hoặc lỗi**. Chưa phải V1 hoàn chỉnh: thu micro Pi và triển khai Pi/kiosk thực tế còn ở các bước tiếp theo. V2/V3 chưa triển khai.
 
-Đọc [báo cáo P1 và hướng dẫn thử API thật](../reports/stt_v1_p1_20261107/BAO_CAO.md) trước khi quyết định bước tiếp theo.
+Đọc [báo cáo P1 và hướng dẫn thử API thật](https://github.com/Violetta147/PBL6/blob/58e45193f0ae6092916eb656647ff62a56c2138f/reports/stt_v1_p1_20261107/BAO_CAO.md) trước khi quyết định bước tiếp theo.
 
 ## Khởi động trên Windows
 
@@ -53,10 +53,28 @@ Backend tests dùng thư mục tạm và transport mô phỏng, không gọi Dee
 
 ## Bước tiếp theo
 
-Sau khi duyệt luồng giao diện, hoàn thiện thu và dừng trên Pi cùng các kiểm thử tích hợp V1. Dùng đường một file hiện có khi cần kiểm tra Deepgram. Chạy batch thí nghiệm bằng bộ chạy riêng. Trước thao tác Pi phải có lệnh, nơi chạy và đầu ra cần gửi lại. N02 còn thiếu lượt đo so sánh theo cùng phạm vi thời gian. Hoàn thành N02 trước khi xếp hạng tốc độ hoặc chọn bộ nhận dạng chạy tại máy dựa trên tốc độ. [Tiêu chí V1](../STT_PLAN_1_WEEK.md#approved-version-order)
+Sau khi duyệt luồng giao diện, hoàn thiện thu và dừng trên Pi cùng các kiểm thử tích hợp V1. Dùng đường một file hiện có khi cần kiểm tra Deepgram. Chạy batch thí nghiệm bằng bộ chạy riêng. Trước thao tác Pi phải có lệnh, nơi chạy và đầu ra cần gửi lại. N02 còn thiếu lượt đo so sánh theo cùng phạm vi thời gian. Hoàn thành N02 trước khi xếp hạng tốc độ hoặc chọn bộ nhận dạng chạy tại máy dựa trên tốc độ. [Tiêu chí V1](https://github.com/Violetta147/PBL6/blob/58e45193f0ae6092916eb656647ff62a56c2138f/STT_PLAN_1_WEEK.md#approved-version-order)
 
 ## Tài liệu API đã đối chiếu
 
 - [Deepgram: model và ngôn ngữ](https://developers.deepgram.com/docs/models-languages-overview), [nhận dạng audio đã ghi](https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded).
 - [Next.js Route Handlers](https://nextjs.org/docs/app/api-reference/file-conventions/route), [Tailwind CSS với Next.js](https://tailwindcss.com/docs/installation/framework-guides/nextjs).
 - [Electron: BrowserWindow](https://www.electronjs.org/docs/latest/api/browser-window).
+
+## Web Admin
+
+Web Admin trên homelab giúp nhóm quản lý và theo dõi Sign to Speech.
+
+```mermaid
+flowchart LR
+    M["Thành viên"] --> W["Web Admin"]
+    W --> D["Dữ liệu nhóm"]
+    P["Pi / M2"] --> W
+    W --> T["Lịch sử và cảnh báo thiết bị"]
+```
+
+- **Quản lý hội thoại:** xem, tạo, đổi tên, xóa và xuất danh sách.
+- **Quản lý thành viên:** phân quyền, mời người dùng và tự đặt lại mật khẩu qua Gmail.
+- **Theo dõi hệ thống:** Tổng quan ưu tiên trạng thái Pi, Vision và việc cần xử lý. Thống kê tin nhắn nằm bên dưới. Trạng thái Pi dựa trên phản hồi của dịch vụ M2. Web Admin hiện “Chưa xác định” khi Pi chưa gửi trạng thái kết nối Vision.
+- **Lưu dữ liệu:** Web Admin ghi dữ liệu trên homelab, kể cả khi không có ai mở trang. Dữ liệu riêng trên laptop chưa đồng bộ lên homelab.
+- **Số liệu thiết bị:** máy chủ lấy trạng thái M2 để ghi lịch sử và cảnh báo. Bảng nhóm không lưu nội dung ký hiệu hay câu dịch.

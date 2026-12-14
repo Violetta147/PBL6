@@ -5,27 +5,28 @@
 Dừng ở bước cần người dùng duyệt. Tiếp tục các phần độc lập đã được phép.
 
 - **SLR:** xin duyệt trước khi thay ngưỡng tách đoạn hoặc tiền xử lý đầu vào SL-GCN.
-- **Dữ liệu và mô hình:** xin duyệt trước khi thao tác với dữ liệu gốc trên Google Drive, huấn luyện lại hoặc thay trọng số `gcnCkpt.pt`.
+- **Dữ liệu và mô hình:** xin duyệt trước khi thao tác với dữ liệu gốc trên Google Drive, huấn luyện lại hoặc thay trọng số mô hình, kể cả `best.pt` và `slgcn_07b.onnx`.
 - **Golden Demo Set:** dùng kết quả người ký thử trực tiếp trước camera để đề xuất bộ từ. Chỉ chốt sau khi người dùng duyệt.
 - **Bàn giao:** xin duyệt trước khi đưa thay đổi vào demo chính thức, production hoặc tạo commit. Sau khi được duyệt, tạo commit cho từng thay đổi hoàn chỉnh với thông điệp mô tả rõ.
 
 ## Thay đổi và kiểm chứng
 
 1. **Chọn vị trí.** Trước khi tạo file code, notebook hoặc Markdown, nêu vị trí và trách nhiệm của file. Khi lập kế hoạch nhiều mô-đun cho SLR, dùng `slr-app/MVP/plans/`. Mỗi kế hoạch ghi đầu vào, đầu ra, file được phép sửa và lệnh kiểm chứng.
-2. **Kiểm tra xác định.** Với Python, chạy `python -m py_compile <file.py>`. Với TypeScript trong `stt-app/`, chạy `npm run build` hoặc `npm run typecheck` (`tsc --noEmit`) tùy phạm vi. Với bundle SLR, chạy `verify_bundle()` từ `slr-app/MVP/deployment/slgcn_feature_trial/prepare_clip.py` và chạy `verify_reference.py` trong cùng thư mục để đối chiếu mẫu tham chiếu. Dùng đầu ra của công cụ để kết luận về cú pháp, kiểu dữ liệu và mã băm.
+2. **Kiểm tra xác định.** Với Python, chạy `python -m py_compile <file.py>`. Với TypeScript trong `stt-app/`, chạy `npm run build` hoặc `npm run typecheck` (`tsc --noEmit`) tùy phạm vi. Dùng đầu ra của công cụ để kết luận về cú pháp, kiểu dữ liệu và mã băm.
 3. **Xác minh hành vi.** Chạy kiểm thử liên quan đến đầu vào và đầu ra đã thay đổi theo bảng bên dưới. Cập nhật tài liệu và kiểm thử liên quan trong cùng thay đổi chức năng. Ghi các kiểm tra đã chạy và kết quả trước khi đề xuất commit.
 
 ## SLR và STT
 
-**SLR.** Trong `slr-app/MVP/`, giữ `deployment/` bất biến theo SHA-256, bao gồm checkpoint, `feature_extract/`, `slgcn_feature_trial/` và `label_map_v1.json`. Đặt mã kiosk, ghi clip và kiểm thử tích hợp trong `desktop_mvp/`. Đặt phân tích landmark và cặp nhầm lẫn trong `diagnostics/`, thuật toán tìm biên và tách chuỗi trong `segmentation/`. Dùng `local_data/` cho clip mẫu, clip quay thử và âm thanh `tts/0.mp3..399.mp3`. Dùng `outputs/` cho báo cáo chạy thử. Git bỏ qua clip `*.avi` trong `local_data/` và các đầu ra thực nghiệm.
+**SLR.** Mã nhận dạng nằm trong `slr-m2/`. Phần tách đoạn ở `deployment/m1/`, máy chủ và kết nối Vision ở `deployment/m2/`. Giữ nguyên trọng số, cấu hình và bảng nhãn trong `slr-m2/models/` khi dọn kho mã. Không đổi tên hoặc di chuyển 400 tệp `slr-app/MVP/local_data/tts/0.mp3..399.mp3` vì máy chủ và lệnh triển khai Pi dùng đường dẫn này.
 
-Chạy các lệnh SLR từ `slr-app/MVP/`.
+Chạy kiểm thử nhận dạng từ `slr-m2/`. Dùng video `../slr-app/MVP/local_data/014159.mp4` hoặc đặt `PBL6_M2_SAMPLE_CLIP` trỏ tới tệp mẫu. Nếu thiếu mẫu, ghi rõ ca bị bỏ qua. Không đưa video riêng vào Git.
 
 | Phần thay đổi | Kiểm tra |
 | --- | --- |
-| Máy chủ hoặc trạng thái kiosk | `python -u desktop_mvp/test_demo_server.py` |
-| Chuyển trạng thái DOM hoặc giao diện | `node desktop_mvp/verify_transitions.js` |
-| Đường nhận dạng, trọng số hoặc tiền xử lý | Kiểm tra bundle và chạy `python -X utf8 desktop_mvp/check_clip.py local_data/014159.mp4 --expected "Dài" --expected-frames 59` |
+| Tách đoạn | `python -m pytest -q deployment/m1/test_segmenter.py` |
+| Nhận dạng, máy chủ, Vision và kết nối Pi | `python -m pytest -q -rs deployment/m2/test_m2.py deployment/m2/test_m2_split.py` |
+| ThingsBoard và cập nhật mô hình | Từ gốc kho mã, chạy `python -m pytest -q iot/test_edge.py` |
+| Giao diện hội thoại và Web Admin | Từ `stt-app/`, chạy `npm run build` rồi `npm run test:ui -- tests/ui/application.spec.ts tests/ui/admin.spec.ts` |
 
 **STT.** Khi làm trong `stt-app/`, đọc [hướng dẫn của phân hệ](stt-app/AGENTS.md) trước khi sửa mã. Chạy lệnh TypeScript từ thư mục đó.
 

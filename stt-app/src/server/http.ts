@@ -36,7 +36,24 @@ function validateOriginHeader(request: Request, expectedOrigin: string, mutation
   }
 }
 
+function matchesAdminHost(request: Request, mutation: boolean): boolean {
+  if (process.env.PBL6_ADMIN_ONLY !== '1') return false;
+  const host = request.headers.get('host');
+  if (host === 'admin:3100' && request.headers.get('x-pbl6-team') === '1') {
+    validateOriginHeader(request, 'http://admin:3100', mutation, 'Nguồn yêu cầu không hợp lệ.');
+    return true;
+  }
+  const lan = process.env.PBL6_LAN_IP ?? '';
+  const vpn = process.env.PBL6_TAILSCALE_IP ?? '';
+  const allowedLan = IPV4_RE.test(lan) && isPrivateLanHostname(lan) && host === lan + ':3310';
+  const allowedVpn = /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(vpn) && host === vpn + ':3310';
+  if (!allowedLan && !allowedVpn) return false;
+  validateOriginHeader(request, 'http://' + host, mutation, 'Nguồn yêu cầu không hợp lệ.');
+  return true;
+}
+
 export function requireLocalOrigin(request: Request, mutation = false): void {
+  if (matchesAdminHost(request, mutation)) return;
   const url = new URL(request.url);
   // Next.js bound to 0.0.0.0 constructs request.url with hostname 0.0.0.0; Host header still enforces loopback below.
   if (!['127.0.0.1', 'localhost', '[::1]', '0.0.0.0'].includes(url.hostname))
@@ -57,6 +74,7 @@ export function requireLocalOrigin(request: Request, mutation = false): void {
 
 /** Allow read-only Companion history sync from loopback or RFC1918 / .local LAN hosts only. */
 export function requireCompanionReadOrigin(request: Request): void {
+  if (matchesAdminHost(request, false)) return;
   const url = new URL(request.url);
   if (url.hostname !== '0.0.0.0' && !isPrivateLanHostname(url.hostname)) {
     throw new AppError('local_only', 'Trình duyệt đồng hành chỉ hỗ trợ trong mạng cục bộ (LAN).', 403);

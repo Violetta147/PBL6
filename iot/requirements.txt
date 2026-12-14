@@ -1,0 +1,4 @@
+# Install in the existing slr-m2 Python environment.
+cryptography>=46.0.5,<49
+paho-mqtt==2.1.0
+requests>=2.32.5,<3

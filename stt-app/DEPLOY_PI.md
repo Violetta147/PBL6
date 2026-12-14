@@ -2,7 +2,7 @@
 
 Mục tiêu là chạy **Pi 4 và màn cảm ứng NH2067** độc lập. Sau khi khởi động, ứng dụng mở toàn màn hình và cho phép **thu giọng tiếng Việt → dừng → sửa bản chép lời → gửi → mở lại trong Lịch sử**. Backend chạy trên Pi tại `127.0.0.1:3100`. Cần Internet khi gửi bản thu đến Deepgram.
 
-Màn NH2067 đã lên hình và nhận chạm qua HDMI và USB trong lần thử thiết bị. Bản STT `8855f3cc` đã có launcher Electron, thu micro và đóng gói. Cần xác nhận luồng thu, gửi và tự mở kiosk trên Pi thật. Dùng commit này làm mốc thử có thể tái lập. [Bàn giao STT](../STT_SHIFT_HANDOFF.md) · [Hướng dẫn màn hình](../HUONG_DAN_NH2067_PI4.md) · [Cấu hình ứng dụng](package.json)
+Màn NH2067 đã lên hình và nhận chạm qua HDMI và USB trong lần thử thiết bị. Bản STT `8855f3cc` đã có launcher Electron, thu micro và đóng gói. Cần xác nhận luồng thu, gửi và tự mở kiosk trên Pi thật. Dùng commit này làm mốc thử có thể tái lập. [Bàn giao STT](https://github.com/Violetta147/PBL6/blob/58e45193f0ae6092916eb656647ff62a56c2138f/STT_SHIFT_HANDOFF.md) · [Hướng dẫn màn hình](https://github.com/Violetta147/PBL6/blob/58e45193f0ae6092916eb656647ff62a56c2138f/HUONG_DAN_NH2067_PI4.md) · [Cấu hình ứng dụng](package.json)
 
 ## 1. Kiểm tra môi trường trên Pi
 
@@ -138,7 +138,7 @@ Trong lần kiểm tra, PipeWire chỉ thấy đầu ra tai nghe 3,5 mm và chư
 | Lỗi và thử lại | Giữ một dòng chữ trong ô soạn rồi kiểm tra trường hợp mất mạng hoặc ngắt micro. Ghi lại phản hồi thực tế. Cần giữ được bản nháp và huỷ yêu cầu gửi đang chờ khi nhận dạng thất bại. Sau khi khôi phục kết nối, thu lại thành công. |
 | Mở lại | Đóng và mở lại ứng dụng. Kiểm tra lựa chọn micro, lịch sử và khả năng gửi tiếp trong hội thoại cũ. |
 
-Ghi commit, tên micro, câu nói dự kiến, chữ trả về và trạng thái gửi cho từng lượt. Ghi số giây từ lúc dừng đến lúc có chữ nếu cần so sánh sau này. Nhập API key trực tiếp trên Pi. Khi gửi bằng chứng, chỉ gửi đầu ra đã bỏ key và dữ liệu riêng tư. [Luồng V1 đã duyệt](../STT_PRODUCT_UI_UX.md)
+Ghi commit, tên micro, câu nói dự kiến, chữ trả về và trạng thái gửi cho từng lượt. Ghi số giây từ lúc dừng đến lúc có chữ nếu cần so sánh sau này. Nhập API key trực tiếp trên Pi. Khi gửi bằng chứng, chỉ gửi đầu ra đã bỏ key và dữ liệu riêng tư. [Luồng V1 đã duyệt](https://github.com/Violetta147/PBL6/blob/58e45193f0ae6092916eb656647ff62a56c2138f/STT_PRODUCT_UI_UX.md)
 
 ## 4. Mở kiosk và thử sau khi khởi động lại
 

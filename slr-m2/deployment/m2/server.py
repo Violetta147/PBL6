@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 import dataclasses
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -217,6 +217,7 @@ def create_app(
     measure_pose: bool = False,
     pose_transport: str = "websocket",
     pose_max_in_flight: int = 1,
+    event_listener: Callable[[dict[str, Any]], None] | None = None,
 ) -> FastAPI:
     if pose_max_in_flight not in (1, 2):
         raise ValueError("pose_max_in_flight must be 1 or 2")
@@ -247,10 +248,15 @@ def create_app(
     if utterance_rest is not None:
         cfg = dataclasses.replace(cfg, utterance_rest=float(utterance_rest))
 
+    def publish(event):
+        hub.publish_from_thread(event)
+        if event_listener is not None:
+            event_listener(event)
+
     manager = LiveSessionManager(
         classifier_fn=rt["fn"],
         config=cfg,
-        on_event=hub.publish_from_thread,
+        on_event=publish,
         pose_provider=rt["pose_provider"],
         on_capture_start=rt["on_capture_start"],
         measure_pose=measure_pose,
@@ -304,10 +310,11 @@ def create_app(
     @app.get("/api/health")
     def health():
         snap = manager.snapshot()
+        bone = getattr(controller, "bone_classifier", None)
         return {
             "status": "ok",
             "schema_version": snap["schema_version"],
-            "model": model_identity,
+            "model": dict(bone.identity) if bone is not None else model_identity,
             "running": snap["running"],
             "draining": snap["draining"],
             "ws_clients": hub.client_count,
