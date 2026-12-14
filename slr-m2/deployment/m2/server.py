@@ -18,8 +18,8 @@ from pydantic import BaseModel
 
 from deployment.m1.common import DEFAULT_BUNDLE, ROOT
 from deployment.m2.classifier import BoneClassifier, SLRClassifier
-from deployment.m2.pipeline import LiveSessionManager, load_frozen_config
-from deployment.m2.remote_clients import RemotePoseClient, SplitClassifierClient
+from deployment.m2.pipeline import DEFAULT_UTTERANCE_REST_SECONDS, LiveSessionManager, load_frozen_config
+from deployment.m2.remote_clients import DEFAULT_FALLBACK_THRESHOLD_SECONDS, RemotePoseClient, SplitClassifierClient
 
 INDEX_HTML = Path(__file__).with_name("index.html")
 DEFAULT_TTS_DIR = ROOT.parent / "slr-app" / "MVP" / "local_data" / "tts"
@@ -31,9 +31,20 @@ class StartSessionRequest(BaseModel):
     realtime_video: bool = True
 
 
+class PickGlossCandidateRequest(BaseModel):
+    session_id: str
+    label_id: int
+    allow_closed: bool = False
+
+
 class RuntimeFallbackRequest(BaseModel):
     fallback_active: bool
     reason: str | None = None
+
+
+class FinishUtteranceRequest(BaseModel):
+    session_id: str
+    utterance_id: str
 
 
 class WebSocketHub:
@@ -105,6 +116,8 @@ def _build_runtime(
     pose_provider: Any,
     on_capture_start: Any,
     runtime_controller: Any,
+    crop_rescue_enabled: bool,
+    pose_transport: str,
 ) -> dict[str, Any]:
     if inference_mode not in ("local", "pi-split", "remote-fallback"):
         raise ValueError(f"Unsupported inference_mode: {inference_mode}")
@@ -127,7 +140,7 @@ def _build_runtime(
             raise ValueError(f"vision_backend_url is required when inference_mode={inference_mode!r}")
         closables: list[Any] = []
         if pose_provider is None:
-            remote_pose = RemotePoseClient(vision_backend_url)
+            remote_pose = RemotePoseClient(vision_backend_url, transport=pose_transport)
             closables.append(remote_pose)
             pose_provider = remote_pose.detect_pose_8
             if on_capture_start is None:
@@ -161,17 +174,18 @@ def _build_runtime(
             model_identity = {"bundle": "remote-vision-backend", "vision_backend_url": vision_backend_url}
 
         return {
-            "fn": split_client.classify_frames,
+            "fn": split_client.classify_segment,
             "model_identity": model_identity,
             "pose_provider": pose_provider,
             "on_capture_start": on_capture_start,
             "controller": split_client,
             "closables": closables,
+            "remote_pose": remote_pose,
         }
 
     loaded_classifier = classifier
     if loaded_classifier is None and preload_model:
-        loaded_classifier = SLRClassifier(bundle=bundle)
+        loaded_classifier = SLRClassifier(bundle=bundle, crop_rescue_enabled=crop_rescue_enabled)
     if loaded_classifier is None:
         raise ValueError("Either classifier, classifier_fn, or preload_model=True is required")
 
@@ -193,12 +207,24 @@ def create_app(
     tts_dir: Path = DEFAULT_TTS_DIR,
     inference_mode: str = "local",
     vision_backend_url: str | None = None,
-    fallback_threshold_seconds: float = 1.5,
+    fallback_threshold_seconds: float = DEFAULT_FALLBACK_THRESHOLD_SECONDS,
     pose_provider: Any = None,
     on_capture_start: Any = None,
     runtime_controller: Any = None,
-    utterance_rest: float | None = None,
+    utterance_rest: float | None = DEFAULT_UTTERANCE_REST_SECONDS,
+    *,
+    crop_rescue_enabled: bool = False,
+    measure_pose: bool = False,
+    pose_transport: str = "websocket",
+    pose_max_in_flight: int = 1,
 ) -> FastAPI:
+    if pose_max_in_flight not in (1, 2):
+        raise ValueError("pose_max_in_flight must be 1 or 2")
+    if pose_max_in_flight == 2 and (
+        pose_transport != "websocket" or inference_mode == "local"
+        or pose_provider is not None or classifier_fn is not None
+    ):
+        raise ValueError("Two in-flight frames require remote WebSocket pose")
     hub = WebSocketHub()
     rt = _build_runtime(
         bundle=bundle,
@@ -211,6 +237,8 @@ def create_app(
         pose_provider=pose_provider,
         on_capture_start=on_capture_start,
         runtime_controller=runtime_controller,
+        crop_rescue_enabled=crop_rescue_enabled,
+        pose_transport=pose_transport,
     )
     model_identity = rt["model_identity"]
     controller = rt["controller"]
@@ -225,6 +253,8 @@ def create_app(
         on_event=hub.publish_from_thread,
         pose_provider=rt["pose_provider"],
         on_capture_start=rt["on_capture_start"],
+        measure_pose=measure_pose,
+        pipelined_pose_client=rt.get("remote_pose") if pose_max_in_flight == 2 else None,
     )
     idle_jpeg = _make_idle_jpeg()
 
@@ -288,6 +318,19 @@ def create_app(
     def state():
         return manager.snapshot()
 
+    @app.get("/api/metrics/pose")
+    def pose_metrics(include_frames: bool = False):
+        metrics = manager.pose_metrics
+        if not measure_pose:
+            raise HTTPException(status_code=404, detail="Start the edge server with --measure-pose")
+        if metrics is None:
+            raise HTTPException(status_code=409, detail="Start a live camera session with remote vision")
+        return {
+            **metrics.report(include_frames),
+            "pose_transport": pose_transport,
+            "pose_max_in_flight": pose_max_in_flight,
+        }
+
     @app.post("/api/runtime/fallback")
     def runtime_fallback(req: RuntimeFallbackRequest):
         if controller is None:
@@ -330,6 +373,32 @@ def create_app(
     async def session_stop():
         snap = await asyncio.to_thread(manager.stop_session, 120.0)
         return {"ok": True, "state": snap}
+
+    @app.post("/api/session/utterance/finish")
+    async def finish_utterance(req: FinishUtteranceRequest):
+        try:
+            uid = manager.finish_utterance(req.session_id, req.utterance_id)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        # Wait for this utterance's FIFO marker, not for future camera work.
+        for _ in range(900):
+            snap = manager.snapshot()
+            if snap["session_id"] != req.session_id:
+                raise HTTPException(status_code=409, detail="Phiên ký đã thay đổi.")
+            if any(u["utterance_id"] == uid for u in snap["utterances"]):
+                return {"ok": True, "utterance_id": uid, "state": snap}
+            await asyncio.sleep(0.05)
+        raise HTTPException(status_code=504, detail="Nhận dạng chưa hoàn tất. Bản nháp vẫn được giữ, hãy thử lại.")
+
+    @app.post("/api/session/glosses/{segment_id}/candidate")
+    def pick_gloss_candidate(segment_id: str, req: PickGlossCandidateRequest):
+        try:
+            gloss = manager.pick_gloss_candidate(
+                req.session_id, segment_id, req.label_id, allow_closed=req.allow_closed,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return {"gloss": gloss}
 
     @app.get("/video_feed")
     async def video_feed():
@@ -378,10 +447,30 @@ def main() -> None:
         default="local",
     )
     parser.add_argument("--vision-backend-url", default=None)
-    parser.add_argument("--fallback-threshold", type=float, default=1.5)
-    parser.add_argument("--utterance-rest", type=float, default=4.0)
+    parser.add_argument("--pose-transport", choices=("websocket", "http"), default="websocket")
+    parser.add_argument(
+        "--pose-max-in-flight", type=int, choices=(1, 2), default=1,
+        help="Use 2 to overlap binary WebSocket requests during live LAN camera capture",
+    )
+    parser.add_argument(
+        "--fallback-threshold", type=float, default=DEFAULT_FALLBACK_THRESHOLD_SECONDS,
+        help="Enable automatic LAN inference fallback above this many seconds (0 disables it)",
+    )
+    parser.add_argument("--utterance-rest", type=float, default=DEFAULT_UTTERANCE_REST_SECONDS)
+    parser.add_argument(
+        "--crop-rescue", action=argparse.BooleanOptionalAction, default=False,
+        help="Enable crop rescue for local extraction; configure the Vision Backend in split mode",
+    )
+    parser.add_argument(
+        "--measure-pose", action="store_true",
+        help="Collect live LAN pose timing at GET /api/metrics/pose",
+    )
     parser.add_argument("--tts-dir", type=Path, default=DEFAULT_TTS_DIR)
     args = parser.parse_args()
+    if args.pose_max_in_flight == 2 and (
+        args.pose_transport != "websocket" or args.inference_mode == "local"
+    ):
+        parser.error("--pose-max-in-flight 2 requires WebSocket and remote vision")
 
     import uvicorn
 
@@ -393,6 +482,10 @@ def main() -> None:
         vision_backend_url=args.vision_backend_url,
         fallback_threshold_seconds=args.fallback_threshold,
         utterance_rest=args.utterance_rest,
+        crop_rescue_enabled=args.crop_rescue,
+        measure_pose=args.measure_pose,
+        pose_transport=args.pose_transport,
+        pose_max_in_flight=args.pose_max_in_flight,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 

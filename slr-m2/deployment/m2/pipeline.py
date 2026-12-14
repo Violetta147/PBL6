@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from collections import deque
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, replace
+import inspect
 import json
 import math
 import platform
@@ -11,7 +12,7 @@ import queue
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, TYPE_CHECKING
 import uuid
 
 import cv2
@@ -19,10 +20,20 @@ import numpy as np
 
 from deployment.m1.common import ROOT
 from deployment.m1.segmenter import Config, Segmenter, arm_states
+from deployment.m2.classifier import POSE_SLOTS, extract_pose_8
+from deployment.m2.pose_metrics import PoseMetrics
+
+if TYPE_CHECKING:
+    from deployment.m2.remote_clients import RemotePoseClient
 
 SCHEMA_VERSION = "m2.v1"
 FROZEN_CONFIG_PATH = ROOT / "deployment/m1/frozen-config.json"
-POSE_SLOTS = (11, 12, 13, 14, 15, 16, 23, 24)
+DEFAULT_UTTERANCE_REST_SECONDS = 4.0
+UTTERANCE_TRACKING_GRACE_SECONDS = 0.5
+TIMESTAMP_TOLERANCE = 1e-9
+LIVE_CAPTURE_FPS = 25
+MAX_PENDING_POSE_FRAMES = 1
+_extract_pose_8 = extract_pose_8
 
 
 def load_frozen_config(path: Path = FROZEN_CONFIG_PATH) -> Config:
@@ -60,18 +71,59 @@ class FrameRingBuffer:
             self._items.clear()
 
 
-def _extract_pose_8(pose_result: Any) -> tuple[list[list[float]], list[float]]:
-    pose = [[0.0, 0.0, 0.0] for _ in range(8)]
-    visibility = [0.0] * 8
-    if pose_result and pose_result.pose_landmarks:
-        landmarks = pose_result.pose_landmarks.landmark
-        for slot, joint in enumerate(POSE_SLOTS):
-            pt = landmarks[joint]
-            x, y, z, vis = float(pt.x), float(pt.y), float(pt.z), float(pt.visibility)
-            if math.isfinite(x) and math.isfinite(y) and math.isfinite(z) and math.isfinite(vis):
-                pose[slot] = [x, y, z]
-                visibility[slot] = vis
-    return pose, visibility
+def _accepts_kwargs(fn: Any, required_names: tuple[str, ...]) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    params = sig.parameters.values()
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params):
+        return True
+    param_names = set(sig.parameters.keys())
+    return all(name in param_names for name in required_names)
+
+
+class _UtteranceRestTimer:
+    """Count observed rest time, pausing across brief tracking losses."""
+
+    def __init__(self, config: Config) -> None:
+        self._config = config
+        self._last_timestamp: float | None = None
+        self._last_rest: float | None = None
+        self._rest_seconds = 0.0
+
+    def observe(self, timestamp: float, arms: list[str | None]) -> bool:
+        previous_timestamp = self._last_timestamp
+        self._last_timestamp = timestamp
+        timestamp_gap = (
+            previous_timestamp is not None
+            and timestamp - previous_timestamp > self._config.gap + TIMESTAMP_TOLERANCE
+        )
+        if timestamp_gap or "active" in arms:
+            self._last_rest = None
+            self._rest_seconds = 0.0
+
+        if not all(arm == "rest" for arm in arms):
+            return False
+
+        if self._last_rest is not None:
+            elapsed = timestamp - self._last_rest
+            if self._last_rest == previous_timestamp:
+                self._rest_seconds += elapsed
+            elif elapsed > UTTERANCE_TRACKING_GRACE_SECONDS + TIMESTAMP_TOLERANCE:
+                self._rest_seconds = 0.0
+
+        self._last_rest = timestamp
+        return self._rest_seconds + TIMESTAMP_TOLERANCE >= self._config.utterance_rest
+
+
+@dataclass
+class _PendingPose:
+    seq: int
+    timestamp: float
+    run_hands: bool
+    timing: dict[str, Any] | None
+    deadline: float = 0.0
 
 
 class LiveSessionManager:
@@ -86,14 +138,22 @@ class LiveSessionManager:
         ring_seconds: float = 20.0,
         pose_provider: Callable[[np.ndarray, str], tuple[list[list[float]], list[float]]] | None = None,
         on_capture_start: Callable[[str], None] | None = None,
+        measure_pose: bool = False,
+        pipelined_pose_client: RemotePoseClient | None = None,
     ) -> None:
         self._classifier_fn = classifier_fn
-        self.config = config or load_frozen_config()
+        self._classifier_accepts_stream = _accepts_kwargs(
+            classifier_fn, ("session_id", "start", "end", "target_seq")
+        )
+        self.config = config or replace(load_frozen_config(), utterance_rest=DEFAULT_UTTERANCE_REST_SECONDS)
         self._on_event = on_event
         self._max_queue_size = max_queue_size
         self._ring_seconds = ring_seconds
         self._pose_provider = pose_provider
         self._on_capture_start = on_capture_start
+        self._measure_pose = measure_pose
+        self._pipelined_pose_client = pipelined_pose_client
+        self.pose_metrics: PoseMetrics | None = None
 
         self._state_lock = threading.RLock()
         self._frame_lock = threading.RLock()
@@ -107,6 +167,9 @@ class LiveSessionManager:
         self._stop_event = threading.Event()
 
         self._segmenter = Segmenter(self.config)
+        self._utterance_rest = _UtteranceRestTimer(self.config)
+        self._utterance_id = 0
+        self._utterance_has_segments = False
         self._ring = FrameRingBuffer(max_seconds=ring_seconds)
         # Unbounded queue for tiny control events; heavy segment jobs are capped by _pending_segments.
         self._work_queue: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -124,13 +187,14 @@ class LiveSessionManager:
         self._closed_utterances: set[str] = set()
         self._incomplete_events: list[dict[str, Any]] = []
         self._last_error: str | None = None
+        self._consecutive_pose_errors = 0
         self._capture_open_event = threading.Event()
         self._capture_open_error: Exception | None = None
         self._last_status_emit = 0.0
         self._capture_fps = 0.0
         self._pose_fps = 0.0
-        self._latest_capture_item: tuple[float, np.ndarray] | None = None
-        self._latest_capture_seq = 0
+        self._pose_frames: deque[tuple[int, float, np.ndarray]] = deque()
+        self._last_streamed_seq = 0
         self._pose_cond = threading.Condition()
 
     def _emit(self, event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -155,6 +219,42 @@ class LiveSessionManager:
     def get_latest_frame(self) -> np.ndarray | None:
         with self._frame_lock:
             return None if self._latest_frame is None else self._latest_frame.copy()
+
+    def pick_gloss_candidate(
+        self, session_id: str, segment_id: str, label_id: int, *, allow_closed: bool = False
+    ) -> dict[str, Any]:
+        with self._state_lock:
+            if session_id != self._session_id:
+                raise ValueError("Phiên ký đã thay đổi.")
+            for index, record in enumerate(self._glosses):
+                if record["segment_id"] == segment_id:
+                    break
+            else:
+                raise ValueError("Không tìm thấy ký hiệu trong phiên này.")
+
+            selected = record.get("selected_candidate")
+            if selected is not None:
+                if selected["label_id"] == label_id:
+                    return record
+                raise ValueError("Ký hiệu này đã được xác nhận.")
+            if record["utterance_id"] in self._closed_utterances and not allow_closed:
+                raise ValueError("Lượt ký đã chốt.")
+            if not record["raw"]["low_confidence"]:
+                raise ValueError("Ký hiệu này đã rõ.")
+            candidate = next(
+                (item for item in record["raw"]["top5"][:3] if item["label_id"] == label_id),
+                None,
+            )
+            if candidate is None:
+                raise ValueError("Ứng viên nằm ngoài ba gợi ý của ký hiệu.")
+
+            updated = {**record, "selected_candidate": candidate}
+            self._glosses[index] = updated
+            pending = self._pending_utterance_items.get(record["utterance_id"])
+            if pending is not None:
+                pending[pending.index(record)] = updated
+            self._emit("gloss_corrected", {"gloss": updated})
+            return updated
 
     def snapshot(self) -> dict[str, Any]:
         with self._state_lock:
@@ -182,9 +282,13 @@ class LiveSessionManager:
             self._event_seq = 0
             self._session_id = f"live-{uuid.uuid4().hex[:10]}"
             self._running = True
+            self.pose_metrics = None
             self._draining = False
             self._stop_event.clear()
             self._segmenter = Segmenter(self.config)
+            self._utterance_rest = _UtteranceRestTimer(self.config)
+            self._utterance_id = 0
+            self._utterance_has_segments = False
             self._ring = FrameRingBuffer(max_seconds=self._ring_seconds)
             self._work_queue = queue.Queue()
             self._pending_segments = 0
@@ -195,12 +299,14 @@ class LiveSessionManager:
             self._closed_utterances = set()
             self._incomplete_events = []
             self._last_error = None
+            self._consecutive_pose_errors = 0
             self._capture_open_event = threading.Event()
             self._capture_open_error = None
             self._capture_fps = 0.0
             self._pose_fps = 0.0
-            self._latest_capture_item = None
-            self._latest_capture_seq = 0
+            with self._pose_cond:
+                self._pose_frames.clear()
+            self._last_streamed_seq = 0
             return self._session_id
 
     def start_manual_session(self) -> str:
@@ -254,6 +360,8 @@ class LiveSessionManager:
                     self._last_error = str(err)
                 raise ValueError(str(err))
         else:
+            if self._measure_pose and self._pose_provider is not None:
+                self.pose_metrics = PoseMetrics(session_id, LIVE_CAPTURE_FPS, MAX_PENDING_POSE_FRAMES)
             self._capture_thread = threading.Thread(
                 target=self._camera_reader_loop,
                 args=(session_id, epoch, camera_index),
@@ -290,6 +398,39 @@ class LiveSessionManager:
         arms: list[str | None],
         frame: np.ndarray | None = None,
     ) -> list[dict[str, Any]]:
+        # Serialize the manual utterance marker with pose observations. No thresholds change.
+        with self._state_lock:
+            return self._feed_step(timestamp, arms, frame)
+
+    def finish_utterance(self, session_id: str, utterance_id: str) -> str:
+        """Close an idle utterance through the FIFO, without stopping capture."""
+        with self._state_lock:
+            if session_id != self._session_id:
+                raise ValueError("Phiên ký đã thay đổi.")
+            if utterance_id in self._closed_utterances:
+                return utterance_id
+            if not self._running or self._draining:
+                raise ValueError("Đang hoàn tất phiên ký. Hãy chờ kết quả nhận dạng.")
+            if utterance_id != str(self._utterance_id):
+                raise ValueError("Lượt này đang được hoàn tất. Hãy chờ kết quả.")
+            if self._segmenter.state in ("CAPTURING", "END_PENDING"):
+                raise ValueError("Hãy buông hai tay để hoàn tất ký hiệu đang ghi trước khi kết thúc câu.")
+            if not self._utterance_has_segments:
+                raise ValueError("Chưa có ký hiệu hoàn tất trong lượt này.")
+            self._enqueue_work({"kind": "utterance_end", "utterance_id": utterance_id,
+                                "timestamp": self._utterance_rest._last_timestamp or 0.0,
+                                "reason": "manual"})
+            self._utterance_id += 1
+            self._utterance_has_segments = False
+            self._utterance_rest = _UtteranceRestTimer(self.config)
+            return utterance_id
+
+    def _feed_step(
+        self,
+        timestamp: float,
+        arms: list[str | None],
+        frame: np.ndarray | None = None,
+    ) -> list[dict[str, Any]]:
         """Feed one strictly-increasing timestamped observation into M1 Segmenter."""
         if not self._running:
             return []
@@ -299,7 +440,7 @@ class LiveSessionManager:
                 self._latest_frame = frame
 
         prev_state = self._segmenter.state
-        events = self._segmenter.feed(timestamp, arms)
+        segmenter_events = self._segmenter.feed(timestamp, arms)
         with self._state_lock:
             self._arms = list(arms)
             new_state = self._segmenter.state
@@ -319,15 +460,26 @@ class LiveSessionManager:
                 },
             )
 
-        for ev in events:
-            self._handle_segmenter_event(ev, timestamp)
+        # M1 owns segment boundaries. M2 owns utterance IDs and the pause-aware rest clock.
+        events = [
+            self._handle_segmenter_event(ev)
+            for ev in segmenter_events
+            if ev.get("type") != "utterance_end"
+        ]
+        if self._utterance_rest.observe(timestamp, arms) and self._utterance_has_segments:
+            ended = {
+                "type": "utterance_end",
+                "utterance_id": str(self._utterance_id),
+                "timestamp": timestamp,
+            }
+            self._enqueue_work({"kind": "utterance_end", **ended})
+            self._utterance_id += 1
+            self._utterance_has_segments = False
+            events.append(ended)
         return events
 
-    def _handle_segmenter_event(self, ev: dict[str, Any], wall_ts: float) -> None:
-        if ev.get("type") == "utterance_end":
-            self._enqueue_work({"kind": "utterance_end", "utterance_id": ev["utterance_id"], "timestamp": ev["timestamp"]})
-            return
-
+    def _handle_segmenter_event(self, ev: dict[str, Any]) -> dict[str, Any]:
+        ev = {**ev, "utterance_id": str(self._utterance_id)}
         status = ev.get("status")
         if status == "complete":
             frames, timestamps = self._ring.slice(ev["start"], ev["end"])
@@ -336,24 +488,28 @@ class LiveSessionManager:
                 with self._state_lock:
                     self._incomplete_events.append(incomplete)
                 self._emit("segment_incomplete", {"segment": incomplete})
-                return
+                return ev
 
             self._emit("segment_complete", {"segment": ev, "frame_count": len(frames)})
-            self._enqueue_work(
+            queued = self._enqueue_work(
                 {
                     "kind": "segment",
+                    "session_id": self._session_id,
                     "segment": ev,
                     "frames": frames,
                     "timestamps": timestamps,
+                    "target_seq": self._last_streamed_seq,
                     "enqueued_at": time.perf_counter(),
                 }
             )
+            self._utterance_has_segments |= queued
         elif status == "incomplete":
             with self._state_lock:
                 self._incomplete_events.append(ev)
             self._emit("segment_incomplete", {"segment": ev})
+        return ev
 
-    def _enqueue_work(self, item: dict[str, Any]) -> None:
+    def _enqueue_work(self, item: dict[str, Any]) -> bool:
         if item.get("kind") == "segment":
             with self._state_lock:
                 if self._pending_segments >= self._max_queue_size:
@@ -365,8 +521,9 @@ class LiveSessionManager:
                     overflow = None
             if overflow is not None:
                 self._emit("segment_incomplete", {"segment": overflow})
-                return
+                return False
         self._work_queue.put_nowait(item)
+        return True
 
     def stop_session(self, wait_timeout: float = 120.0) -> dict[str, Any]:
         """Stop capturing, mark open movement incomplete, drain already-completed segments, keep history."""
@@ -381,6 +538,9 @@ class LiveSessionManager:
             worker_thread = self._worker_thread
 
         with self._pose_cond:
+            self._pose_frames.clear()
+            if self.pose_metrics is not None:
+                self.pose_metrics.discard_pending()
             self._pose_cond.notify_all()
 
         if capture_thread is not None and capture_thread.is_alive() and capture_thread is not threading.current_thread():
@@ -390,7 +550,7 @@ class LiveSessionManager:
 
         # Mark any open movement incomplete (end_of_file), keeping already-queued completed segments.
         for ev in self._segmenter.finish():
-            self._handle_segmenter_event(ev, self._segmenter.last or 0.0)
+            self._handle_segmenter_event(ev)
 
         # Push deterministic end sentinel so FIFO worker drains all queued segments first.
         self._work_queue.put({"kind": "session_end", "timestamp": self._segmenter.last or 0.0})
@@ -478,44 +638,132 @@ class LiveSessionManager:
                     with self._state_lock:
                         self._last_error = msg
                     self._emit("error", {"message": msg})
-            yield lambda bgr: self._pose_provider(bgr, session_id)
+            accepts_stream = _accepts_kwargs(self._pose_provider, ("ts", "seq", "run_hands"))
+            accepts_timing = _accepts_kwargs(self._pose_provider, ("timing",))
+
+            def _remote_pose(
+                bgr: np.ndarray,
+                *,
+                ts: float | None = None,
+                seq: int | None = None,
+                run_hands: bool = False,
+                timing: dict[str, Any] | None = None,
+            ) -> tuple[list[list[float]], list[float]]:
+                if accepts_stream:
+                    return self._pose_provider(
+                        bgr,
+                        session_id,
+                        ts=ts,
+                        seq=seq,
+                        run_hands=run_hands,
+                        **({"timing": timing} if accepts_timing and timing is not None else {}),
+                    )
+                return self._pose_provider(bgr, session_id)
+
+            yield _remote_pose
             return
         import mediapipe as mp
 
         with mp.solutions.pose.Pose(model_complexity=1, smooth_landmarks=False) as pose_model:
-            def _local_pose(bgr: np.ndarray) -> tuple[list[list[float]], list[float]]:
+            def _local_pose(bgr: np.ndarray, **_kwargs: Any) -> tuple[list[list[float]], list[float]]:
                 rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
                 rgb.flags.writeable = False
                 pose_res = pose_model.process(rgb)
-                return _extract_pose_8(pose_res)
+                return extract_pose_8(pose_res)
 
             yield _local_pose
 
     def _estimate_arm_states(
         self,
-        estimate_pose: Callable[[np.ndarray], tuple[list[list[float]], list[float]]],
+        estimate_pose: Callable[..., tuple[list[list[float]], list[float]]],
         bgr: np.ndarray,
         last_pose_err_emit: float,
-    ) -> tuple[list[str | None], float]:
+        *,
+        epoch: int,
+        ts: float | None = None,
+        seq: int | None = None,
+        run_hands: bool = False,
+        metrics: PoseMetrics | None = None,
+        timing: dict[str, Any] | None = None,
+    ) -> tuple[list[str | None] | None, float]:
         try:
-            pose, visibility = estimate_pose(bgr)
-            arms = arm_states(pose, visibility, self.config)
-            with self._state_lock:
-                if self._last_error and self._last_error.startswith("Không kết nối được Vision Backend"):
-                    self._last_error = None
-            return arms, last_pose_err_emit
+            pose = estimate_pose(bgr, ts=ts, seq=seq, run_hands=run_hands, timing=timing)
         except Exception as exc:
-            now_err = time.perf_counter()
-            if now_err - last_pose_err_emit >= 5.0:
-                last_pose_err_emit = now_err
-                err_msg = (
-                    "Không kết nối được Vision Backend trên Laptop "
-                    f"— hãy mở Firewall cổng 8767 trên Windows ({exc})."
-                )
-                with self._state_lock:
+            pose = exc
+        return self._pose_arm_states(
+            pose, last_pose_err_emit, epoch=epoch, seq=seq,
+            run_hands=run_hands, metrics=metrics, timing=timing,
+        )
+
+    def _pose_arm_states(
+        self,
+        result: tuple[list[list[float]], list[float]] | Exception,
+        last_pose_err_emit: float,
+        *,
+        epoch: int,
+        seq: int | None,
+        run_hands: bool,
+        metrics: PoseMetrics | None,
+        timing: dict[str, Any] | None,
+    ) -> tuple[list[str | None] | None, float]:
+        pose_error: Exception | None = None
+        try:
+            if isinstance(result, Exception):
+                raise result
+            arms = arm_states(*result, self.config)
+        except Exception as exc:
+            pose_error = exc
+            arms = [None, None]
+
+        if metrics is not None and timing is not None:
+            timing["ok"] = pose_error is None
+            timing["hands_requested"] = run_hands
+            metrics.finish(timing)
+
+        emit_cleared = False
+        err_msg: str | None = None
+        next_emit = last_pose_err_emit
+        with self._state_lock:
+            # A slow response can arrive after Stop or after the next session starts.
+            if not self._running or epoch != self._epoch:
+                return None, last_pose_err_emit
+            if pose_error is None:
+                self._consecutive_pose_errors = 0
+                if seq is not None:
+                    self._last_streamed_seq = int(seq)
+                if self._last_error and "Vision Backend" in self._last_error:
+                    self._last_error = None
+                    emit_cleared = True
+            else:
+                self._consecutive_pose_errors += 1
+                now_err = time.perf_counter()
+                if (
+                    self._consecutive_pose_errors >= 3
+                    and now_err - last_pose_err_emit >= 5.0
+                ):
+                    err_lower = str(pose_error).lower()
+                    if (
+                        "timed out" in err_lower
+                        or "timeout" in err_lower
+                        or "timeout" in type(pose_error).__name__.lower()
+                    ):
+                        err_msg = (
+                            "Vision Backend trên Laptop phản hồi chậm "
+                            f"({pose_error}) — kiểm tra Wi-Fi hoặc cửa sổ Vision Backend."
+                        )
+                    else:
+                        err_msg = (
+                            "Không kết nối được Vision Backend trên Laptop "
+                            f"— kiểm tra Vision Backend & Firewall cổng 8767 ({pose_error})."
+                        )
                     self._last_error = err_msg
-                self._emit("error", {"message": err_msg})
-            return [None, None], last_pose_err_emit
+                    next_emit = now_err
+
+        if emit_cleared:
+            self._emit("error_cleared", {})
+        elif err_msg is not None:
+            self._emit("error", {"message": err_msg})
+        return arms, next_emit
 
     def _camera_reader_loop(
         self,
@@ -524,12 +772,13 @@ class LiveSessionManager:
         camera_index: int,
     ) -> None:
         cap = None
+        metrics = self.pose_metrics
         try:
             cap = self._open_capture(camera_index, None)
             self._capture_open_event.set()
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-            cap.set(cv2.CAP_PROP_FPS, 30)
+            cap.set(cv2.CAP_PROP_FPS, LIVE_CAPTURE_FPS)
             buf_prop = getattr(cv2, "CAP_PROP_BUFFERSIZE", None)
             if buf_prop is not None:
                 try:
@@ -539,12 +788,18 @@ class LiveSessionManager:
 
             t0 = time.perf_counter()
             last_ts = -1.0
+            sequence = 0
             fps_window: deque[float] = deque(maxlen=40)
-            target_interval = 0.05  # Cap live ring buffer capture at 20 FPS
+            target_interval = 1.0 / LIVE_CAPTURE_FPS
 
             while not self._stop_event.is_set():
+                if epoch != self._epoch:
+                    break
+
                 loop_start = time.perf_counter()
                 ok, bgr = cap.read()
+                if self._stop_event.is_set() or epoch != self._epoch:
+                    break
                 if not ok:
                     time.sleep(0.01)
                     continue
@@ -564,8 +819,16 @@ class LiveSessionManager:
                     self._capture_fps = (len(fps_window) - 1) / (fps_window[-1] - fps_window[0])
 
                 with self._pose_cond:
-                    self._latest_capture_item = (ts, bgr)
-                    self._latest_capture_seq += 1
+                    if self._stop_event.is_set() or epoch != self._epoch:
+                        break
+                    while len(self._pose_frames) >= MAX_PENDING_POSE_FRAMES:
+                        dropped_seq, _, _ = self._pose_frames.popleft()
+                        if metrics is not None:
+                            metrics.drop(dropped_seq)
+                    sequence += 1
+                    self._pose_frames.append((sequence, ts, bgr))
+                    if metrics is not None:
+                        metrics.capture(sequence, now)
                     self._pose_cond.notify_all()
 
                 remaining = target_interval - (time.perf_counter() - loop_start)
@@ -581,33 +844,54 @@ class LiveSessionManager:
         finally:
             if cap is not None:
                 cap.release()
+            if metrics is not None:
+                metrics.stop_capture()
             with self._pose_cond:
                 self._pose_cond.notify_all()
-            if self._running and self._capture_open_error is None:
+            if self._running and epoch == self._epoch and self._capture_open_error is None:
                 threading.Thread(target=self.stop_session, daemon=True, name="m2-auto-stop").start()
 
     def _pose_consumer_loop(self, session_id: str, epoch: int) -> None:
+        metrics = self.pose_metrics
         try:
+            if self._pipelined_pose_client is not None:
+                self._pipelined_pose_loop(self._pipelined_pose_client, session_id, epoch, metrics)
+                return
             fps_window: deque[float] = deque(maxlen=30)
-            last_seq = 0
             last_pose_err_emit = -10.0
 
             with self._pose_context(session_id) as estimate_pose:
-                while not self._stop_event.is_set():
+                while True:
                     with self._pose_cond:
-                        while (
-                            not self._stop_event.is_set()
-                            and self._latest_capture_seq <= last_seq
-                        ):
-                            self._pose_cond.wait(timeout=0.5)
-                        if self._stop_event.is_set() or self._latest_capture_item is None:
-                            continue
-                        ts, bgr = self._latest_capture_item
-                        last_seq = self._latest_capture_seq
+                        self._pose_cond.wait_for(
+                            lambda: self._stop_event.is_set()
+                            or epoch != self._epoch
+                            or bool(self._pose_frames)
+                        )
+                        if self._stop_event.is_set() or epoch != self._epoch:
+                            return
+                        sequence, ts, bgr = self._pose_frames.popleft()
+                        timing = metrics.dequeue(sequence) if metrics is not None else None
+                        self._pose_cond.notify_all()
 
+                    with self._state_lock:
+                        want_hands = (
+                            self._segmenter.state in ("CAPTURING", "END_PENDING")
+                            or self._segmenter.onset_since is not None
+                        )
                     arms, last_pose_err_emit = self._estimate_arm_states(
-                        estimate_pose, bgr, last_pose_err_emit
+                        estimate_pose,
+                        bgr,
+                        last_pose_err_emit,
+                        epoch=epoch,
+                        ts=ts,
+                        seq=sequence,
+                        run_hands=want_hands,
+                        metrics=metrics,
+                        timing=timing,
                     )
+                    if arms is None:
+                        return
                     now = time.perf_counter()
                     fps_window.append(now)
                     if len(fps_window) >= 2 and fps_window[-1] > fps_window[0]:
@@ -616,8 +900,102 @@ class LiveSessionManager:
                     self.feed_step(ts, arms, frame=None)
         except Exception as error:
             with self._state_lock:
+                if not self._running or epoch != self._epoch:
+                    return
                 self._last_error = str(error)
             self._emit("error", {"message": str(error)})
+
+    def _pipelined_pose_loop(
+        self, client: RemotePoseClient, session_id: str, epoch: int, metrics: PoseMetrics | None,
+    ) -> None:
+        pending: deque[_PendingPose] = deque()
+        fps_window: deque[float] = deque(maxlen=30)
+        last_pose_err_emit = -10.0
+
+        def active() -> bool:
+            return not self._stop_event.is_set() and epoch == self._epoch
+
+        def apply(
+            request: _PendingPose, result: tuple[list[list[float]], list[float]] | Exception,
+        ) -> None:
+            nonlocal last_pose_err_emit
+            with self._state_lock:
+                # Keep the epoch check and the feed atomic across Stop/Start.
+                arms, last_pose_err_emit = self._pose_arm_states(
+                    result, last_pose_err_emit, epoch=epoch, seq=request.seq,
+                    run_hands=request.run_hands, metrics=metrics, timing=request.timing,
+                )
+                if arms is not None:
+                    now = time.perf_counter()
+                    fps_window.append(now)
+                    if len(fps_window) > 1 and now > fps_window[0]:
+                        self._pose_fps = (len(fps_window) - 1) / (now - fps_window[0])
+                    self._feed_step(request.timestamp, arms, frame=None)
+
+        try:
+            # Reuse the session reset before streaming. Camera replay still uses the single-request path.
+            with self._pose_context(session_id):
+                while active():
+                    failure = None
+                    if pending:
+                        oldest = pending[0]
+                        with self._pose_cond:
+                            can_send = len(pending) < 2 and bool(self._pose_frames)
+                        # Poll first when a frame can go out now, so an already-ready
+                        # pose can update the Hands decision. Otherwise wait briefly.
+                        wait_seconds = 0.005 if len(pending) < 2 else 0.05
+                        if can_send:
+                            wait_seconds = 0
+                        try:
+                            result = client.receive_pose(
+                                session_id, oldest.seq, oldest.deadline, oldest.timing,
+                                wait_seconds=wait_seconds,
+                            )
+                        except Exception as error:
+                            failure = error
+                        else:
+                            if result is not None:
+                                apply(pending.popleft(), result)
+                                continue
+                            if not can_send:
+                                continue
+
+                    if failure is None:
+                        with self._pose_cond:
+                            if not pending:
+                                self._pose_cond.wait_for(lambda: not active() or bool(self._pose_frames))
+                            if not active():
+                                break
+                            seq, timestamp, bgr = self._pose_frames.popleft()
+                            timing = metrics.dequeue(seq) if metrics is not None else None
+                        with self._state_lock:
+                            run_hands = (
+                                self._segmenter.state in ("CAPTURING", "END_PENDING")
+                                or self._segmenter.onset_since is not None
+                            )
+                        request = _PendingPose(seq, timestamp, run_hands, timing)
+                        pending.append(request)
+                        try:
+                            request.deadline = client.send_pose_frame(
+                                bgr, session_id, ts=timestamp, seq=seq, run_hands=run_hands, timing=timing,
+                            )
+                        except Exception as error:
+                            failure = error
+                        else:
+                            if metrics is not None:
+                                metrics.submitted(len(pending))
+
+                    if failure is not None:
+                        # Close before sending again. Later replies on this socket
+                        # can no longer be matched reliably after a failed exchange.
+                        client.disconnect_pose_socket(session_id)
+                        while pending and active():
+                            apply(pending.popleft(), failure)
+        finally:
+            if metrics is not None:
+                for request in pending:
+                    metrics.discard_in_flight(request.timing)
+            client.disconnect_pose_socket(session_id)
 
     def _capture_loop(
         self,
@@ -634,7 +1012,7 @@ class LiveSessionManager:
             if not video_path:
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-                cap.set(cv2.CAP_PROP_FPS, 30)
+                cap.set(cv2.CAP_PROP_FPS, LIVE_CAPTURE_FPS)
 
             video_fps = cap.get(cv2.CAP_PROP_FPS)
             if not np.isfinite(video_fps) or video_fps <= 0:
@@ -675,9 +1053,22 @@ class LiveSessionManager:
                     last_ts = ts
                     frame_idx += 1
 
+                    with self._state_lock:
+                        want_hands = (
+                            self._segmenter.state in ("CAPTURING", "END_PENDING")
+                            or self._segmenter.onset_since is not None
+                        )
                     arms, last_pose_err_emit = self._estimate_arm_states(
-                        estimate_pose, bgr, last_pose_err_emit
+                        estimate_pose,
+                        bgr,
+                        last_pose_err_emit,
+                        epoch=epoch,
+                        ts=ts,
+                        seq=frame_idx,
+                        run_hands=want_hands,
                     )
+                    if arms is None:
+                        return
                     self._pose_fps = self._capture_fps
 
                     self.feed_step(ts, arms, frame=bgr)
@@ -698,7 +1089,7 @@ class LiveSessionManager:
             if cap is not None:
                 cap.release()
             # Ensure failed or finished capture loops never leave a zombie running=True session.
-            if self._running and self._capture_open_error is None:
+            if self._running and epoch == self._epoch and self._capture_open_error is None:
                 threading.Thread(target=self.stop_session, daemon=True, name="m2-auto-stop").start()
 
     def _finalize_utterance(self, utterance_id: str, timestamp: float, reason: str) -> None:
@@ -720,7 +1111,7 @@ class LiveSessionManager:
                 "vietnamese_sentence": None,
             }
             self._utterances.append(utterance)
-        self._emit("utterance_ready", {"utterance": utterance})
+            self._emit("utterance_ready", {"utterance": utterance})
 
     def _worker_loop(self, session_id: str, epoch: int) -> None:
         while True:
@@ -729,8 +1120,29 @@ class LiveSessionManager:
             try:
                 if kind == "segment":
                     seg = item["segment"]
-                    pred = self._classifier_fn(item["frames"], item["timestamps"])
+                    if self._classifier_accepts_stream:
+                        pred = self._classifier_fn(
+                            item["frames"],
+                            item["timestamps"],
+                            session_id=item.get("session_id"),
+                            start=seg["start"],
+                            end=seg["end"],
+                            target_seq=item.get("target_seq"),
+                        )
+                    else:
+                        pred = self._classifier_fn(item["frames"], item["timestamps"])
                     end_to_display = time.perf_counter() - item["enqueued_at"]
+                    timing_info: dict[str, Any] = {
+                        "preprocessing_seconds": pred.get("preprocessing_seconds", 0.0),
+                        "inference_seconds": pred.get("inference_seconds", 0.0),
+                        "network_seconds": pred.get("network_seconds", 0.0),
+                        "queue_and_classify_seconds": end_to_display,
+                        "streaming_used": bool(pred.get("streaming_used", False)),
+                    }
+                    if "catchup_hands_frames" in pred:
+                        timing_info["catchup_hands_frames"] = int(pred["catchup_hands_frames"])
+                    if "inference_backend" in pred:
+                        timing_info["inference_backend"] = pred["inference_backend"]
                     record = {
                         "segment_id": seg["segment_id"],
                         "utterance_id": seg["utterance_id"],
@@ -745,12 +1157,7 @@ class LiveSessionManager:
                             "low_confidence": pred["low_confidence"],
                             "top5": pred["top5"],
                         },
-                        "timing": {
-                            "preprocessing_seconds": pred.get("preprocessing_seconds", 0.0),
-                            "inference_seconds": pred.get("inference_seconds", 0.0),
-                            "network_seconds": pred.get("network_seconds", 0.0),
-                            "queue_and_classify_seconds": end_to_display,
-                        },
+                        "timing": timing_info,
                         "executor": pred.get("inference_executor", "local"),
                         "source_frames": pred.get("source_frames", len(item["frames"])),
                     }
@@ -762,7 +1169,7 @@ class LiveSessionManager:
                     self._emit("gloss_result", {"gloss": record})
 
                 elif kind == "utterance_end":
-                    self._finalize_utterance(item["utterance_id"], item["timestamp"], reason="utterance_rest")
+                    self._finalize_utterance(item["utterance_id"], item["timestamp"], reason=item.get("reason", "utterance_rest"))
 
                 elif kind == "session_end":
                     # Flush any remaining open utterance(s) that already have completed segments.

@@ -2,7 +2,12 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import type { AudioDevice, PublicSettings, Conversation } from '../contracts';
-import { DEFAULT_SLR_SETTINGS, type SlrSettings } from '../lib/slrSettings';
+import {
+  DEFAULT_SLR_SETTINGS,
+  normalizeSlrBaseUrl,
+  stripSlrUrlScheme,
+  type SlrSettings,
+} from '../lib/slrSettings';
 import { WebAudioRecorder } from '../utils/audioRecorder';
 import { ArrowLeftIcon, SearchIcon, TrashIcon } from './Icons';
 
@@ -80,6 +85,21 @@ export function SettingsView({
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string>('');
   const searchSeqRef = React.useRef(0);
+  const [slrSavedAt, setSlrSavedAt] = useState<number>(0);
+
+  useEffect(() => {
+    if (!slrSavedAt) return;
+    const t = setTimeout(() => setSlrSavedAt(0), 2500);
+    return () => clearTimeout(t);
+  }, [slrSavedAt]);
+
+  const updateSlrSetting = useCallback(
+    (next: SlrSettings) => {
+      onSlrSettingsChange?.(next);
+      setSlrSavedAt(Date.now());
+    },
+    [onSlrSettingsChange]
+  );
 
   // Load Settings and Microphones (only when SettingsView opens)
   const loadSttSettings = useCallback(async () => {
@@ -553,14 +573,12 @@ export function SettingsView({
 
         <h1 className="text-[24px] font-bold text-[#18212B]">Cài đặt</h1>
 
-        <div className="w-[88px]" aria-hidden="true" />
+        <div className="w-[106px] shrink-0" aria-hidden="true" />
       </header>
 
-      {/* Main Body: 2 columns on 1024x600 screen */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Left Navigation Sidebar */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden min-[900px]:landscape:flex-row">
         <nav
-          className="flex w-[260px] shrink-0 flex-col gap-2 border-r border-[#BAC5D0] bg-[#FFFFFF] p-4"
+          className="grid shrink-0 grid-cols-3 gap-1.5 border-b border-[#BAC5D0] bg-white px-2 py-2 sm:gap-2 sm:px-4 min-[900px]:landscape:flex min-[900px]:landscape:w-[190px] min-[900px]:landscape:flex-col min-[900px]:landscape:border-r min-[900px]:landscape:border-b-0"
           aria-label="Nhóm cài đặt"
         >
           <button
@@ -571,33 +589,38 @@ export function SettingsView({
               }
             }}
             data-testid="settings-tab-stt"
-            className={`flex min-h-[48px] w-full items-center rounded-xl px-4 py-3 text-left text-[18px] transition-colors focus-visible:outline-2 focus-visible:outline-[#273D53] ${
+            aria-pressed={activeTab === 'stt'}
+            aria-label="Giọng nói thành chữ (STT)"
+            className={`min-h-[48px] min-w-0 rounded-xl px-1.5 py-2 text-center text-[15px] leading-tight transition-colors focus-visible:outline-2 focus-visible:outline-[#273D53] sm:px-3 sm:text-[17px] ${
               activeTab === 'stt'
                 ? 'bg-[#273D53] font-semibold text-white'
                 : 'text-[#18212B] hover:bg-[#F5F7F9] font-medium'
             }`}
           >
-            Giọng nói thành chữ (STT)
+            Giọng nói (STT)
           </button>
 
           <button
             type="button"
             onClick={() => navigateWithGuard(() => setActiveTab('slr'))}
             data-testid="settings-tab-slr"
-            className={`flex min-h-[48px] w-full items-center rounded-xl px-4 py-3 text-left text-[18px] transition-colors focus-visible:outline-2 focus-visible:outline-[#273D53] ${
+            aria-pressed={activeTab === 'slr'}
+            aria-label="Ngôn ngữ ký hiệu (SLR)"
+            className={`min-h-[48px] min-w-0 rounded-xl px-1.5 py-2 text-center text-[15px] leading-tight transition-colors focus-visible:outline-2 focus-visible:outline-[#273D53] sm:px-3 sm:text-[17px] ${
               activeTab === 'slr'
                 ? 'bg-[#273D53] font-semibold text-white'
                 : 'text-[#18212B] hover:bg-[#F5F7F9] font-medium'
             }`}
           >
-            Ngôn ngữ ký hiệu (SLR)
+            Ký hiệu (SLR)
           </button>
 
           <button
             type="button"
             onClick={() => navigateWithGuard(() => setActiveTab('history'))}
             data-testid="settings-tab-history"
-            className={`flex min-h-[48px] w-full items-center rounded-xl px-4 py-3 text-left text-[18px] transition-colors focus-visible:outline-2 focus-visible:outline-[#273D53] ${
+            aria-pressed={activeTab === 'history'}
+            className={`min-h-[48px] min-w-0 rounded-xl px-1.5 py-2 text-center text-[15px] leading-tight transition-colors focus-visible:outline-2 focus-visible:outline-[#273D53] sm:px-3 sm:text-[17px] ${
               activeTab === 'history'
                 ? 'bg-[#273D53] font-semibold text-white'
                 : 'text-[#18212B] hover:bg-[#F5F7F9] font-medium'
@@ -607,11 +630,10 @@ export function SettingsView({
           </button>
         </nav>
 
-        {/* Right Content Panel */}
-        <main className="flex flex-1 flex-col overflow-y-auto p-4 sm:p-6" data-testid="settings-content">
+        <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5" data-testid="settings-content">
           {activeTab === 'stt' ? (
             /* Tab 1: Giọng nói thành chữ (STT) */
-            <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-6 shadow-sm">
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 shadow-sm sm:p-6">
               {/* Group: Thu âm */}
               <section className="flex flex-col gap-4 border-b border-[#BAC5D0] pb-5">
                 <h2 className="text-[20px] font-bold text-[#273D53]">Thu âm</h2>
@@ -848,10 +870,23 @@ export function SettingsView({
             </div>
           ) : activeTab === 'slr' ? (
             /* Tab 2: Ngôn ngữ ký hiệu (SLR) */
-            <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-6 shadow-sm">
-              <h2 className="text-[20px] font-bold text-[#273D53]">
-                Nhận dạng ký hiệu &amp; Phát loa
-              </h2>
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 shadow-sm sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[20px] font-bold text-[#273D53]">
+                  Nhận dạng ký hiệu &amp; Phát loa
+                </h2>
+                <span
+                  role="status"
+                  data-testid="slr-autosave-status"
+                  className={`rounded-full px-3 py-1 text-[13px] font-semibold ${
+                    slrSavedAt > 0
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-[#F5F7F9] text-[#4F5D6B]'
+                  }`}
+                >
+                  {slrSavedAt > 0 ? '✓ Đã lưu thay đổi' : '✓ Tự động lưu'}
+                </span>
+              </div>
 
               <label className="flex items-start justify-between gap-4 rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-4 cursor-pointer">
                 <div>
@@ -859,7 +894,7 @@ export function SettingsView({
                     Tự động đọc loa
                   </div>
                   <div className="text-[14px] text-[#4F5D6B]">
-                    Tự phát MP3 khi nhận được ký hiệu rõ ràng (bỏ qua từ chưa rõ).
+                    Đọc câu tiếng Việt sau khi bạn bấm Gửi câu, nếu thiết bị có hỗ trợ giọng đọc.
                   </div>
                 </div>
                 <input
@@ -867,7 +902,7 @@ export function SettingsView({
                   checked={slrSettings.autoSpeak}
                   data-testid="slr-setting-autospeak"
                   onChange={(e) =>
-                    onSlrSettingsChange?.({
+                    updateSlrSetting({
                       ...slrSettings,
                       autoSpeak: e.target.checked,
                     })
@@ -879,10 +914,10 @@ export function SettingsView({
               <label className="flex items-start justify-between gap-4 rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-4 cursor-pointer">
                 <div>
                   <div className="text-[17px] font-bold text-[#18212B]">
-                    Tự động lưu câu vào hội thoại khi nghỉ 4 giây (Phương án A)
+                    Tự tạo bản nháp khi kết thúc thời gian nghỉ
                   </div>
                   <div className="text-[14px] text-[#4F5D6B]">
-                    Gom toàn bộ các từ ký trong cùng 1 câu và tự gửi thành 1 tin nhắn vào hội thoại khi buông 2 tay nghỉ 4 giây.
+                    Nếu còn từ chưa rõ, giữ lại để chỉnh. Bản nháp ghép từ các gloss đã duyệt và chờ bạn sửa hoặc gửi.
                   </div>
                 </div>
                 <input
@@ -890,7 +925,7 @@ export function SettingsView({
                   checked={slrSettings.autoSaveOnRest}
                   data-testid="slr-setting-autosave"
                   onChange={(e) =>
-                    onSlrSettingsChange?.({
+                    updateSlrSetting({
                       ...slrSettings,
                       autoSaveOnRest: e.target.checked,
                     })
@@ -913,7 +948,7 @@ export function SettingsView({
                   checked={slrSettings.showDiagnostics}
                   data-testid="slr-setting-diagnostics"
                   onChange={(e) =>
-                    onSlrSettingsChange?.({
+                    updateSlrSetting({
                       ...slrSettings,
                       showDiagnostics: e.target.checked,
                     })
@@ -929,20 +964,35 @@ export function SettingsView({
                 >
                   Địa chỉ máy chủ SLR
                 </label>
-                <input
-                  id="slr-base-url"
-                  type="text"
-                  value={slrSettings.slrBaseUrl}
-                  placeholder="Để trống để tự nhận http://<host>:8765"
-                  data-testid="slr-setting-baseurl"
-                  onChange={(e) =>
-                    onSlrSettingsChange?.({
-                      ...slrSettings,
-                      slrBaseUrl: e.target.value,
-                    })
-                  }
-                  className="min-h-[44px] w-full rounded-xl border border-[#BAC5D0] bg-[#FFFFFF] px-3.5 py-2 font-mono text-[16px] text-[#18212B] focus:border-[#273D53] focus:outline-none"
-                />
+                <div className="flex min-h-[44px] w-full items-stretch overflow-hidden rounded-xl border border-[#BAC5D0] bg-[#FFFFFF] focus-within:border-[#273D53]">
+                  <span
+                    aria-hidden="true"
+                    className="flex items-center border-r border-[#BAC5D0] bg-[#F5F7F9] px-3 font-mono text-[16px] font-semibold text-[#4F5D6B] select-none"
+                  >
+                    http://
+                  </span>
+                  <input
+                    id="slr-base-url"
+                    type="text"
+                    inputMode="url"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={stripSlrUrlScheme(slrSettings.slrBaseUrl)}
+                    placeholder="172.16.59.16:8765 (để trống = tự nhận)"
+                    data-testid="slr-setting-baseurl"
+                    onChange={(e) =>
+                      updateSlrSetting({
+                        ...slrSettings,
+                        slrBaseUrl: normalizeSlrBaseUrl(e.target.value),
+                      })
+                    }
+                    className="min-w-0 flex-1 bg-[#FFFFFF] px-3.5 py-2 font-mono text-[16px] text-[#18212B] focus:outline-none"
+                  />
+                </div>
+                <p className="text-[13px] text-[#4F5D6B]">
+                  Chỉ cần nhập IP:cổng (ví dụ 172.16.59.16:8765), hệ thống tự gắn http://.
+                </p>
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -961,7 +1011,7 @@ export function SettingsView({
                   data-testid="slr-setting-camera"
                   onChange={(e) => {
                     const num = Number(e.target.value);
-                    onSlrSettingsChange?.({
+                    updateSlrSetting({
                       ...slrSettings,
                       cameraIndex:
                         Number.isInteger(num) && num >= 0 && num <= 16 ? num : 0,
@@ -973,11 +1023,11 @@ export function SettingsView({
             </div>
           ) : (
             /* Tab 3: Lịch sử */
-            <div className="mx-auto flex h-full max-h-[calc(100vh-112px)] w-full max-w-4xl flex-col rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-5 shadow-sm overflow-hidden">
+            <div className="mx-auto flex h-full min-h-[340px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-3 shadow-sm sm:p-5">
               {/* Top Controls: Search box | Date filter | Select all */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#BAC5D0] pb-4">
                 {/* Search input */}
-                <div className="relative flex flex-1 min-w-[200px] max-w-xs items-center">
+                <div className="relative flex min-w-0 flex-[1_1_200px] max-w-xs items-center">
                   <SearchIcon
                     size={20}
                     className="absolute left-3 text-[#4F5D6B] pointer-events-none"
@@ -993,7 +1043,7 @@ export function SettingsView({
                 </div>
 
                 {/* Filter dropdown */}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={filterDays}
                     onChange={handleFilterChange}

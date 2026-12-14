@@ -3,8 +3,8 @@
 > **Hướng dẫn tổng hợp cho đồng đội (Clone, Firewall, SSH, TightVNC, Launch):** Xem [HANDOFF_TEAMMATE_M2_PI.md](../../../HANDOFF_TEAMMATE_M2_PI.md).
 
 Kiến trúc phân tải **1A** sau Bước 5:
-- **Laptop / Server LAN (`vision_backend.py`, `:8767`)**: chạy MediaPipe (`pose-frame` real-time + `extract-landmarks` chuẩn hóa trả `.npz` ~15–100 KB), đồng thời giữ sẵn `/api/vision/classify-clip` để dự phòng.
-- **Raspberry Pi 4B (`Debian 13 Trixie`, `aarch64`, `Python 3.11` qua `uv`, `:8765` + `stt-app`, `:3100`, `WayVNC :5900`)**: đọc USB Webcam, chạy `M1 Segmenter`, chạy `SL-GCN 07b` (`best.pt`, **không cần cài MediaPipe**), giữ 400 MP3 TTS offline và phục vụ giao diện `stt-app` + `/companion` trên LAN.
+- **Laptop / Server LAN (`vision_backend.py`, `:8767`)** chạy MediaPipe cho luồng pose và trả landmark chuẩn hóa cho Pi. Laptop có thể chạy SL-GCN khi bật chuyển dự phòng.
+- **Raspberry Pi 4B** đọc USB webcam, chạy bộ phân đoạn M1 và mặc định suy luận toàn bộ bằng SL-GCN 07b. Pi phục vụ SLR ở cổng `8765`, giao diện và `/companion` ở cổng `3100`, cùng TTS offline và WayVNC.
 
 ---
 
@@ -99,18 +99,19 @@ uv venv --python 3.11 ~/pbl6-venv
 source ~/pbl6-venv/bin/activate
 
 uv pip install torch==2.3.1 --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
-uv pip install "numpy==1.26.4" "opencv-python-headless==4.11.0.86" fastapi==0.115.6 uvicorn==0.34.0 httpx==0.28.1 websockets==14.2
+uv pip install "numpy==1.26.4" "onnxruntime>=1.19.0" "opencv-python-headless==4.11.0.86" fastapi==0.115.6 uvicorn==0.34.0 httpx==0.28.1 websockets==14.2
 ```
 
 Chạy benchmark bằng file landmark trích sẵn từ mẫu thật `014159.mp4` (`Dài`, `98.14%`, không dùng MediaPipe):
 
 ```bash
-python -m deployment.m2.benchmark_pi_gcn --npz outputs/sample_014159_landmarks.npz --runs 10 --warmup 2 --threads 4 --threshold 1.5
+python -m deployment.m2.benchmark_pi_gcn --npz outputs/sample_014159_landmarks.npz --backend onnx --runs 5 --warmup 1 --threads 4 --threshold 1.5
 ```
 
-- **Kết quả đo thực tế trên Raspberry Pi 4B (`Linux-6.18.60+rpt-rpi-v8-aarch64`, `Python 3.11.18`, `torch==2.3.1`, `threads=4`, `mediapipe_imported=false`):**
-  - `cold = 1.108s`, `min = 1.072s`, `median = 1.116s`, **`p95 = 1.168s <= 1.50s`**, `max = 1.176s`, top-1 **`Dài` (`98.14%`)** → **Verdict: `PASS` (`--inference-mode pi-split`)**.
-- Nếu về sau đổi checkpoint nặng hơn làm `p95 > 1.5s`, chuyển sang `--inference-mode remote-fallback` (hoặc giữ `pi-split` — server tự fallback sang `:8767/api/vision/classify-clip` sau `2` lần liên tiếp `> 1.5s`).
+- **Kết quả đo thực tế trên Raspberry Pi 4B (`Linux-6.18.50+rpt-rpi-v8-aarch64`, `Python 3.11.18`, `threads=4`, `mediapipe_imported=false`):**
+  - **ONNX Runtime `1.32.0` (`--backend onnx`, mặc định trên nhánh `perf/streaming-onnx`):** `cold = 0.764s`, `min = 0.737s`, **`median = 0.741s`**, **`p95 = 0.760s <= 1.50s`**, `max = 0.761s`, top-1 **`Dài` (`98.14%`)** → **Verdict: `PASS` (`--inference-mode pi-split`, nhanh gấp ~6.6× so với `4.94s` khi chạy PyTorch live)**.
+  - **PyTorch `2.3.1` (`--backend torch`):** `cold = 1.108s`, `median = 1.116s`, `p95 = 1.168s` khi CPU rảnh (nhưng khi chạy live kèm Firefox/VNC/Camera lên tới `4.94s`).
+- Mặc định Pi chạy cả các đoạn suy luận chậm. Để bật hybrid, chạy `pi_start.sh <LAPTOP_IP> --threshold 1.5` hoặc thêm `--fallback-threshold 1.5` vào lệnh server. Sau hai lần liên tiếp vượt ngưỡng, các đoạn sau được suy luận trên laptop.
 
 ---
 
@@ -125,11 +126,14 @@ python -m deployment.m2.server \
   --host 0.0.0.0 \
   --port 8765 \
   --inference-mode pi-split \
-  --vision-backend-url http://<LAPTOP_IP>:8767 \
-  --fallback-threshold 1.5
+  --vision-backend-url http://<LAPTOP_IP>:8767
 ```
 
 *(Thay `<LAPTOP_IP>` bằng IP Wi-Fi của Laptop; kiểm tra nhanh trên Pi: `curl -s http://127.0.0.1:8765/api/health`.)*
+
+- `crop_rescue` mặc định tắt. Bật bằng `--crop-rescue` khi khởi động Vision Backend. Khi chạy M2 độc lập bằng `--inference-mode local`, truyền cờ này vào server M2. Dùng `--no-crop-rescue` để tắt tường minh.
+- Luồng camera gửi pose lần lượt theo thứ tự thu. Khi hàng đợi đủ 32 frame, Pi tạm dừng đọc camera cho đến khi có chỗ. Pi tự chốt lượt sau 4 giây REST đã quan sát. Mất dấu tối đa 0,5 giây tạm dừng bộ đếm, còn mất dấu lâu hơn đặt lại bộ đếm.
+- Khi kiểm tra trên Pi, ký lặp cùng một từ, rồi che cổ tay trong một khoảng ngắn lúc nghỉ. Xác nhận hai gloss hiện đúng thứ tự, lượt ký tự chốt và `glosses[].executor` trong `/api/state` là `pi_local`. Đo từ lúc hạ tay đến lúc gloss hiện trên giao diện.
 
 ### 3.2 Web UI `stt-app` (`:3100`) chế độ standalone (Pi + LAN Companion)
 
@@ -154,12 +158,14 @@ PBL6_STT_RUNTIME_OS=linux HOSTNAME=0.0.0.0 PORT=3100 ~/.local/node/bin/node ~/PB
 > [!NOTE]
 > Quyền truy cập LAN: `/api/conversations` (`GET`) và `/api/conversations/[id]` (`GET`) cho phép xem lịch sử từ thiết bị cùng mạng nội bộ (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`, `*.local`) để `/companion` hoạt động bình thường. Các endpoint nhạy cảm (`Cài đặt`, `Ghi âm/Mic`, `POST/PATCH/DELETE` hội thoại) vẫn khóa chặt chỉ chấp nhận loopback trên Pi.
 
-### 3.3 Mở Kiosk 7 inch (`1024×600`), TightVNC (`:5900`) & `/companion` trên điện thoại
+### 3.3 Mở giao diện Pi, TightVNC (`:5900`) và Companion
 
 - **Trên Pi 4B (dùng Firefox Wayland `--new-window` chromeless — đã xác minh lên hình thật):** Trên Debian 13 Trixie (`labwc`), bản Chromium `156` mặc định bị `Illegal instruction` / màn hình trắng, còn `--kiosk` che mất bàn phím ảo `Squeekboard`. Dùng `pi_start.sh` để mở Firefox `--new-window` chromeless + `Squeekboard` + `fcitx5` + vòng lặp `pbl6-wayvnc-loop` (`wayvnc --render-cursor --max-fps=30 0.0.0.0 5900`, tự bám sang màn ảo `NOOP-1` `1024×600` nếu tắt/rút HDMI).
 - **TightVNC Viewer trên Windows:** nhập `<PI_IP>` (hoặc `<PI_IP>::5900`) và chọn **`Connect without encryption`** khi được hỏi.
 - **Trong `Cài đặt -> SLR` trên UI Pi:** để trống (tự dùng `http://127.0.0.1:8765`) hoặc nhập `http://127.0.0.1:8765`.
+- Với màn hình dọc, camera nằm trên gloss trực tiếp và hội thoại. Các tab Cài đặt nằm ngang phía trên nội dung. Khi chữ và cả giao diện hệ điều hành trông méo tỷ lệ, dùng `wlr-randr` trong phiên Wayland để đối chiếu HDMI mode với độ phân giải vật lý của panel.
 - **Trên điện thoại / Laptop trong LAN:** mở `http://<PI_IP>:3100/companion` (trình duyệt tự suy ra `http://<PI_IP>:8765`).
+- Trên cả Pi và Companion, chạm từ màu cam để mở ba gợi ý của từ đó. Viền cam đậm đánh dấu từ đang được xem. Khi Pi lưu lượt ký, hội thoại giữ trạng thái và ba gợi ý của từng từ. Từ chưa xác nhận vẫn hiện màu cam trong lịch sử.
 
 ---
 

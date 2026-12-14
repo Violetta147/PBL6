@@ -1,6 +1,7 @@
 """Automated verification suite for M2.1 live pipeline, FastAPI/WS contract, and 07b parity."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import time
 import unittest
@@ -8,12 +9,12 @@ import unittest
 import numpy as np
 from fastapi.testclient import TestClient
 
-from deployment.m1.common import DEFAULT_BUNDLE
+from deployment.m1.common import DEFAULT_BUNDLE, ROOT
 from deployment.m2.classifier import SLRClassifier
 from deployment.m2.pipeline import LiveSessionManager, load_frozen_config
 from deployment.m2.server import DEFAULT_TTS_DIR, create_app
 
-SAMPLE_CLIP = Path(r"C:\Users\LAPTOP T&T\VIOLETTA\Documents\ChatGPT\PBL6\slr-app\MVP\local_data\014159.mp4")
+SAMPLE_CLIP = Path(os.environ.get("PBL6_M2_SAMPLE_CLIP", ROOT.parent / "slr-app/MVP/local_data/014159.mp4"))
 
 
 def _dummy_frame(val: int = 0) -> np.ndarray:
@@ -44,6 +45,68 @@ def _fake_classifier_factory(labels: list[tuple[str, int, float]], delay: float 
 
 
 class M2PipelineTests(unittest.TestCase):
+    def test_utterance_resumes_after_half_second_tracking_loss(self):
+        published: list[dict] = []
+        classifier, _ = _fake_classifier_factory([("Dài", 95, 0.99)], delay=0)
+        manager = LiveSessionManager(classifier_fn=classifier, on_event=published.append)
+        manager.start_manual_session()
+        self.addCleanup(manager.stop_session, wait_timeout=5)
+        self.assertEqual(manager.config.utterance_rest, 4.0)
+
+        def feed(step: int):
+            if 49 <= step < 53:
+                arms = [None, None]
+            elif 8 <= step < 18 or 64 <= step < 75:
+                arms = ["active", "rest"]
+            else:
+                arms = ["rest", "rest"]
+            return manager.feed_step(step / 10, arms, frame=_dummy_frame())
+
+        # Three seconds of REST, half a second unobserved, then one more second of REST.
+        for step in range(63):
+            self.assertFalse(any(event.get("type") == "utterance_end" for event in feed(step)))
+        self.assertEqual(feed(63), [{"type": "utterance_end", "utterance_id": "0", "timestamp": 6.3}])
+
+        for step in range(64, 115):
+            self.assertFalse(any(event.get("type") == "utterance_end" for event in feed(step)))
+        self.assertEqual(feed(115), [{"type": "utterance_end", "utterance_id": "1", "timestamp": 11.5}])
+
+        snapshot = manager.stop_session(wait_timeout=5)
+        self.assertEqual([item["utterance_id"] for item in snapshot["glosses"]], ["0", "1"])
+        self.assertEqual([item["raw_glosses"] for item in snapshot["utterances"]], [["Dài"], ["Dài"]])
+        self.assertEqual(
+            [event["type"] for event in published if event["type"] in ("gloss_result", "utterance_ready")],
+            ["gloss_result", "utterance_ready", "gloss_result", "utterance_ready"],
+        )
+
+    def test_utterance_rest_resets_after_long_loss_active_hand_or_timestamp_gap(self):
+        for scenario, interruptions, resumed in (
+            ("long tracking loss", [(step, [None, None]) for step in range(49, 54)], 54),
+            ("one visible active hand", [(49, ["active", None])], 50),
+            ("timestamp gap", [], 54),
+        ):
+            with self.subTest(scenario=scenario):
+                classifier, _ = _fake_classifier_factory([("Dài", 95, 0.99)], delay=0)
+                manager = LiveSessionManager(classifier_fn=classifier)
+                manager.start_manual_session()
+                try:
+                    observations = [
+                        (step, ["active", "rest"] if 8 <= step < 18 else ["rest", "rest"])
+                        for step in range(49)
+                    ]
+                    observations.extend(interruptions)
+                    observations.extend((step, ["rest", "rest"]) for step in range(resumed, resumed + 40))
+                    for step, arms in observations:
+                        events = manager.feed_step(step / 10, arms, frame=_dummy_frame())
+                        self.assertFalse(any(event.get("type") == "utterance_end" for event in events))
+                    timestamp = (resumed + 40) / 10
+                    self.assertEqual(
+                        manager.feed_step(timestamp, ["rest", "rest"], frame=_dummy_frame()),
+                        [{"type": "utterance_end", "utterance_id": "0", "timestamp": timestamp}],
+                    )
+                finally:
+                    manager.stop_session(wait_timeout=5)
+
     def test_repeated_signs_keep_order_and_utterance_waits_for_worker(self):
         events: list[dict] = []
         clf, calls = _fake_classifier_factory([("Cảm ơn", 86, 0.96), ("Cảm ơn", 86, 0.91)], delay=0.12)
@@ -131,6 +194,86 @@ class M2PipelineTests(unittest.TestCase):
 
 
 class M2ServerContractTests(unittest.TestCase):
+    def test_manual_finish_waits_for_fifo_keeps_capture_and_supports_next_sentence(self):
+        classify, _ = _fake_classifier_factory([("Dài", 95, 0.99)], delay=0.05)
+        app = create_app(classifier_fn=classify, preload_model=False)
+        manager = app.state.manager
+        self.addCleanup(manager.stop_session, wait_timeout=5)
+        url = "/api/session/utterance/finish"
+        with TestClient(app) as client:
+            session_id = manager.start_manual_session()
+            body = {"session_id": session_id, "utterance_id": "0"}
+            self.assertEqual(client.post(url, json={**body, "session_id": "stale"}).status_code, 409)
+            self.assertEqual(client.post(url, json=body).status_code, 409)
+            for step in range(16):
+                arms = ["active", "rest"] if step >= 8 else ["rest", "rest"]
+                manager.feed_step(step / 10, arms, frame=_dummy_frame())
+            self.assertEqual(client.post(url, json=body).status_code, 409)
+            for step in range(16, 24):
+                arms = ["active", "rest"] if step < 18 else ["rest", "rest"]
+                manager.feed_step(step / 10, arms, frame=_dummy_frame())
+            response = client.post(url, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            state = response.json()["state"]
+            self.assertTrue(state["running"])
+            self.assertEqual(state["utterances"][0]["reason"], "manual")
+            self.assertEqual(state["utterances"][0]["raw_glosses"], ["Dài"])
+            self.assertEqual(client.post(url, json=body).status_code, 200)
+            self.assertEqual(len(manager.snapshot()["utterances"]), 1)
+            for step in range(24, 46):
+                arms = ["active", "rest"] if 30 <= step < 40 else ["rest", "rest"]
+                manager.feed_step(step / 10, arms, frame=_dummy_frame())
+            response = client.post(url, json={**body, "utterance_id": "1"})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["state"]["running"])
+            self.assertEqual([u["utterance_id"] for u in response.json()["state"]["utterances"]], ["0", "1"])
+
+    def test_candidate_selection_reaches_both_displays_and_final_utterance(self):
+        classify, _ = _fake_classifier_factory([("Cái bàn", 1, 0.40)], delay=0)
+        fourth = {"label": "Cửa", "label_id": 4, "score": 0.05}
+        picked = {"label": "Cái ghế", "label_id": 2, "score": 0.30}
+
+        def classifier(frames, timestamps):
+            result = classify(frames, timestamps)
+            result["top5"].extend([picked, {"label": "Cái tủ", "label_id": 3, "score": 0.1}, fourth])
+            return result
+
+        app = create_app(classifier_fn=classifier, preload_model=False)
+        manager = app.state.manager
+        self.addCleanup(manager.stop_session, wait_timeout=5)
+
+        def receive_until(socket, event_type):
+            for _ in range(30):
+                event = socket.receive_json()
+                if event["type"] == event_type:
+                    return event
+            self.fail(f"Did not receive {event_type}")
+
+        with TestClient(app) as client, client.websocket_connect("/ws/live") as pi, client.websocket_connect("/ws/live") as companion:
+            session_id = manager.start_manual_session()
+            for step in range(24):
+                arms = ["active", "rest"] if 8 <= step < 18 else ["rest", "rest"]
+                manager.feed_step(step / 10, arms, frame=_dummy_frame())
+            gloss = receive_until(pi, "gloss_result")["gloss"]
+            receive_until(companion, "gloss_result")
+            url = f"/api/session/glosses/{gloss['segment_id']}/candidate"
+            self.assertEqual(client.post(url, json={"session_id": "old", "label_id": 2}).status_code, 409)
+            self.assertEqual(client.post(url, json={"session_id": session_id, "label_id": 4}).status_code, 409)
+
+            response = client.post(url, json={"session_id": session_id, "label_id": 2})
+            self.assertEqual(response.status_code, 200)
+            for display in (pi, companion):
+                updated = receive_until(display, "gloss_corrected")["gloss"]
+                self.assertEqual(updated["selected_candidate"], picked)
+                self.assertEqual(updated["raw"], gloss["raw"])
+            self.assertEqual(client.post(url, json={"session_id": session_id, "label_id": 3}).status_code, 409)
+            self.assertEqual(client.get("/api/state").json()["glosses"][0]["selected_candidate"], picked)
+
+            manager.stop_session(wait_timeout=5)
+            utterance = receive_until(pi, "utterance_ready")["utterance"]
+            self.assertEqual(utterance["raw_glosses"], ["Cái bàn"])
+            self.assertEqual(utterance["segments"][0]["selected_candidate"], picked)
+
     def test_http_and_websocket_snapshot(self):
         clf, _ = _fake_classifier_factory([("Dài", 95, 0.99)], delay=0.01)
         app = create_app(classifier_fn=clf, preload_model=False)
