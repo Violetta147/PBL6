@@ -45,7 +45,9 @@ test('Packaged build verification', async (t) => {
   });
 
   await t.test('Next.js production build exists in packed resources', () => {
-    const nextDir = path.join(root, 'dist/win-unpacked/resources/app/.next');
-    assert.ok(fs.existsSync(nextDir), '.next folder must exist in packed app');
+    const server = path.join(root, 'dist/win-unpacked/resources/server/standalone');
+    for (const file of ['server.js', '.next/BUILD_ID']) {
+      assert.ok(fs.statSync(path.join(server, file)).size > 0, file + ' must be packaged');
+    }
   });
 });
