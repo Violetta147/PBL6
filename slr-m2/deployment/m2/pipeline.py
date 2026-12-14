@@ -256,6 +256,14 @@ class LiveSessionManager:
             self._emit("gloss_corrected", {"gloss": updated})
             return updated
 
+    def run_if_idle(self, action: Callable[[], None]) -> bool:
+        """Exclude new session starts during a short, prevalidated model swap."""
+        with self._state_lock:
+            if self._running or self._draining or self._pending_segments:
+                return False
+            action()
+            return True
+
     def snapshot(self) -> dict[str, Any]:
         with self._state_lock:
             return {

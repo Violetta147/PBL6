@@ -676,7 +676,11 @@ class BoneClassifier:
         low_confidence_threshold: float = LOW_CONFIDENCE_THRESHOLD,
         backend: str = "auto",
         onnx_threads: int | None = None,
+        *,
+        onnx_bytes: bytes | None = None,
     ) -> None:
+        if onnx_bytes is not None and backend != "onnx":
+            raise ValueError("An OTA model requires the ONNX backend")
         if backend not in ("auto", "onnx", "torch"):
             raise ValueError(f"Unsupported BoneClassifier backend: {backend}")
         self.bundle = Path(bundle).resolve()
@@ -709,17 +713,25 @@ class BoneClassifier:
             except ImportError:
                 ort = None
 
-        if backend in ("auto", "onnx") and ort is not None and onnx_path.is_file():
+        if backend in ("auto", "onnx") and ort is not None and (onnx_bytes is not None or onnx_path.is_file()):
             sess_opts = ort.SessionOptions()
             sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
             sess_opts.intra_op_num_threads = int(onnx_threads) if (onnx_threads and onnx_threads > 0) else min(4, os.cpu_count() or 4)
             sess_opts.inter_op_num_threads = 1
             self._ort_session = ort.InferenceSession(
-                str(onnx_path),
+                onnx_bytes if onnx_bytes is not None else str(onnx_path),
                 sess_options=sess_opts,
                 providers=["CPUExecutionProvider"],
             )
+            if onnx_bytes is not None:
+                inputs = [(i.name, i.shape, i.type) for i in self._ort_session.get_inputs()]
+                outputs = [(o.name, o.shape, o.type) for o in self._ort_session.get_outputs()]
+                if inputs != [("x", [1, 150, 28, 8], "tensor(float)")] or outputs != [("logits", [1, 400], "tensor(float)")]:
+                    raise ValueError("Unexpected 07b ONNX input or output contract")
             self.runtime_backend = "onnx"
+            self.identity["onnx_sha256"] = (
+                hashlib.sha256(onnx_bytes).hexdigest() if onnx_bytes is not None else _sha256(onnx_path)
+            )
         elif backend == "onnx":
             raise RuntimeError(
                 f"ONNX backend requested but model/runtime missing ({onnx_path})"
