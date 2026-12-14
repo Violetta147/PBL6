@@ -47,6 +47,7 @@ export default function Home() {
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [keyboardCeiling, setKeyboardCeiling] = useState<number>();
   const [isOskOpen, setIsOskOpen] = useState<boolean>(false);
+  const systemKeyboardOpen = useRef(false);
   const lastOskReqRef = useRef<{ visible: boolean; at: number } | null>(null);
   const baseViewportHeightRef = useRef<number>(0);
 
@@ -125,6 +126,10 @@ export default function Home() {
   useEffect(() => {
     const bridge = (window as Window & { electronAPI?: KeyboardBridge }).electronAPI;
     return bridge?.onScreenKeyboardChange?.((visible) => {
+      // A native event supersedes pending /api/osk responses and resize estimates.
+      lastOskReqRef.current = null;
+      systemKeyboardOpen.current = visible;
+      setIsOskOpen(visible);
       // The NH2067 keyboard covers the lower part of the screen even when
       // Wayland does not resize the Electron surface. Leave room above it.
       setKeyboardCeiling(visible ? Math.floor(window.screen.height * 0.58) : undefined);
@@ -145,6 +150,7 @@ export default function Home() {
 
   const computeOskCeiling = useCallback((visible: boolean): number | undefined => {
     if (!visible || typeof window === 'undefined') return undefined;
+    if (systemKeyboardOpen.current) return Math.floor(window.screen.height * 0.58);
     const vh = window.innerHeight || 564;
     const baseVh = baseViewportHeightRef.current;
     // When labwc resizes the maximized Firefox viewport for Squeekboard's exclusive zone
@@ -168,7 +174,8 @@ export default function Home() {
     if (prev && prev.visible === visible && now - prev.at < 80) {
       return;
     }
-    lastOskReqRef.current = { visible, at: now };
+    const request = { visible, at: now };
+    lastOskReqRef.current = request;
 
     setIsOskOpen(visible);
     setKeyboardCeiling(computeOskCeiling(visible));
@@ -180,7 +187,8 @@ export default function Home() {
       });
       if (res.ok) {
         const data = (await res.json()) as { visible?: boolean; supported?: boolean };
-        if (data && data.supported === false) {
+        if (lastOskReqRef.current === request && data?.supported === false && !systemKeyboardOpen.current) {
+          setIsOskOpen(false);
           setKeyboardCeiling(undefined);
         }
       }
@@ -515,7 +523,7 @@ export default function Home() {
   return (
     <main
       className="relative flex h-dvh w-full flex-col overflow-hidden bg-[#F5F7F9] text-[#18212B]"
-      style={{ maxHeight: keyboardCeiling }}
+      style={{ maxHeight: isOskOpen ? keyboardCeiling : undefined }}
       onPointerDownCapture={(e) => {
         if (!isOskOpen) return;
         const target = e.target as HTMLElement | null;
@@ -575,7 +583,7 @@ export default function Home() {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto min-[900px]:landscape:flex-row min-[900px]:landscape:overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-y-2 overflow-y-auto min-[900px]:landscape:flex-row min-[900px]:landscape:overflow-hidden">
         {(showSlrDock || liveGlosses.length > 0) && (
           <SlrDock
             slrBaseUrl={slrBaseUrl}
