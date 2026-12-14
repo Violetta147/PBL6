@@ -1,0 +1,26 @@
+FROM node:24-alpine AS build
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1 ELECTRON_SKIP_BINARY_DOWNLOAD=1 NODE_OPTIONS=--max-old-space-size=1536
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=2
+COPY instrumentation.ts next.config.ts tsconfig.json postcss.config.mjs ./
+COPY src ./src
+COPY app/globals.css app/layout.tsx ./app/
+COPY app/admin ./app/admin
+COPY app/api/admin ./app/api/admin
+COPY app/api/health ./app/api/health
+COPY app/api/conversations ./app/api/conversations
+ENV NEXT_PUBLIC_ADMIN_ONLY=1
+RUN npm run build
+
+FROM node:24-alpine
+WORKDIR /app
+ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3100 NEXT_TELEMETRY_DISABLED=1 \
+    PBL6_ADMIN_ONLY=1 PBL6_STT_DATA_DIR=/data PBL6_STT_CONFIG_DIR=/data
+RUN mkdir /data && chown node:node /data && chmod 700 /data
+COPY --from=build /app/.next/standalone ./
+COPY --from=build /app/node_modules/nodemailer ./node_modules/nodemailer
+COPY --from=build /app/.next/static ./.next/static
+COPY src/server/teamGateway.mjs ./teamGateway.mjs
+USER node
+CMD ["node", "server.js"]

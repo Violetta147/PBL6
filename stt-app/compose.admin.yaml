@@ -1,0 +1,64 @@
+name: pbl6-admin
+services:
+  team:
+    image: pbl6-admin:local
+    pull_policy: never
+    command: ["node", "teamGateway.mjs"]
+    depends_on:
+      admin:
+        condition: service_healthy
+    environment:
+      PBL6_FUNNEL_HOST: ${PBL6_FUNNEL_HOST:?Set the homelab Funnel hostname}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3311:3311"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 48
+    logging:
+      options:
+        max-size: "2m"
+        max-file: "2"
+  admin:
+    image: pbl6-admin:local
+    build:
+      context: .
+      dockerfile: Dockerfile.admin
+    restart: unless-stopped
+    environment:
+      PBL6_LAN_IP: ${PBL6_LAN_IP:?Set the homelab LAN IPv4 address}
+      PBL6_FUNNEL_HOST: ${PBL6_FUNNEL_HOST}
+      PBL6_GMAIL_USER: ${PBL6_GMAIL_USER:-}
+      PBL6_GMAIL_PASSWORD: ${PBL6_GMAIL_PASSWORD:-}
+      PBL6_SETUP_HASH: ${PBL6_SETUP_HASH:?Set the initial setup code SHA256}
+      PBL6_TAILSCALE_IP: ${PBL6_TAILSCALE_IP:?Set the homelab Tailscale IPv4 address}
+      PBL6_M2_URL: ${PBL6_M2_URL:?Set PBL6_M2_URL to the Pi M2 address}
+    ports:
+      - "127.0.0.1:3310:3100"
+      - "${PBL6_LAN_IP}:3310:3100"
+      - "${PBL6_TAILSCALE_IP}:3310:3100"
+    volumes:
+      - history:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 96
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 15s
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "3"
+volumes:
+  history:

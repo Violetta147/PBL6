@@ -60,3 +60,21 @@ Sau khi duyệt luồng giao diện, hoàn thiện thu và dừng trên Pi cùng
 - [Deepgram: model và ngôn ngữ](https://developers.deepgram.com/docs/models-languages-overview), [nhận dạng audio đã ghi](https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded).
 - [Next.js Route Handlers](https://nextjs.org/docs/app/api-reference/file-conventions/route), [Tailwind CSS với Next.js](https://tailwindcss.com/docs/installation/framework-guides/nextjs).
 - [Electron: BrowserWindow](https://www.electronjs.org/docs/latest/api/browser-window).
+
+## Web Admin
+
+Web Admin trên homelab giúp nhóm quản lý và theo dõi Sign to Speech.
+
+```mermaid
+flowchart LR
+    M["Thành viên"] --> W["Web Admin"]
+    W --> D["Dữ liệu nhóm"]
+    P["Pi / M2"] --> W
+    W --> T["Lịch sử và cảnh báo thiết bị"]
+```
+
+- **Quản lý hội thoại:** xem, tạo, đổi tên, xóa và xuất danh sách.
+- **Quản lý thành viên:** phân quyền, mời người dùng và tự đặt lại mật khẩu qua Gmail.
+- **Theo dõi hệ thống:** trạng thái Pi, lịch sử kết nối, hoạt động nhận dạng và cảnh báo.
+- **Lưu dữ liệu:** Web Admin ghi dữ liệu trên homelab, kể cả khi không có ai mở trang. Dữ liệu riêng trên laptop chưa đồng bộ lên homelab.
+- **Số liệu thiết bị:** máy chủ lấy trạng thái M2 để ghi lịch sử và cảnh báo. Bảng nhóm không lưu nội dung ký hiệu hay câu dịch.

@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { audit, configured, current, requireUser } from './admin';
 import { promisify } from 'node:util';
 import { AppError, errorResponse, jsonResponse } from './errors';
 import { boundedBody, requireCompanionReadOrigin, requireLocalOrigin } from './http';
@@ -75,6 +76,7 @@ async function resolveParams<T>(context: RouteContext<T>): Promise<T> {
 // Conversation Handlers
 export async function getConversationsHandler(request: Request): Promise<Response> {
   try {
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
     requireCompanionReadOrigin(request);
     const url = new URL(request.url);
     const query = url.searchParams.get('query') || undefined;
@@ -95,6 +97,7 @@ export async function getConversationsHandler(request: Request): Promise<Respons
 
 export async function postConversationHandler(request: Request): Promise<Response> {
   try {
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
     requireLocalOrigin(request, true);
     let body: any;
     try {
@@ -107,6 +110,8 @@ export async function postConversationHandler(request: Request): Promise<Respons
       throw new AppError('text_missing', 'Nội dung tin nhắn không hợp lệ.', 400);
     }
     const result = await createConversationWithFirstMessage(body.text, body.sources, body.signGlosses, body.signSentence);
+    const actor = current(request);
+    if (actor) audit(actor.name, 'Tạo hội thoại', result.conversation.id);
     return jsonResponse(result, 201);
   } catch (error) {
     return errorResponse(error);
@@ -119,6 +124,7 @@ export async function getConversationHandler(
 ): Promise<Response> {
   try {
     requireCompanionReadOrigin(request);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
     const { id } = await resolveParams(context);
     const data = await getConversationWithMessages(id);
     if (!data) {
@@ -136,6 +142,7 @@ export async function patchConversationHandler(
 ): Promise<Response> {
   try {
     requireLocalOrigin(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
     const { id } = await resolveParams(context);
     let body: any;
     try {
@@ -147,7 +154,9 @@ export async function patchConversationHandler(
     if (!body || typeof body !== 'object' || typeof body.title !== 'string') {
       throw new AppError('title_invalid', 'Tên hội thoại không hợp lệ.', 400);
     }
+    const actor = configured() ? requireUser(request, true) : undefined;
     const conv = await renameConversation(id, body.title);
+    if (actor) audit(actor.name, 'Đổi tên hội thoại', id);
     return jsonResponse(conv);
   } catch (error) {
     return errorResponse(error);
@@ -160,8 +169,11 @@ export async function deleteConversationHandler(
 ): Promise<Response> {
   try {
     requireLocalOrigin(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
     const { id } = await resolveParams(context);
+    const actor = configured() ? requireUser(request, true) : undefined;
     const result = await deleteConversations([id]);
+    if (actor && result.deletedCount) audit(actor.name, 'Xóa hội thoại', id);
     return jsonResponse({ deleted: result.deletedCount > 0, id });
   } catch (error) {
     return errorResponse(error);
@@ -174,6 +186,7 @@ export async function postMessageHandler(
 ): Promise<Response> {
   try {
     requireLocalOrigin(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
     const { id } = await resolveParams(context);
     let body: any;
     try {
@@ -194,6 +207,7 @@ export async function postMessageHandler(
 
 export async function postBatchDeleteHandler(request: Request): Promise<Response> {
   try {
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
     requireLocalOrigin(request, true);
     let body: any;
     try {
@@ -206,7 +220,9 @@ export async function postBatchDeleteHandler(request: Request): Promise<Response
       throw new AppError('invalid_ids', 'Danh sách ID cần xóa không hợp lệ.', 400);
     }
     const targetIds = body.ids.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0);
+    const actor = configured() ? requireUser(request, true) : undefined;
     const result = await deleteConversations(targetIds);
+    if (actor) audit(actor.name, 'Xóa hàng loạt', String(result.deletedCount));
     return jsonResponse(result);
   } catch (error) {
     return errorResponse(error);

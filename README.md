@@ -78,3 +78,8 @@ Toàn bộ [VietSuperSpeech](https://huggingface.co/datasets/thanhnew2001/VietSu
 - Vai trò: lưu làm nguồn nghiên cứu sau này, không cần trong kế hoạch lean dùng inference pretrained. Nhãn máy chưa kiểm tra không dùng làm tập đánh giá chính, đặc biệt khi chấm chính Zipformer tạo nhãn.
 
 Để khôi phục, tải đủ 15 ZIP rồi giải nén tất cả vào cùng một thư mục. Trước khi giải nén, kiểm tra SHA-256 của mỗi ZIP theo tệp `.sha256.txt` cùng tên. Sau khi giải nén, đối chiếu dữ liệu trong thư mục `VietSuperSpeech/` với `SOURCE_SHA256SUMS.txt` tổng hợp; các tệp `FILE_SHA256SUMS.txt` trùng tên ở mỗi ZIP nên sẽ ghi đè nhau nếu giải nén tất cả vào cùng chỗ. Giữ nguyên `train.json`, `dev.json` và cấu trúc `audio/` của bản nguồn.
+
+## Giám sát thiết bị
+
+- [Web Admin](stt-app/README.md#web-admin)
+- [ThingsBoard và cập nhật mô hình trên Pi](iot/README.md)
