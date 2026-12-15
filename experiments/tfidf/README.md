@@ -1,7 +1,5 @@
 # TF-IDF + 1-NN trên 400 gloss
 
-**Cần cặp gloss và câu tiếng Việt?** Mở [examples.jsonl](examples.jsonl). Nhóm tự soạn 12 mẫu minh họa, gồm 8 mẫu học và 4 mẫu thử. Ví dụ, `Mẹ | Sữa | Uống` ứng với “Mẹ uống sữa.” Các mẫu này chưa được người ký xác nhận và được giữ riêng với bài thử bên dưới.
-
 ## Sinh lại dữ liệu từ gốc kho mã
 
 Dùng Python 3.10 trở lên. Bước này chỉ cần thư viện chuẩn.
