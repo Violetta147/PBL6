@@ -773,21 +773,14 @@ test('Stale query sequence rejection: out-of-order search responses are discarde
   assert.deepEqual(displayedConversations, ['Kết quả mới của req 2']);
 });
 
-test('Permissions-Policy configuration allows self microphone access', async () => {
-  const nextConfigModule = await import('../next.config');
-  const config = nextConfigModule.default || nextConfigModule;
-  assert.ok(typeof config.headers === 'function');
-  const headersList = await config.headers();
-  assert.ok(Array.isArray(headersList));
-  const rootHeaderEntry = headersList.find((h: any) => h.source === '/(.*)');
-  assert.ok(rootHeaderEntry);
-  const permHeader = rootHeaderEntry.headers.find((hdr: any) => hdr.key === 'Permissions-Policy');
-  assert.ok(permHeader);
-  assert.ok(
-    permHeader.value.includes('microphone=(self)') || permHeader.value.includes('microphone=*'),
-    `Permissions-Policy MUST allow microphone on self, got: ${permHeader.value}`
-  );
-  assert.ok(!permHeader.value.includes('microphone=()'), 'microphone=() disallows mic access and must not be used');
+test('Only the companion page can request a microphone', async () => {
+  const config = (await import('../next.config')).default;
+  assert.ok(config.headers);
+  const rules = await config.headers();
+  const policy = (path: string) => rules.find(h => h.source === path)?.headers
+    .find(h => h.key === 'Permissions-Policy')?.value;
+  assert.equal(policy('/'), 'microphone=(), camera=()');
+  assert.equal(policy('/companion'), 'microphone=(self), camera=()');
 });
 
 test('SettingsView microphone resolution maps server GUID to matching WebAudio device', () => {

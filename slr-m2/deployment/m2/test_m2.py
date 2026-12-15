@@ -65,8 +65,13 @@ class M2PipelineTests(unittest.TestCase):
         # Three seconds of REST, half a second unobserved, then one more second of REST.
         for step in range(63):
             self.assertFalse(any(event.get("type") == "utterance_end" for event in feed(step)))
+            if step in (5, 49, 52):
+                self.assertIsNone(manager.snapshot()["rest_remaining_seconds"])
+            if step in (48, 53):
+                self.assertEqual(manager.snapshot()["rest_remaining_seconds"], 1.0)
         self.assertEqual(feed(63), [{"type": "utterance_end", "utterance_id": "0", "timestamp": 6.3}])
 
+        self.assertIsNone(manager.snapshot()["rest_remaining_seconds"])
         for step in range(64, 115):
             self.assertFalse(any(event.get("type") == "utterance_end" for event in feed(step)))
         self.assertEqual(feed(115), [{"type": "utterance_end", "utterance_id": "1", "timestamp": 11.5}])

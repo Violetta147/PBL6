@@ -11,6 +11,6 @@ export default defineConfig({
     command: 'node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3111',
     url: 'http://127.0.0.1:3111/api/health',
     reuseExistingServer: false,
-    env: { NEXT_TELEMETRY_DISABLED: '1', PBL6_STT_CONFIG_DIR: resolve('.local/ui-test-config') },
+    env: { PBL6_STT_DATA_DIR: resolve('.local/ui-test-data'), NEXT_TELEMETRY_DISABLED: '1', PBL6_STT_CONFIG_DIR: resolve('.local/ui-test-config') },
   },
 });

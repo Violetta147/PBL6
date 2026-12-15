@@ -3,7 +3,9 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { Conversation, Message } from '../../src/contracts';
 import { LiveGlossPicker, toLiveGlossItem } from '../../src/components/LiveSigningCard';
-import { MessageText } from '../../src/components/MessageCard';
+import { PhoneRecorder } from '../../src/components/PhoneRecorder';
+import { useCompanion } from '../../src/lib/companion';
+import { MessageCard, MessageText } from '../../src/components/MessageCard';
 import {
   DEFAULT_SLR_SETTINGS,
   loadSlrSettings,
@@ -41,10 +43,18 @@ export default function CompanionPage() {
   const seenSegIdsRef = useRef<Set<string>>(new Set());
   const activeSessionKeyRef = useRef<string | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
-  const selectedConvIdRef = useRef<string>('');
-  selectedConvIdRef.current = selectedConvId;
+  const [pin, setPin] = useState('');
+  const [secure, setSecure] = useState(false);
+  const [limit, setLimit] = useState(120);
+  const [history, setHistory] = useState(false);
+  const phone = useCompanion(data => {
+    setMessages(data.messages ?? []);
+    setSelectedConvId(data.conversation?.id ?? '');
+    if (data.maxRecordSeconds) setLimit(data.maxRecordSeconds);
+  });
 
   useEffect(() => {
+    setSecure(window.isSecureContext && !!navigator.mediaDevices?.getUserMedia);
     setHasMounted(true);
     setSlrSettings(loadSlrSettings());
   }, []);
@@ -52,50 +62,34 @@ export default function CompanionPage() {
   const slrBaseUrl = useMemo(
     () =>
       hasMounted
-        ? resolveSlrBaseUrl(slrSettings.slrBaseUrl)
+        ? window.location.protocol === 'https:' ? window.location.origin + '/slr' : resolveSlrBaseUrl(slrSettings.slrBaseUrl)
         : 'http://127.0.0.1:8765',
     [hasMounted, slrSettings.slrBaseUrl]
   );
 
-  const loadConversations = useCallback(async (preferId?: string) => {
-    try {
-      const listRes = await fetch('/api/conversations', { cache: 'no-store' });
-      if (!listRes.ok) return;
-      const list = (await listRes.json()) as Conversation[];
-      setConversations(list);
-
-      const targetId =
-        preferId && list.some((c) => c.id === preferId)
-          ? preferId
-          : selectedConvIdRef.current && list.some((c) => c.id === selectedConvIdRef.current)
-          ? selectedConvIdRef.current
-          : list[0]?.id ?? '';
-
-      setSelectedConvId(targetId);
-      if (targetId) {
-        const detailRes = await fetch(
-          `/api/conversations/${encodeURIComponent(targetId)}`,
-          { cache: 'no-store' }
-        );
-        if (detailRes.ok) {
-          const data = (await detailRes.json()) as {
-            conversation: Conversation;
-            messages: Message[];
-          };
-          setMessages(data.messages ?? []);
-        }
-      } else {
-        setMessages([]);
-      }
-    } catch {
-      // Ignore transient network errors.
-    }
-  }, []);
-
   useEffect(() => {
-    if (!hasMounted) return;
-    void loadConversations();
-  }, [hasMounted, loadConversations]);
+    if (phone.token) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const listRes = await fetch('/api/conversations', { cache: 'no-store' });
+        if (!listRes.ok || stopped) return;
+        const list: Conversation[] = await listRes.json();
+        if (stopped) return;
+        setConversations(list);
+        const id = history && selectedConvId ? selectedConvId : list[0]?.id;
+        if (!id) { setMessages([]); return; }
+        const res = await fetch('/api/conversations/' + encodeURIComponent(id), { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!stopped) setMessages(data.messages ?? []);
+      } catch { /* retry on next refresh */ }
+      finally { if (!stopped) timer = setTimeout(refresh, 3000); }
+    }
+    void refresh();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [phone.token, selectedConvId, history]);
 
   useEffect(() => {
     if (!hasMounted) return;
@@ -154,6 +148,7 @@ export default function CompanionPage() {
             (snap.glosses ?? []).filter((g) => !closedUtt.has(g.utterance_id))
           );
           const lastUtt = snap.utterances?.[snap.utterances.length - 1];
+          if (!lastUtt) setLatestUtterance('');
           if (lastUtt) {
             setLatestUtterance(lastUtt.segments?.length
               ? lastUtt.segments.map((g) => toLiveGlossItem(g).label).join(' ')
@@ -163,6 +158,7 @@ export default function CompanionPage() {
           activeSessionIdRef.current = msg.session_id ?? null;
           seenSegIdsRef.current.clear();
           setLiveGlosses([]);
+          setLatestUtterance('');
           setRunning(true);
           setDraining(false);
           setSegmenterState('UNKNOWN');
@@ -185,15 +181,13 @@ export default function CompanionPage() {
           setLiveGlosses((prev) =>
             prev.filter((g) => g.utterance_id !== msg.utterance.utterance_id)
           );
-          setTimeout(() => {
-            void loadConversations();
-          }, 300);
         } else if (msg.type === 'session_stopped') {
           setRunning(Boolean(msg.snapshot?.running));
           setDraining(Boolean(msg.snapshot?.draining));
-          void loadConversations();
         } else if (msg.type === 'error') {
           setErrorText(msg.message);
+        } else if (msg.type === 'error_cleared') {
+          setErrorText(null);
         }
       };
     };
@@ -216,10 +210,11 @@ export default function CompanionPage() {
         // Ignore close errors.
       }
     };
-  }, [hasMounted, slrBaseUrl, loadConversations]);
+  }, [hasMounted, slrBaseUrl]);
 
   const handleToggleSession = async () => {
-    if (busy) return;
+    if (busy || !wsConnected) return;
+    if (running && !window.confirm('Dừng phiên ký trên cả hai thiết bị?')) return;
     setBusy(true);
     setErrorText(null);
     try {
@@ -263,152 +258,69 @@ export default function CompanionPage() {
     }
   };
 
-  const handleSelectConversation = async (id: string) => {
-    setSelectedConvId(id);
-    await loadConversations(id);
-  };
-
-  const userStatus = formatUserFacingState(running, draining, segmenterState);
-
+  const latest = messages.at(-1);
+  const status = wsConnected ? formatUserFacingState(running, draining, segmenterState) : 'Đang kết nối lại…';
   return (
-    <main className="min-h-dvh bg-[#F5F7F9] text-[#18212B] flex flex-col">
-      <header className="bg-[#273D53] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <main className="mx-auto flex h-dvh max-w-2xl flex-col bg-slate-50 text-slate-900">
+      <header className="flex shrink-0 items-center justify-between gap-2 bg-slate-900 px-4 py-2 text-white">
         <div>
-          <h1 className="text-[18px] font-bold leading-tight">
-            PBL6 · Trình duyệt đồng hành
-          </h1>
-          <div className="text-[13px] text-white/80">
-            {wsConnected
-              ? 'Đã đồng bộ trực tiếp với thiết bị chính'
-              : `Đang nối lại tới ${slrBaseUrl}...`}
-          </div>
+          <h1 className="text-xl font-semibold">Đồng hành</h1>
+          <p className="text-sm text-slate-200">{phone.paired ? 'Đã ghép điện thoại' : 'Hội thoại'}</p>
         </div>
-
-        <button
-          type="button"
-          onClick={() => void handleToggleSession()}
-          disabled={busy || draining}
-          data-testid="companion-session-button"
-          className={`min-h-[44px] rounded-xl px-4 py-2 text-[16px] font-bold text-white transition cursor-pointer disabled:opacity-50 ${
-            running || draining
-              ? 'bg-[#DC2626] hover:bg-[#B91C1C]'
-              : 'bg-[#087A47] hover:opacity-95'
-          }`}
-        >
-          {draining ? 'Đang hoàn tất...' : running ? 'Kết thúc ký' : 'Bắt đầu ký'}
-        </button>
+        <button className="min-h-12 rounded-xl px-3 font-semibold ring-1 ring-slate-500"
+          onClick={() => { if (history && !phone.token) setSelectedConvId(''); setHistory(!history); }}>{history ? 'Trực tiếp' : 'Lịch sử'}</button>
       </header>
-
-      <div className="mx-auto w-full max-w-2xl flex-1 p-4 space-y-4">
-        {errorText && (
-          <div
-            role="alert"
-            className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] p-3 text-[15px] font-medium text-[#B91C1C]"
-          >
-            {errorText}
-          </div>
-        )}
-
-        {/* Live Signing Status Card */}
-        <section className="rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 space-y-3 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[13px] font-bold uppercase tracking-wider text-[#4F5D6B]">
-              Đang dịch trực tiếp
-            </span>
-            <span className="rounded-full bg-[#F5F7F9] border border-[#BAC5D0] px-3 py-1 text-[13px] font-semibold text-[#18212B]">
-              {userStatus}
-            </span>
-          </div>
-
-          <LiveGlossPicker
-            key={activeSessionIdRef.current}
-            glosses={liveGlosses.map(toLiveGlossItem)}
-            onPickCandidate={handlePickCandidate}
-            emptyText={running ? 'Chờ ký hiệu mới...' : 'Chưa bật phiên ký.'}
-          />
-
-          {latestUtterance && (
-            <div className="border-t border-[#E2E8F0] pt-2">
-              <div className="text-[13px] font-semibold text-[#4F5D6B]">
-                Chuỗi vừa chốt:
-              </div>
-              <div className="text-[20px] font-bold text-[#18212B]">
-                {latestUtterance}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Conversation History Card */}
-        <section className="rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 space-y-3 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[13px] font-bold uppercase tracking-wider text-[#4F5D6B]">
-              Lịch sử hội thoại
-            </span>
-            <div className="flex items-center gap-2">
-              <select
-                value={selectedConvId}
-                onChange={(e) => void handleSelectConversation(e.target.value)}
-                aria-label="Chọn hội thoại"
-                className="min-h-[38px] max-w-[220px] rounded-lg border border-[#BAC5D0] bg-[#F5F7F9] px-2.5 py-1 text-[14px] text-[#18212B]"
-              >
-                {conversations.length === 0 ? (
-                  <option value="">Chưa có hội thoại</option>
-                ) : (
-                  conversations.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))
-                )}
-              </select>
-              <button
-                type="button"
-                onClick={() => void loadConversations()}
-                className="min-h-[38px] rounded-lg border border-[#BAC5D0] bg-[#FFFFFF] px-3 py-1 text-[14px] font-semibold text-[#273D53] hover:bg-[#F5F7F9] cursor-pointer"
-              >
-                Làm mới
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        {history ? <>
+          {!phone.token && <select className="min-h-12 w-full rounded-xl border bg-white px-3" aria-label="Chọn hội thoại"
+            value={selectedConvId || conversations[0]?.id || ''} onChange={e => setSelectedConvId(e.target.value)}>
+            {conversations.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+          </select>}
+          {!messages.length && <p>Chưa có tin nhắn.</p>}
+          {messages.map(m => <MessageCard key={m.id} message={m} compact/>)}
+        </> : <>
+          <section aria-live="polite" className="rounded-3xl bg-teal-100 p-5 text-teal-950">
+            <p className="text-sm font-semibold text-teal-800">{latest ? 'Tin nhắn mới nhất' : 'Hội thoại'}</p>
+            <p className="mt-2 whitespace-pre-wrap break-words text-[28px] font-semibold leading-tight">
+              {latest ? <MessageText message={latest}/> : 'Chờ tin nhắn đầu tiên'}
+            </p>
+          </section>
+          <section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div><h2 className="font-semibold">Ký hiệu</h2><p role="status" className="text-sm text-slate-600">{status}</p></div>
+              <button data-testid="companion-session-button" disabled={!wsConnected || busy || draining}
+                onClick={handleToggleSession}
+                className={`min-h-12 rounded-xl border px-3 font-semibold disabled:text-slate-500 ${running ? 'text-red-800' : 'text-teal-800'}`}>
+                {draining ? 'Đang hoàn tất…' : running ? 'Dừng ký' : 'Bắt đầu ký'}
               </button>
             </div>
-          </div>
-
-          <div className="space-y-2.5">
-            {messages.length === 0 ? (
-              <p className="text-[15px] text-[#4F5D6B] py-4 text-center">
-                Chưa có tin nhắn nào trong hội thoại này.
-              </p>
-            ) : (
-              messages.map((m) => (
-                <article
-                  key={m.id}
-                  className="rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-3 space-y-1"
-                >
-                  <div className="flex items-center justify-between text-[13px] font-semibold">
-                    <span
-                      className={
-                        m.sources?.includes('sign')
-                          ? 'text-[#087A47]'
-                          : 'text-[#273D53]'
-                      }
-                    >
-                      {m.sources?.includes('sign') ? 'Ký hiệu (SLR)' : 'Giọng nói / Chữ'}
-                    </span>
-                    <span className="text-[#4F5D6B] font-normal">
-                      {new Date(m.createdAt).toLocaleTimeString('vi-VN', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
-                  <p className="text-[19px] leading-relaxed text-[#18212B] whitespace-pre-wrap break-words m-0">
-                    <MessageText message={m} />
-                  </p>
-                </article>
-              ))
-            )}
-          </div>
-        </section>
+            {errorText && <p role="alert" className="text-red-800">{errorText}</p>}
+            {(running || liveGlosses.length > 0) && <LiveGlossPicker key={activeSessionIdRef.current}
+              glosses={liveGlosses.map(toLiveGlossItem)} onPickCandidate={handlePickCandidate} emptyText="Chờ ký hiệu mới…"/>}
+            {latestUtterance && <p className="break-words text-slate-600">Kết quả nhận dạng gần nhất · {latestUtterance}</p>}
+          </section>
+        </>}
       </div>
+      <footer className="shrink-0 border-t border-slate-200 bg-white p-4">
+        {phone.problem && <p role="alert" className="mb-2 text-red-800">{phone.problem}</p>}
+        {!hasMounted ? null : !secure ? <p className="text-slate-700">Mở Đồng hành qua HTTPS để dùng micro điện thoại.</p>
+          : phone.token ? <PhoneRecorder key={phone.token} token={phone.token} maxSeconds={limit} send={phone.send}/>
+          : <form className="space-y-2" onSubmit={e => {
+            e.preventDefault();
+            setMessages([]);
+            void phone.connect({ code: pin });
+            setHistory(false);
+            setPin('');
+          }}>
+            <label htmlFor="pin" className="text-sm text-slate-700">Chọn “Ghép điện thoại” trên thiết bị chính để lấy mã dùng micro.</label>
+            <div className="flex gap-2">
+              <input id="pin" inputMode="numeric" autoComplete="one-time-code" placeholder="Mã 6 số" value={pin}
+                onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-xl"/>
+              <button className="min-h-12 rounded-xl bg-teal-700 px-4 font-semibold text-white disabled:bg-slate-500" disabled={pin.length !== 6}>Ghép nối</button>
+            </div>
+          </form>}
+      </footer>
     </main>
   );
 }

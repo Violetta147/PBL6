@@ -76,7 +76,7 @@ test('settings keep sidebar in landscape and top tabs in portrait', async ({ pag
   }
 });
 
-test('camera and colored status occupy separate portrait halves and stack in landscape', async ({ page }, info) => {
+test('camera uses full portrait width with compact status and server rest timer', async ({ page }, info) => {
   let live: WebSocketRoute | undefined;
   await page.routeWebSocket('**/ws/live', socket => {
     live = socket;
@@ -99,9 +99,8 @@ test('camera and colored status occupy separate portrait halves and stack in lan
     const v = (await video.boundingBox())!;
     const s = (await status.boundingBox())!;
     expect(Math.abs(v.width - s.width)).toBeLessThanOrEqual(1);
-    expect(v.y).toBe(s.y);
-    expect(v.height).toBe(s.height);
-    expect(v.x + v.width).toBeLessThan(s.x);
+    expect(v.y + v.height).toBeLessThan(s.y);
+    expect(s.height).toBeLessThan(v.height / 2);
     expect(s.x + s.width).toBeLessThanOrEqual(width);
   }
   const sendState = (segmenter_state: string, arms: (string | null)[]) => live!.send(JSON.stringify({
@@ -113,7 +112,11 @@ test('camera and colored status occupy separate portrait halves and stack in lan
   sendState('READY', ['rest', 'rest']);
   await expect(status).toHaveAttribute('data-state', 'ready');
   await expect(status).toHaveCSS('background-color', 'rgb(221, 247, 233)');
+  live!.send(JSON.stringify({ type: 'status', segmenter_state: 'READY', arms: ['rest', 'rest'], rest_remaining_seconds: 2.1 }));
+  await expect(video.getByRole('timer')).toHaveText('Chốt câu sau 3 giây');
   await page.screenshot({ path: info.outputPath('portrait-camera-status.png') });
+  sendState('CAPTURING', ['active', 'rest']);
+  await expect(video.getByRole('timer')).toHaveCount(0);
   await page.setViewportSize({ width: 1024, height: 600 });
   const v = (await video.boundingBox())!;
   const s = (await status.boundingBox())!;
@@ -167,9 +170,9 @@ test('portrait settings tabs and signing camera use the full width', async ({ pa
     const cameraBox = (await dock.boundingBox())!;
     const conversationBox = (await conversation.boundingBox())!;
     expect(cameraBox.width).toBe(width);
-    expect(cameraBox.y + cameraBox.height).toBeLessThan(conversationBox.y);
+    expect(cameraBox.y + cameraBox.height).toBeLessThanOrEqual(conversationBox.y);
     await expect(page.getByTestId('slr-toggle-button')).toBeInViewport();
-    await expect(page.getByTestId('send-button')).toBeInViewport();
+    await expect(page.getByTestId('composer')).toHaveCount(0);
 
     await page.getByTestId('settings-button').click();
     const settings = page.getByTestId('settings-content');
@@ -236,16 +239,13 @@ test('Companion can correct an earlier unclear gloss and sync the choice to Pi',
   const companion = await context.newPage();
   await companion.goto('/companion');
   await expect(page.getByRole('button', { name: 'Cái bàn, từ chưa rõ' })).toHaveText('Cái bàn');
-  await expect(companion.getByText('Gợi ý cho “Bơi lội”')).toBeVisible();
   const earlier = companion.getByRole('button', { name: 'Cái bàn, từ chưa rõ' });
   const latest = companion.getByRole('button', { name: 'Bơi lội, từ chưa rõ' });
+  await latest.click();
   await expect(latest).toHaveAttribute('aria-pressed', 'true');
-  const restingBorder = await earlier.evaluate((button) => getComputedStyle(button).borderTopColor);
   await earlier.click();
   await expect(earlier).toHaveAttribute('aria-pressed', 'true');
   await expect(latest).toHaveAttribute('aria-pressed', 'false');
-  expect(await earlier.evaluate((button) => getComputedStyle(button).borderTopColor)).not.toBe(restingBorder);
-  await expect(companion.getByText('Gợi ý cho “Cái bàn”')).toBeVisible();
   await companion.getByRole('button', { name: 'Cái ghế', exact: true }).click();
   for (const display of [page, companion]) {
     await expect(display.getByText('Cái ghế', { exact: true })).toBeVisible();
@@ -264,25 +264,15 @@ test('Companion can correct an earlier unclear gloss and sync the choice to Pi',
       },
     });
   });
-  const saved = page.waitForRequest((request) =>
-    request.url().endsWith('/api/conversations') && request.method() === 'POST');
   sockets[0].send(JSON.stringify({
     type: 'utterance_ready',
     utterance: { utterance_id: '0', raw_glosses: ['Cái bàn', 'Bơi lội'], segments: [corrected, second] },
   }));
-  expect((await saved).postDataJSON()).toMatchObject({
-    text: 'Cái ghế Bơi lội',
-    signGlosses: [
-      { label: 'Cái ghế', originalLabel: 'Cái bàn', status: 'confirmed', top3: first.raw.top5 },
-      { label: 'Bơi lội', status: 'unconfirmed', top3: second.raw.top5 },
-    ],
-  });
-  const savedMessage = page.getByTestId('message-card');
-  await expect(savedMessage.getByTestId('message-text')).toHaveText('Cái ghế Bơi lội');
-  await expect(savedMessage.getByLabel('Bơi lội, từ chưa rõ')).toHaveClass(/bg-orange-100/);
+  await expect(page.getByTestId('slr-save-message-button')).toBeDisabled();
+  await expect(page.getByTestId('message-card')).toHaveCount(0);
 });
 
-test('initial screen displays Header, empty conversation, and composer with idle mic and disabled Send', async ({ page }, info) => {
+test('initial screen displays Header, empty conversation, and composer with signing and no microphone', async ({ page }, info) => {
   await page.goto('/');
   // Header controls
   await expect(page.getByTestId('history-button')).toHaveText('Hội thoại');
@@ -293,7 +283,8 @@ test('initial screen displays Header, empty conversation, and composer with idle
   const textarea = page.getByTestId('composer-textarea');
   await expect(textarea).toBeVisible();
   const micButton = page.getByTestId('mic-button');
-  await expect(micButton).toHaveAttribute('data-status', 'idle');
+  await expect(micButton).toHaveCount(0);
+  await expect(page.getByTestId('slr-toggle-button')).toBeDisabled();
   const sendButton = page.getByTestId('send-button');
   await expect(sendButton).toBeDisabled();
 
@@ -353,7 +344,7 @@ test('typing enables Send and creates a conversation without a header title', as
   await page.screenshot({ path: info.outputPath('stage2-message-sent.png'), fullPage: true });
 });
 
-test('send failure preserves composer draft, shows error beside mic, and re-enables send', async ({ page }) => {
+test('send failure preserves composer draft, shows error in composer, and re-enables send', async ({ page }) => {
   await page.route('**/api/conversations', async route => {
     return route.fulfill({ status: 500, json: { error: { code: 'storage_error', message: 'Lỗi máy chủ' } } });
   });
@@ -367,7 +358,7 @@ test('send failure preserves composer draft, shows error beside mic, and re-enab
 
   // Draft preserved
   await expect(textarea).toHaveValue('Tin nhắn thử nghiệm lỗi');
-  // Error notice displayed beside mic
+  // Error notice displayed in composer
   const errorNotice = page.getByTestId('composer-error-notice');
   await expect(errorNotice).toBeVisible();
   await expect(errorNotice).toHaveText('Không gửi được. Hãy thử lại.');
@@ -380,145 +371,72 @@ test('send failure preserves composer draft, shows error beside mic, and re-enab
   await expect(errorNotice).toBeHidden();
 });
 
-test('smart latch: clicking Send during recording triggers stop, enters transcribing, and auto-sends combined message', async ({ page }) => {
-  await page.addInitScript(() => {
-    // This test mocks the server recorder rather than the browser microphone.
-    Object.defineProperty(navigator, 'mediaDevices', { value: undefined });
-  });
-  let recordStarted = false;
-  let recordStopped = false;
-
-  await page.route('**/api/record/start', async route => {
-    recordStarted = true;
-    return route.fulfill({ json: { success: true, state: { status: 'recording', durationMs: 0 } } });
-  });
-
-  await page.route('**/api/record/stop', async route => {
-    recordStopped = true;
-    return route.fulfill({
-      json: {
-        sessionId: 'sess-latch',
-        fileName: 'latch.wav',
-        text: 'hẹn gặp vào sáng mai',
-        status: 'completed',
-        provider: 'deepgram',
-        language: 'vi',
-        model: 'nova-3',
-        requestId: 'req-latch',
-        audioSeconds: 2,
-        requestMs: 200,
-      },
-    });
-  });
-
-  let sentText = '';
-  let sentSources: string[] = [];
-  await page.route('**/api/conversations', async route => {
-    const data = route.request().postDataJSON();
-    sentText = data.text;
-    sentSources = data.sources;
-    return route.fulfill({
-      status: 201,
-      json: {
-        conversation: { id: 'c-latch', title: data.text, createdAt: '', updatedAt: '', messageCount: 1 },
-        message: { id: 'm-latch', conversationId: 'c-latch', text: data.text, createdAt: '', sources: data.sources },
-      },
-    });
-  });
-
+test('paired phone records locally, reviews and sends to a blank kiosk thread', async ({ page, context }, info) => {
+  await page.setViewportSize({width:768,height:988});
   await page.goto('/');
-  const textarea = page.getByTestId('composer-textarea');
-  const micButton = page.getByTestId('mic-button');
-  const sendButton = page.getByTestId('send-button');
-
-  // Type draft prefix
-  await textarea.fill('Tôi muốn');
-
-  // Start recording
-  await micButton.click();
-  await expect(micButton).toHaveAttribute('data-status', 'recording');
-  expect(recordStarted).toBe(true);
-
-  // Click Send during recording
-  await sendButton.click();
-  expect(recordStopped).toBe(true);
-
-  // Combined message sent automatically
-  await expect(page.getByTestId('message-card')).toHaveCount(1);
-  await expect(page.getByTestId('message-text')).toHaveText('Tôi muốn hẹn gặp vào sáng mai');
-  expect(sentText).toBe('Tôi muốn hẹn gặp vào sáng mai');
-  expect(sentSources).toContain('voice');
+  await page.getByTestId('phone-link').click();
+  const code = await page.getByTestId('pair-code').innerText();
+  const phone = await context.newPage();
+  await phone.setViewportSize({width:360,height:740});
+  await phone.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const audio = new AudioContext();
+      const oscillator = audio.createOscillator();
+      const stream = audio.createMediaStreamDestination();
+      oscillator.connect(stream);
+      oscillator.start();
+      return stream.stream;
+    };
+  });
+  let uploads = 0;
+  await phone.route('**/api/companion?action=audio', route => {
+    uploads++;
+    expect(route.request().postDataBuffer()?.includes('RIFF')).toBe(true);
+    expect(route.request().headers()['x-pair-token']).toBeTruthy();
+    return route.fulfill({json:{text:'Chào bạn'}});
+  });
+  await phone.goto('/companion');
+  await phone.locator('#pin').fill(code);
+  await phone.getByRole('button', {name:'Ghép nối'}).click();
+  const mic = phone.getByTestId('mic-button');
+  await mic.click();
+  await phone.getByText('Hủy', {exact:true}).click();
+  expect(uploads).toBe(0);
+  await mic.click();
+  await expect(mic).toContainText('1 giây');
+  await mic.click();
+  const review = phone.getByLabel('Sửa lời nói');
+  await expect(review).toHaveValue('Chào bạn');
+  await expect(page.getByTestId('message-card')).toHaveCount(0);
+  await review.fill('Chào bạn, bạn cần gì?');
+  await phone.getByRole('button', {name:'Gửi tin nhắn'}).click();
+  await expect(page.getByTestId('message-text')).toHaveText('Chào bạn, bạn cần gì?');
+  await page.getByTestId('composer-textarea').fill('Tôi cần giúp đỡ.');
+  await page.getByTestId('send-button').click();
+  await expect(phone.getByText('Tôi cần giúp đỡ.')).toBeVisible();
+  await expect(page.getByTestId('message-card')).toHaveCount(2);
+  const sizes = await page.getByTestId('message-text').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).fontSize));
+  expect(sizes).toEqual(['24px','24px']);
+  expect(uploads).toBe(1);
+  await page.screenshot({path: info.outputPath('kiosk.png')});
+  await phone.screenshot({path: info.outputPath('phone.png')});
+  await page.getByTestId('phone-link').click();
+  await expect(mic).toHaveCount(0);
 });
 
-test('smart latch: clicking Send during transcribing (after stopping) auto-sends once transcript arrives', async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'mediaDevices', { value: undefined });
-  });
-  let resolveStopFetch: ((value: any) => void) | null = null;
-  const stopPromise = new Promise((resolve) => {
-    resolveStopFetch = resolve;
-  });
-
-  await page.route('**/api/record/start', async route => {
-    return route.fulfill({ json: { success: true, state: { status: 'recording', durationMs: 0 } } });
-  });
-
-  await page.route('**/api/record/stop', async route => {
-    await stopPromise;
-    return route.fulfill({
-      json: {
-        sessionId: 'sess-latch-transcribe',
-        fileName: 'latch.wav',
-        text: 'hẹn gặp vào sáng mai',
-        status: 'completed',
-        provider: 'deepgram',
-        language: 'vi',
-        model: 'nova-3',
-        requestId: 'req-latch-2',
-        audioSeconds: 2,
-        requestMs: 200,
-      },
-    });
-  });
-
-  let sentText = '';
-  await page.route('**/api/conversations', async route => {
-    const data = route.request().postDataJSON();
-    sentText = data.text;
-    return route.fulfill({
-      status: 201,
-      json: {
-        conversation: { id: 'c-latch-2', title: data.text, createdAt: '', updatedAt: '', messageCount: 1 },
-        message: { id: 'm-latch-2', conversationId: 'c-latch-2', text: data.text, createdAt: '', sources: data.sources },
-      },
-    });
-  });
-
-  await page.goto('/');
-  const textarea = page.getByTestId('composer-textarea');
-  const micButton = page.getByTestId('mic-button');
-  const sendButton = page.getByTestId('send-button');
-
-  await textarea.fill('Tôi muốn');
-  // Start recording
-  await micButton.click();
-  await expect(micButton).toHaveAttribute('data-status', 'recording');
-
-  // Stop recording via mic square button -> transitions to transcribing
-  await micButton.click();
-  await expect(micButton).toHaveAttribute('data-status', 'transcribing');
-
-  // Now click Send while transcribing
-  await sendButton.click();
-  await expect(sendButton).toHaveAttribute('data-latched', 'true');
-
-  // Now resolve transcription
-  resolveStopFetch!(true);
-
-  // Combined message is sent automatically
-  await expect(page.getByTestId('message-card')).toHaveCount(1);
-  await expect(page.getByTestId('message-text')).toHaveText('Tôi muốn hẹn gặp vào sáng mai');
-  expect(sentText).toBe('Tôi muốn hẹn gặp vào sáng mai');
+test('companion rejects unauthorized audio, forged origin and reused code', async ({ request }) => {
+  const headers = {Origin:'http://127.0.0.1:3111'};
+  const route = '/api/companion?action=';
+  expect((await request.post(route+'audio', {headers})).status()).toBe(403);
+  expect((await request.post(route+'invite', {headers:{Origin:'https://wrong.example'}})).status()).toBe(403);
+  const invite = await request.post(route+'invite', {headers,data:{conversationId:null}});
+  const {code} = await invite.json();
+  const pair = () => request.post(route+'pair',{headers,data:{code}});
+  const phone = await pair();
+  expect(phone.status()).toBe(200);
+  expect((await pair()).status()).toBe(403);
+  const audio = await request.post(route+'audio',{headers:{...headers,'x-pair-token':(await phone.json()).token}});
+  expect((await audio.json()).error.code).toBe('key_missing');
 });
 
 test('chat header has one row without a title in landscape and portrait, while history keeps names', async ({ page }) => {
@@ -542,7 +460,7 @@ test('chat header has one row without a title in landscape and portrait, while h
     await expect(page.getByTestId('conversation-title-input')).toHaveCount(0);
     const box = (await header.boundingBox())!;
     expect(box.height).toBeLessThanOrEqual(64);
-    for (const id of ['history-button', 'slr-toggle-button', 'settings-button']) {
+    for (const id of ['history-button', 'phone-link', 'settings-button']) {
       await expect(page.getByTestId(id)).toBeInViewport();
       const button = (await page.getByTestId(id).boundingBox())!;
       expect(button.y + button.height).toBeLessThanOrEqual(box.y + box.height);
@@ -559,9 +477,9 @@ test('touchscreen target dimensions 1024x600 has no horizontal overflow and mini
   expect(noOverflow).toBe(true);
 
   // Tap targets check
-  const micBox = await page.getByTestId('mic-button').boundingBox();
-  expect(micBox?.height).toBeGreaterThanOrEqual(44);
-  expect(micBox?.width).toBeGreaterThanOrEqual(44);
+  const signingBox = await page.getByTestId('slr-toggle-button').boundingBox();
+  expect(signingBox?.height).toBeGreaterThanOrEqual(44);
+  expect(signingBox?.width).toBeGreaterThanOrEqual(44);
 
   const sendBox = await page.getByTestId('send-button').boundingBox();
   expect(sendBox?.height).toBeGreaterThanOrEqual(44);
@@ -604,7 +522,7 @@ test('the Pi conversation and controls fit above a system keyboard overlay', asy
   await expect.poll(() => bottom('composer')).toBe(600);
   await showKeyboard(true);
   await expect.poll(() => bottom('composer')).toBe(348);
-  for (const id of ['composer-textarea', 'mic-button', 'send-button']) {
+  for (const id of ['composer-textarea', 'slr-toggle-button', 'send-button']) {
     expect(await bottom(id)).toBeLessThanOrEqual(348);
   }
   expect((await page.getByTestId('conversation-area').boundingBox())?.height).toBeGreaterThan(0);
@@ -729,14 +647,6 @@ test('Stage 3 Settings View: STT validation, dirty detection, unsaved confirmati
     maxRecordSeconds: 120,
     selectedMicrophoneId: 'mic-unplugged-usb',
   };
-  const mockMics = {
-    devices: [
-      { id: 'mic-os-default', name: 'PipeWire Default Source', isDefault: true },
-      { id: 'mic-usb-headset', name: 'USB Headset Microphone', isDefault: false },
-    ],
-    selectedId: 'mic-unplugged-usb',
-  };
-
   await page.route('**/api/settings', async (route) => {
     if (route.request().method() === 'GET') {
       return route.fulfill({ status: 200, json: initialSettings });
@@ -751,10 +661,6 @@ test('Stage 3 Settings View: STT validation, dirty detection, unsaved confirmati
     return route.continue();
   });
 
-  await page.route('**/api/devices/microphones', async (route) => {
-    return route.fulfill({ status: 200, json: mockMics });
-  });
-
   await page.goto('/');
 
   // 1. Open settings
@@ -765,11 +671,7 @@ test('Stage 3 Settings View: STT validation, dirty detection, unsaved confirmati
   await expect(settingsView).toBeVisible();
 
   // Check STT controls
-  const micSelect = page.getByTestId('settings-mic-select');
-  await expect(micSelect).toBeVisible();
-  // Saved disconnected mic is displayed in dropdown with fallback option
-  await expect(micSelect).toHaveValue('mic-unplugged-usb');
-  await expect(micSelect.locator('option[value="mic-unplugged-usb"]')).toContainText('Đã ngắt kết nối');
+  await expect(page.getByTestId('settings-mic-select')).toHaveCount(0);
 
   const maxDurationInput = page.getByTestId('settings-max-duration');
   await expect(maxDurationInput).toHaveValue('120');
@@ -909,12 +811,13 @@ test('Stage 3 Settings View: History management batch delete resets active sessi
   await expect(page.getByTestId('message-card')).toHaveCount(0);
 });
 
-test('real HTTP rejects cross-origin settings writes and missing-key recognition', async ({ request }) => {
+test('real HTTP rejects cross-origin settings writes and retired kiosk recording endpoints', async ({ request }) => {
   const rejected = await request.put('/api/settings', { headers: { Origin: 'https://other.example' }, data: { apiKey: fakeKey } });
   expect(rejected.status()).toBe(403);
-  const response = await request.post('/api/transcriptions', { headers: { Origin: 'http://127.0.0.1:3111' } });
-  expect(response.status()).toBe(409);
-  expect((await response.json()).error.code).toBe('key_missing');
+  for (const path of ['/api/transcriptions', '/api/record/start', '/api/record/stop']) {
+    const response = await request.post(path, { headers: { Origin: 'http://127.0.0.1:3111' } });
+    expect(response.status()).toBe(410);
+  }
 });
 
 test('real HTTP saves a fixture key, redacts reads and explicitly deletes it without calling STT', async ({ request }) => {

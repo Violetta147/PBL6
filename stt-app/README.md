@@ -1,3 +1,7 @@
+# Hội thoại trên Pi và điện thoại
+
+Kiosk hỗ trợ ký hiệu, nhập chữ và phát loa. Mở Đồng hành trên điện thoại qua HTTPS và ghép bằng mã trên kiosk để thu âm. Xem [hướng dẫn triển khai hiện tại](DEPLOY_PI.md) trước khi chạy. Các ghi chú STT V1 dưới đây mô tả phiên bản cũ.
+
 # STT V1 — mốc P1: Settings và một file
 
 Ứng dụng nằm trong repository PBL6 hiện tại, dùng React/TypeScript/Tailwind CSS, Next.js/Node.js và Electron. Mốc này xây đường **nhập key tại máy → chọn một file → Deepgram `language=vi` → chữ cuối hoặc lỗi**. Chưa phải V1 hoàn chỉnh: thu micro Pi và triển khai Pi/kiosk thực tế còn ở các bước tiếp theo. V2/V3 chưa triển khai.

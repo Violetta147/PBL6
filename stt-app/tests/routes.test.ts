@@ -350,3 +350,26 @@ test('OSK endpoint toggles visibility on loopback and blocks non-local origins',
   assert.equal(lanBlocked.status, 403);
   assert.equal((await lanBlocked.json()).error.code, 'local_only');
 });
+
+test('only a paired phone can post a voice reply via a private HTTPS proxy', async () => {
+  const { POST } = await import('../app/api/companion/route');
+  function call(action: string, from: string, payload: object, token = '') {
+    return POST(new Request(origin + '/api/companion?action=' + action, {
+      method: 'POST',
+      headers: { origin: from, host: new URL(from).host, 'x-pair-token': token },
+      body: JSON.stringify(payload),
+    }));
+  }
+  const phone = 'https://192.168.1.11';
+  const invite = await (await call('invite', origin, {conversationId: null})).json();
+  assert.equal((await call('invite', phone, {conversationId:null})).status, 403);
+  assert.equal((await call('pair', 'http://192.168.1.11', {code: invite.code})).status, 403);
+  const pair = await (await call('pair', phone, {code: invite.code})).json();
+  const reply = await call('send', phone, {text:'Chào bạn', sources:['sign']}, pair.token);
+  assert.equal(reply.status, 200);
+  const sync = await (await call('sync', origin, {}, invite.token)).json();
+  assert.deepEqual(sync.messages[0].sources, ['voice']);
+  assert.equal(sync.messages[0].text, 'Chào bạn');
+  await call('disconnect', origin, {}, invite.token);
+  assert.equal((await call('send', phone, {text:'Tin cũ'}, pair.token)).status, 403);
+});

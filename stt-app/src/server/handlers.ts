@@ -42,12 +42,12 @@ export async function putSettings(request: Request): Promise<Response> {
 }
 
 // The production adapter always uses the official endpoint. Injection is for offline tests only.
-export function makeTranscriptionHandler(deps = { readSettings, readAudio, transcribe }) {
+export function makeTranscriptionHandler(deps = { readSettings, readAudio, transcribe }, authorize = (request: Request) => requireLocalOrigin(request, true)) {
   return async (request: Request): Promise<Response> => {
     let acquired = false;
     const state = globalThis as typeof globalThis & { pbl6SttBusy?: boolean };
     try {
-      requireLocalOrigin(request, true);
+      authorize(request);
       if (state.pbl6SttBusy) {
         throw new AppError('busy', 'Đang nhận dạng một file khác. Hãy chờ kết quả rồi gửi tiếp.', 409);
       }
@@ -470,4 +470,9 @@ export async function postOskHandler(request: Request): Promise<Response> {
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+// Keep a clear migration response for older clients without accessing Pi audio hardware.
+export function phoneOnly() {
+  return errorResponse(new AppError('phone_only', 'Dùng micro trên điện thoại đã ghép trong Đồng hành.', 410));
 }

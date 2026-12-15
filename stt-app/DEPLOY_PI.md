@@ -1,3 +1,36 @@
+# Kiosk và Đồng hành trên Raspberry Pi
+
+Kiosk tại `http://127.0.0.1:3100/` dùng camera ký hiệu, bàn phím và loa. Chỉ trang `/companion` xin quyền dùng micro trên điện thoại. Các đường dẫn thu âm cũ và `/api/transcriptions` trả HTTP 410. Khóa Deepgram vẫn được cấu hình trong Cài đặt trên Pi.
+
+## Kết nối điện thoại
+
+Dùng một tiến trình Next.js cho cả hai màn hình. Chạy bản build với thư mục `node_modules` của chính checkout để các tệp standalone không trỏ sang máy khác. Cập nhật cả M2 để nhận trường `rest_remaining_seconds` trong snapshot và status. Bản M2 cũ vẫn hiển thị camera nhưng thiếu đồng hồ đếm ngược.
+
+Điện thoại cần [HTTPS được trình duyệt tin cậy](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) để thu âm. HTTP trên địa chỉ LAN chỉ hỗ trợ giao diện không có micro. Ví dụ [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) trên Pi dưới đây dùng tên nội bộ `pi.local`. Thay bằng tên .local hoặc IP LAN thực tế trên chứng chỉ. Dùng chứng chỉ đã được điện thoại tin cậy và giữ khóa riêng trên Pi.
+
+```caddyfile
+https://pi.local {
+    tls /etc/caddy/pi.crt /etc/caddy/pi.key
+    handle_path /slr/* {
+        reverse_proxy 127.0.0.1:8765
+    }
+    handle {
+        reverse_proxy 127.0.0.1:3100
+    }
+}
+```
+
+Giữ Host và Origin của trình duyệt. Chuyển tiếp WebSocket tại `/slr/ws/live` sang `/ws/live`. Chỉ dùng trong mạng riêng tin cậy. Giới hạn truy cập trực tiếp vào cổng 3100 và 8765 ở máy chủ khi dùng proxy. Mã ghép chỉ bảo vệ gửi lời nói và tin nhắn qua `/api/companion`. Quyền xem lịch sử và điều khiển phiên ký cũ vẫn áp dụng. Không công khai dịch vụ lên Internet.
+
+1. Trên kiosk, mở hội thoại hoặc tạo hội thoại trống. Chọn **Ghép điện thoại**.
+2. Trên điện thoại, mở `https://pi.local/companion`. Nhập mã 6 số trong 2 phút. Mỗi mã dùng một lần với tối đa 5 lần thử.
+3. Chọn **Chạm để nói**, cho phép micro và thử **Hủy**. Thu lại rồi chọn **Dừng thu**. Điện thoại gửi tệp WAV qua Pi tới Deepgram. Kiểm tra và sửa bản nháp trước khi bấm **Gửi tin nhắn**. Kiểm tra cả hai màn hình và thử trả lời từ kiosk.
+4. Chọn **Ngắt ghép** hoặc đổi hội thoại trên kiosk để kết thúc. Phiên ghép tối đa một giờ. Tải lại trang hoặc khởi động lại dịch vụ có thể yêu cầu ghép lại.
+
+## Tài liệu lịch sử
+
+Phần dưới mô tả bản STT V1 trước khi chuyển micro sang điện thoại. Các bước thu âm trực tiếp trên Pi chỉ còn giá trị tham khảo.
+
 # Kế hoạch deploy STT V1 lên Raspberry Pi 4
 
 Mục tiêu là chạy **Pi 4 và màn cảm ứng NH2067** độc lập. Sau khi khởi động, ứng dụng mở toàn màn hình và cho phép **thu giọng tiếng Việt → dừng → sửa bản chép lời → gửi → mở lại trong Lịch sử**. Backend chạy trên Pi tại `127.0.0.1:3100`. Cần Internet khi gửi bản thu đến Deepgram.
