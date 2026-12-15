@@ -102,6 +102,9 @@ test('camera uses full portrait width with compact status and server rest timer'
     expect(v.y + v.height).toBeLessThan(s.y);
     expect(s.height).toBeLessThan(v.height / 2);
     expect(s.x + s.width).toBeLessThanOrEqual(width);
+    const dock = (await page.getByTestId('slr-dock').boundingBox())!;
+    const conversation = (await page.getByTestId('conversation-area').boundingBox())!;
+    expect(conversation.y - (dock.y + dock.height)).toBeCloseTo(8, 0);
   }
   const sendState = (segmenter_state: string, arms: (string | null)[]) => live!.send(JSON.stringify({
     type: 'status', segmenter_state, arms, timestamp: 1, queue_depth: 0, capture_fps: 20,
@@ -509,7 +512,6 @@ test('the Pi conversation and controls fit above a system keyboard overlay', asy
     });
   });
   await page.goto('/');
-  await page.getByTestId('composer-textarea').fill('Ngày mai chúng ta không có bài kiểm tra.');
   const showKeyboard = (visible: boolean) => page.evaluate((detail) => {
     window.dispatchEvent(new CustomEvent('test:system-keyboard', { detail }));
   }, visible);
@@ -520,7 +522,21 @@ test('the Pi conversation and controls fit above a system keyboard overlay', asy
   };
 
   await expect.poll(() => bottom('composer')).toBe(600);
+  // The native overlay can open before an earlier HTTP request reports no OSK support.
+  const pending = page.waitForRequest('**/api/osk');
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/osk', async route => {
+    await delayed;
+    await route.fulfill({ json: { supported: false } });
+  });
+  await page.getByTestId('composer-textarea').fill('Ngày mai chúng ta không có bài kiểm tra.');
+  await pending;
   await showKeyboard(true);
+  const response = page.waitForResponse('**/api/osk');
+  release();
+  await (await response).finished();
+  await expect(page.getByTestId('osk-button')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => bottom('composer')).toBe(348);
   for (const id of ['composer-textarea', 'slr-toggle-button', 'send-button']) {
     expect(await bottom(id)).toBeLessThanOrEqual(348);
@@ -533,6 +549,7 @@ test('the Pi conversation and controls fit above a system keyboard overlay', asy
   await expect.poll(() => bottom('composer')).toBe(320);
   await page.setViewportSize({ width: 1024, height: 600 });
   await showKeyboard(false);
+  await expect(page.getByTestId('osk-button')).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => bottom('composer')).toBe(600);
 });
 

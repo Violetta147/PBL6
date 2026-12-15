@@ -89,6 +89,32 @@ test('local-origin guard rejects foreign origins, missing mutation origin and LA
   }), true), { code: 'local_only' });
   assert.throws(() => requireLocalOrigin(request(undefined, { headers: { Host: 'other.example', Origin: origin } }), true), { code: 'local_only' });
 });
+test('admin container accepts only the configured Tailscale host and matching origin', () => {
+  const previous = { ...process.env };
+  try {
+    process.env.PBL6_TAILSCALE_IP = '100.109.58.58';
+    const host = '100.109.58.58:3310';
+    const remote = (authority = host, origin = 'http://' + host) =>
+      new Request('http://0.0.0.0:3100/api/admin', {headers: {host: authority, origin}});
+    delete process.env.PBL6_ADMIN_ONLY;
+    assert.throws(() => requireLocalOrigin(remote(), true));
+    process.env.PBL6_ADMIN_ONLY = '1';
+    process.env.PBL6_LAN_IP = '192.168.1.14';
+    requireLocalOrigin(remote('192.168.1.14:3310', 'http://192.168.1.14:3310'), true);
+    assert.throws(() => requireLocalOrigin(remote('192.168.1.15:3310', 'http://192.168.1.15:3310'), true));
+    assert.throws(() => requireLocalOrigin(remote('192.168.1.14:3310', 'http://other.example'), true));
+    requireLocalOrigin(remote(), true);
+    requireCompanionReadOrigin(remote());
+    assert.throws(() => requireLocalOrigin(remote('100.109.58.59:3310'), true));
+    assert.throws(() => requireLocalOrigin(remote(host, 'http://other.example'), true));
+    assert.throws(() => requireLocalOrigin(new Request('http://0.0.0.0:3100', {headers:{host}}), true));
+  } finally {
+    for (const key of ['PBL6_TAILSCALE_IP','PBL6_ADMIN_ONLY','PBL6_LAN_IP']) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});
 test('companion read guard allows private LAN / .local hosts but rejects public/invalid hosts and origin mismatch', () => {
   for (const host of ['192.168.1.50:3100', '10.0.0.12:3100', '172.16.5.2:3100', 'raspberrypi.local:3100']) {
     requireCompanionReadOrigin(new Request(`http://${host}/api/conversations`, { headers: { Host: host } }));

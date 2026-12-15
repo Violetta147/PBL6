@@ -261,6 +261,14 @@ class LiveSessionManager:
             return None
         return round(max(0.0, self.config.utterance_rest - self._utterance_rest._rest_seconds), 3)
 
+    def run_if_idle(self, action: Callable[[], None]) -> bool:
+        """Exclude new session starts during a short, prevalidated model swap."""
+        with self._state_lock:
+            if self._running or self._draining or self._pending_segments:
+                return False
+            action()
+            return True
+
     def snapshot(self) -> dict[str, Any]:
         with self._state_lock:
             return {

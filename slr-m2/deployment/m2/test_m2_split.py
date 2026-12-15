@@ -740,7 +740,9 @@ class LinuxCameraProbeTests(unittest.TestCase):
     def test_live_pose_metrics_reports_fifo_http_and_laptop_timings(self):
         frame = np.zeros((16, 16, 3), dtype=np.uint8)
         capture = mock.Mock()
-        capture.read.return_value = (True, frame)
+        # Pace the test camera by actual requests. The separate slow-pose test covers drops.
+        ready = threading.Semaphore(1)
+        capture.read.side_effect = lambda: (ready.acquire(timeout=0.1), frame)
         third_request = threading.Event()
         extractor = VisionExtractor()
         model = mock.Mock()
@@ -755,6 +757,8 @@ class LinuxCameraProbeTests(unittest.TestCase):
                 if request.url.path.endswith("/pose-frame"):
                     self.assertEqual(request.url.params["measure"], "1")
                     seq = int(request.url.params["seq"])
+                    if seq < 3:
+                        ready.release()
                     if seq == 2:
                         return httpx.Response(503)
                 response = vision.request(
