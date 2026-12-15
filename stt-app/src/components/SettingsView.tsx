@@ -10,6 +10,8 @@ import {
 } from '../lib/slrSettings';
 import { ArrowLeftIcon, SearchIcon, TrashIcon } from './Icons';
 
+import { CompanionSettings } from './CompanionSettings';
+
 interface SettingsViewProps {
   isOpen: boolean;
   onClose: () => void;
@@ -20,7 +22,7 @@ interface SettingsViewProps {
   onSlrSettingsChange?: (next: SlrSettings) => void;
 }
 
-type TabType = 'stt' | 'slr' | 'history';
+type TabType = 'stt' | 'slr' | 'history' | 'phone';
 
 interface InitialSttState {
   maxRecordSeconds: number;
@@ -452,7 +454,7 @@ export function SettingsView({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden min-[900px]:landscape:flex-row">
         <nav
-          className="grid shrink-0 grid-cols-3 gap-1.5 border-b border-[#BAC5D0] bg-white px-2 py-2 sm:gap-2 sm:px-4 min-[900px]:landscape:flex min-[900px]:landscape:w-[190px] min-[900px]:landscape:flex-col min-[900px]:landscape:border-r min-[900px]:landscape:border-b-0"
+          className="grid shrink-0 grid-cols-4 gap-1.5 border-b border-[#BAC5D0] bg-white px-2 py-2 sm:gap-2 sm:px-4 min-[900px]:landscape:flex min-[900px]:landscape:w-[190px] min-[900px]:landscape:flex-col min-[900px]:landscape:border-r min-[900px]:landscape:border-b-0"
           aria-label="Nhóm cài đặt"
         >
           <button
@@ -491,6 +493,19 @@ export function SettingsView({
 
           <button
             type="button"
+            onClick={() => navigateWithGuard(() => setActiveTab('phone'))}
+            data-testid="settings-tab-phone"
+            aria-pressed={activeTab === 'phone'}
+            className={`min-h-[48px] min-w-0 rounded-xl px-1.5 py-2 text-center text-[15px] leading-tight transition-colors focus-visible:outline-2 focus-visible:outline-[#273D53] sm:px-3 sm:text-[17px] ${
+              activeTab === 'phone'
+                ? 'bg-[#273D53] font-semibold text-white'
+                : 'text-[#18212B] hover:bg-[#F5F7F9] font-medium'
+            }`}
+          >
+            Đồng hành
+          </button>
+          <button
+            type="button"
             onClick={() => navigateWithGuard(() => setActiveTab('history'))}
             data-testid="settings-tab-history"
             aria-pressed={activeTab === 'history'}
@@ -505,7 +520,7 @@ export function SettingsView({
         </nav>
 
         <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5" data-testid="settings-content">
-          {activeTab === 'stt' ? (
+          {activeTab === 'phone' ? <CompanionSettings/> : activeTab === 'stt' ? (
             /* Tab 1: Giọng nói thành chữ (STT) */
             <fieldset disabled={loadingSettings} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-6 rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 shadow-sm sm:p-6">
               {/* Group: Thu âm */}

@@ -35,7 +35,7 @@ export function Header({
         </button>
       </div>
 
-      {!isSigning && phone}
+      {phone}
       <div className="flex shrink-0 items-center justify-end gap-1.5 select-none sm:gap-2">
         {isSigning && onToggleSigning && (
           <button

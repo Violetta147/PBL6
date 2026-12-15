@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { audit, configured, current, requireUser } from './admin';
 import { promisify } from 'node:util';
 import { AppError, errorResponse, jsonResponse } from './errors';
-import { boundedBody, requireCompanionReadOrigin, requireLocalOrigin } from './http';
+import { boundedBody, requireLocalOrigin } from './http';
 import { publicSettings, readSettings, runtimePlatform, updateSettings } from './settings';
 import { readAudio } from './audio';
 import { transcribe } from './deepgram';
@@ -77,7 +77,7 @@ async function resolveParams<T>(context: RouteContext<T>): Promise<T> {
 export async function getConversationsHandler(request: Request): Promise<Response> {
   try {
     if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
-    requireCompanionReadOrigin(request);
+    requireLocalOrigin(request);
     const url = new URL(request.url);
     const query = url.searchParams.get('query') || undefined;
     const filterDaysParam = url.searchParams.get('filterDays') || url.searchParams.get('olderThanDays');
@@ -123,7 +123,7 @@ export async function getConversationHandler(
   context: RouteContext<{ id: string }>
 ): Promise<Response> {
   try {
-    requireCompanionReadOrigin(request);
+    requireLocalOrigin(request);
     if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
     const { id } = await resolveParams(context);
     const data = await getConversationWithMessages(id);

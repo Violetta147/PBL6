@@ -239,8 +239,13 @@ test('Companion can correct an earlier unclear gloss and sync the choice to Pi',
     await route.fulfill({ headers, json: { gloss: corrected } });
   });
   await page.goto('/');
+  const invitation = page.waitForResponse('**/api/companion?action=invite');
+  await page.getByTestId('phone-link').click();
+  const { url } = await (await invitation).json();
   const companion = await context.newPage();
-  await companion.goto('/companion');
+  await companion.goto('/companion' + new URL(url).hash);
+  await expect(companion.getByTestId('mic-button')).toBeVisible();
+  await expect(page.getByTestId('pair-qr')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Cái bàn, từ chưa rõ' })).toHaveText('Cái bàn');
   const earlier = companion.getByRole('button', { name: 'Cái bàn, từ chưa rõ' });
   const latest = companion.getByRole('button', { name: 'Bơi lội, từ chưa rõ' });
@@ -379,6 +384,8 @@ test('paired phone records locally, reviews and sends to a blank kiosk thread', 
   await page.goto('/');
   await page.getByTestId('phone-link').click();
   const code = await page.getByTestId('pair-code').innerText();
+  await expect(page.getByTestId('pair-qr')).toBeVisible();
+  await page.screenshot({path: info.outputPath('qr-invitation.png')});
   const phone = await context.newPage();
   await phone.setViewportSize({width:360,height:740});
   await phone.addInitScript(() => {
@@ -918,4 +925,67 @@ test('Windows production launcher creates a visible Electron window', async () =
     }
     await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
+});
+
+test('private companion landing, QR replay and revocation, and email opt-in settings', async ({page,context}, info) => {
+  await page.setViewportSize({width:1024,height:600});
+  await page.goto('/');
+  await page.getByTestId('settings-button').click();
+  await page.getByTestId('settings-tab-phone').click();
+  await expect(page.getByLabel('Tự động gửi lời mời qua email')).not.toBeChecked();
+  await expect(page.getByText('Cần cấu hình tên miền', {exact:false})).toBeVisible();
+  await page.screenshot({path:info.outputPath('invite-settings.png')});
+  await page.getByTestId('settings-back-button').click();
+  const invitation = page.waitForResponse('**/api/companion?action=invite');
+  await page.getByTestId('phone-link').click();
+  const {url} = await (await invitation).json();
+  const qr=page.getByTestId('pair-qr');
+  await expect(qr).toBeInViewport();
+  await page.screenshot({path:info.outputPath('invite-dialog.png')});
+  const phone = await context.newPage();
+  const leaks: string[]=[];
+  phone.on('request', r=>{if(r.url().includes('/api/conversations') || r.url().includes('join=')) leaks.push(r.url())});
+  phone.on('websocket',ws=>leaks.push(ws.url()));
+  await phone.goto('/companion');
+  await expect(phone.getByTestId('mic-button')).toHaveCount(0);
+  await expect(phone.getByText('Lịch sử')).toHaveCount(0);
+  await phone.goto('/companion'+new URL(url).hash);
+  await expect(phone.getByTestId('mic-button')).toBeVisible();
+  expect(new URL(phone.url()).hash).toBe('');
+  const other = await context.newPage();
+  await other.goto('/companion'+new URL(url).hash);
+  await expect(other.getByRole('alert').filter({hasText:'Hãy ghép lại'})).toBeVisible();
+  await expect(other.getByTestId('mic-button')).toHaveCount(0);
+  await expect(qr).toHaveCount(0);
+  await page.getByTestId('history-button').click();
+  await page.getByTestId('new-conversation-button').click();
+  await expect(phone.getByTestId('mic-button')).toHaveCount(0);
+  expect(leaks).toEqual([]);
+});
+
+test('automatic mode sends a single invitation per new conversation without blocking typing', async ({page}) => {
+  let sent=0;
+  await page.route('**/api/companion?action=invite', async route => {
+    const data=route.request().postDataJSON();
+    expect(data.automatic).toBe(true);
+    const response=await route.fetch({postData:{...data,automatic:false}});
+    await route.fulfill({json:{...await response.json(),email:true}});
+  });
+  await page.route('**/api/companion?action=email',route=>{
+    sent++;
+    return route.fulfill({json:{accepted:true}});
+  });
+  await page.goto('/');
+  expect(sent).toBe(0);
+  await page.getByTestId('history-button').click();
+  await page.getByTestId('new-conversation-button').click();
+  await expect.poll(()=>sent).toBe(1);
+  await expect(page.getByTestId('pair-qr')).toHaveCount(0);
+  await page.getByTestId('composer-textarea').fill('Chào bạn');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('message-text')).toHaveText('Chào bạn');
+  expect(sent).toBe(1);
+  await page.getByTestId('history-button').click();
+  await page.getByTestId('new-conversation-button').click();
+  await expect.poll(()=>sent).toBe(2);
 });

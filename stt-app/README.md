@@ -1,6 +1,6 @@
 # Hội thoại trên Pi và điện thoại
 
-Kiosk hỗ trợ ký hiệu, nhập chữ và phát loa. Mở Đồng hành trên điện thoại qua HTTPS và ghép bằng mã trên kiosk để thu âm. Xem [hướng dẫn triển khai hiện tại](DEPLOY_PI.md) trước khi chạy. Các ghi chú STT V1 dưới đây mô tả phiên bản cũ.
+Chỉ kiosk có thể bắt đầu và dừng phiên ký. Điện thoại hiển thị kết quả trực tiếp và cho phép chọn lại ký hiệu. Kiosk hỗ trợ ký hiệu, nhập chữ và phát loa. Chọn Ghép điện thoại và quét mã QR một lần để mở Đồng hành qua HTTPS. Có thể bật lời mời email cho thiết bị cá nhân trong Cài đặt → Đồng hành. Xem [hướng dẫn triển khai hiện tại](DEPLOY_PI.md) trước khi chạy. Các ghi chú STT V1 dưới đây mô tả phiên bản cũ.
 
 # STT V1 — mốc P1: Settings và một file
 

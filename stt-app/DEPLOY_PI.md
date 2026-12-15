@@ -2,30 +2,33 @@
 
 Kiosk tại `http://127.0.0.1:3100/` dùng camera ký hiệu, bàn phím và loa. Chỉ trang `/companion` xin quyền dùng micro trên điện thoại. Các đường dẫn thu âm cũ và `/api/transcriptions` trả HTTP 410. Khóa Deepgram vẫn được cấu hình trong Cài đặt trên Pi.
 
-## Kết nối điện thoại
+## Ghép điện thoại
 
-Dùng một tiến trình Next.js cho cả hai màn hình. Chạy bản build với thư mục `node_modules` của chính checkout để các tệp standalone không trỏ sang máy khác. Cập nhật cả M2 để nhận trường `rest_remaining_seconds` trong snapshot và status. Bản M2 cũ vẫn hiển thị camera nhưng thiếu đồng hồ đếm ngược.
+Chọn **Ghép điện thoại** trên kiosk. Quét QR bằng camera điện thoại và mở liên kết. Lời mời dùng một lần trong 5 phút. Mã 6 số chỉ dùng trên mạng nội bộ, tối đa 5 lần thử. Mở ứng dụng trên trình duyệt có quyền dùng micro. Chọn **Chạm để nói**, cấp quyền, thu âm, dừng, sửa và gửi. Trên Pi có thể thu gọn hộp QR, mở lại hoặc hủy lời mời.
 
-Điện thoại cần [HTTPS được trình duyệt tin cậy](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) để thu âm. HTTP trên địa chỉ LAN chỉ hỗ trợ giao diện không có micro. Ví dụ [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) trên Pi dưới đây dùng tên nội bộ `pi.local`. Thay bằng tên .local hoặc IP LAN thực tế trên chứng chỉ. Dùng chứng chỉ đã được điện thoại tin cậy và giữ khóa riêng trên Pi.
+Một điện thoại chỉ được tham gia hội thoại được mời. Đổi hội thoại, ngắt ghép, khởi động lại dịch vụ hoặc hết phiên sẽ thu hồi quyền. Phiên ghép có thời hạn tối đa một giờ và yêu cầu kiosk đồng bộ trong vòng 45 giây. Tải lại trang có thể yêu cầu ghép lại. Khi thử bằng thiết bị dùng chung, giữ email ở chế độ tắt.
 
-```caddyfile
-https://pi.local {
-    tls /etc/caddy/pi.crt /etc/caddy/pi.key
-    handle_path /slr/* {
-        reverse_proxy 127.0.0.1:8765
-    }
-    handle {
-        reverse_proxy 127.0.0.1:3100
-    }
-}
-```
+### Thiết lập đã cài trên Pi
 
-Giữ Host và Origin của trình duyệt. Chuyển tiếp WebSocket tại `/slr/ws/live` sang `/ws/live`. Chỉ dùng trong mạng riêng tin cậy. Giới hạn truy cập trực tiếp vào cổng 3100 và 8765 ở máy chủ khi dùng proxy. Mã ghép chỉ bảo vệ gửi lời nói và tin nhắn qua `/api/companion`. Quyền xem lịch sử và điều khiển phiên ký cũ vẫn áp dụng. Không công khai dịch vụ lên Internet.
+- Dịch vụ người dùng `pbl6-ui` chạy một tiến trình Next.js tại `127.0.0.1:3100`. M2 lắng nghe tại `127.0.0.1:8765`. Giữ cổng này cục bộ. Kiosk chuyển tiếp trạng thái và các thao tác ký hợp lệ qua phiên ghép.
+- `pbl6-https` chạy Caddy trong `~/.config/pbl6-https/`. [Cấu hình cho Pi](scripts/companion.Caddyfile) dùng chứng chỉ LAN hiện có. Địa chỉ thử là `https://192.168.1.11:8443/companion`. Điện thoại cần tin cậy CA nội bộ khi dùng địa chỉ này. Nếu IP thay đổi, cập nhật địa chỉ trong Caddyfile, chứng chỉ LAN và `PBL6_LAN_ORIGIN` trong `~/.config/systemd/user/pbl6-ui.service.d/companion.conf`.
+- Proxy riêng tại `127.0.0.1:3180` chỉ chấp nhận Host `join.vohoangminh.site`. Cho phép trang Đồng hành, tài nguyên tĩnh và API ghép. Đường dẫn gốc chuyển đến `/companion`. Lịch sử, cài đặt, quản trị và WebSocket gốc không được công khai.
+- [Trình cấu hình](scripts/pbl6-companion) đã cài tại `~/.local/bin/pbl6-companion`. [Dịch vụ kết nối](scripts/pbl6-tunnel.service) dùng cloudflared với tệp token. Thông tin xác thực chỉ lưu trong `~/.config/pbl6-companion/` với quyền riêng của tài khoản Pi. Giữ kín token, ảnh QR và liên kết mời. Không đưa vào Git hay nhật ký.
 
-1. Trên kiosk, mở hội thoại hoặc tạo hội thoại trống. Chọn **Ghép điện thoại**.
-2. Trên điện thoại, mở `https://pi.local/companion`. Nhập mã 6 số trong 2 phút. Mỗi mã dùng một lần với tối đa 5 lần thử.
-3. Chọn **Chạm để nói**, cho phép micro và thử **Hủy**. Thu lại rồi chọn **Dừng thu**. Điện thoại gửi tệp WAV qua Pi tới Deepgram. Kiểm tra và sửa bản nháp trước khi bấm **Gửi tin nhắn**. Kiểm tra cả hai màn hình và thử trả lời từ kiosk.
-4. Chọn **Ngắt ghép** hoặc đổi hội thoại trên kiosk để kết thúc. Phiên ghép tối đa một giờ. Tải lại trang hoặc khởi động lại dịch vụ có thể yêu cầu ghép lại.
+### Cloudflare Tunnel
+
+1. Trong [Cloudflare](https://developers.cloudflare.com/tunnel/get-started/), vào **Networking → Tunnels**, tạo Cloudflare Tunnel tên `pbl6-pi`. Lấy riêng token từ lệnh cài đặt, không chạy lệnh cài đặt dịch vụ lần thứ hai.
+2. Mở terminal bằng tài khoản `pi`, chạy `~/.local/bin/pbl6-companion tunnel` và nhập token ở lời nhắc ẩn.
+3. Khi connector đã kết nối, thêm **Published application**. Nhập subdomain `join`, domain `vohoangminh.site`, giao thức HTTP, URL `127.0.0.1:3180`. Giữ trống Path và Host override. Không chọn cổng 3100, 8443 hoặc 8765.
+4. Chạy `~/.local/bin/pbl6-companion activate`. Lệnh kiểm tra trang và các đường dẫn bị chặn trước khi chuyển QR sang tên miền công khai. Nếu DNS chưa sẵn sàng, chờ rồi chạy lại. Lệnh này khởi động lại ứng dụng và kết thúc các phiên ghép. Quét mã mới từ điện thoại dùng 4G/5G để kiểm tra.
+5. Để trở về LAN, chạy `~/.local/bin/pbl6-companion lan`. Xóa route trên Cloudflare nếu ngừng sử dụng.
+
+### Email tùy chọn
+
+1. Vào [Compute → Email Service → Email Sending](https://developers.cloudflare.com/email-service/get-started/send-emails/). Chọn **Onboard Domain** cho `vohoangminh.site` nếu cần. Kiểm tra DNS và giữ nguyên Email Routing chuyển thư đến Gmail. Xác minh địa chỉ người nhận trong Destination Addresses nếu dùng gói Workers Free.
+2. Tạo token giới hạn trong tài khoản này, quyền **Email Sending → Edit**. Chạy `~/.local/bin/pbl6-companion email`, nhập Cloudflare Account ID và token theo lời nhắc. Lệnh khởi động lại ứng dụng. Không truyền token qua đối số dòng lệnh.
+3. Mở **Cài đặt → Đồng hành**, lưu email người nhận, chọn **Gửi thử**. Sau khi nhận được thư, bật gửi tự động và lưu. Người gửi là `invite@vohoangminh.site`. Dịch vụ [Cloudflare REST](https://developers.cloudflare.com/email-service/api/send-emails/rest-api/) báo đã nhận hoặc đưa thư vào hàng đợi. Có thể xem Activity log để kiểm tra kết quả cuối cùng.
+4. Mời một lần khi chọn **Hội thoại mới** hoặc khi gửi tin đầu tiên trên màn hình trống ban đầu. Mở lại lịch sử hoặc bắt đầu lượt ký không gửi thêm thư. **Gửi lại email** dùng cùng liên kết và không gia hạn. Giới hạn chung là 1 lần mỗi 30 giây và 20 lần mỗi giờ trên tiến trình. Thư không chứa nội dung hội thoại. Ai mở liên kết trước có thể đọc hội thoại và điều khiển phiên ký, vì vậy chỉ lưu địa chỉ tin cậy.
 
 ## Tài liệu lịch sử
 

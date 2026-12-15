@@ -28,6 +28,7 @@ import {
 import { SentenceSigningCard } from '../src/components/SentenceSigningCard';
 import { speakSentence } from '../src/lib/slrTts';
 
+import { PairDialog } from '../src/components/PairDialog';
 import { useCompanion } from '../src/lib/companion';
 
 type KeyboardBridge = {
@@ -40,6 +41,8 @@ export default function Home() {
   const [draft, setDraft] = useState<string>('');
   const conversationRef = useRef<Conversation | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
+  const [showPair, setShowPair] = useState(false);
+  const autoRequested = useRef(false);
   const phone = useCompanion(data => {
     if (data.conversation && data.messages) {
       conversationRef.current = data.conversation;
@@ -209,6 +212,7 @@ export default function Home() {
     signSentence?: SignSentence
   ): Promise<boolean> => {
     try {
+      if (phone.connecting) return false;
       if (phone.token) return phone.send({ text, sources, signGlosses, signSentence });
       const currentConv = conversationRef.current;
       if (!currentConv) {
@@ -228,6 +232,10 @@ export default function Home() {
         conversationRef.current = data.conversation;
         setConversation(data.conversation);
         setMessages([data.message]);
+        if (!autoRequested.current && !phone.token) {
+          autoRequested.current = true;
+          void phone.connect({ conversationId: data.conversation.id, automatic: true });
+        }
         return true;
       } else {
         // Subsequent message in existing conversation
@@ -251,7 +259,7 @@ export default function Home() {
     } catch {
       return false;
     }
-  }, [phone.token]);
+  }, [phone.token, phone.connecting]);
 
   const mergeGlosses = useCallback((records: LiveGlossItem[]) => {
     setLiveGlosses(prev => {
@@ -461,16 +469,10 @@ export default function Home() {
     if (liveGlossesRef.current.length) {
       setSlrError('Hãy gửi hoặc bỏ bản nháp trước khi tạo hội thoại mới.'); setIsHistoryOpen(false); return;
     }
-    if (
-      !conversation &&
-      messages.length === 0 &&
-      draft === '' && !phone.token
-    ) {
-      // Screen is already blank and idle: simply closes drawer per spec
-      setIsHistoryOpen(false);
-      return;
-    }
     phone.disconnect();
+    setShowPair(false);
+    autoRequested.current = true;
+    void phone.connect({ conversationId: null, automatic: true });
     conversationRef.current = null;
     setDraft('');
     setConversation(null);
@@ -490,12 +492,25 @@ export default function Home() {
   }
 
   function handleActiveConversationDeleted() {
+    autoRequested.current = false;
     phone.disconnect();
     setConversation(null);
     setMessages([]);
     setDraft('');
   }
 
+  phone.relay.current = {
+    live: { session: activeSessionIdRef.current, connected: slrWsConnected, running: slrRunning,
+      draining: slrDraining, state: segmenterState, glosses: liveGlosses.slice(-40) },
+    handle(command) {
+      if (command.session !== activeSessionIdRef.current || !slrWsConnected || slrBusy || slrDraining) return;
+      if (command.kind === 'pick') {
+        const item = liveGlossesRef.current.find(g => g.segmentId === command.id);
+        const pick = item?.top3.find(c => c.label_id === command.label);
+        if (pick) void handlePickSlrCandidate(command.id, pick);
+      }
+    },
+  };
   const showSlrDock = slrRunning || slrDraining;
   const showLiveCard = showSlrDock || liveGlosses.length > 0;
 
@@ -541,17 +556,24 @@ export default function Home() {
         onOpenHistory={handleOpenHistory}
         onOpenSettings={handleOpenSettings}
         phone={<button type="button" data-testid="phone-link" className="min-h-11 rounded-xl px-2 font-semibold text-teal-800 hover:bg-teal-50"
-          onClick={() => phone.token ? phone.disconnect() : void phone.connect({ conversationId: conversation?.id ?? null })}>
-          {phone.paired ? 'Ngắt ghép' : phone.code ? 'Hủy ghép' : 'Ghép điện thoại'}
+          disabled={phone.connecting}
+          onClick={() => {
+            if (phone.paired) { phone.disconnect(); return; }
+            void requestOskVisible(false);
+            setShowPair(true);
+            autoRequested.current = true;
+            if (!phone.invite) void phone.connect({ conversationId: conversation?.id ?? null });
+          }}>
+          {phone.paired ? 'Ngắt ghép' : phone.invite ? 'Xem mã QR' : 'Ghép điện thoại'}
         </button>}
         isSigning={showSlrDock}
         isSigningBusy={slrBusy}
         onToggleSigning={() => void handleToggleSigning()}
       />
 
-      {phone.code && <div className="bg-teal-50 px-4 py-3 text-center text-teal-900" role="status">
-        Nhập mã <strong className="mx-2 text-2xl tracking-widest" data-testid="pair-code">{phone.code}</strong> trên điện thoại trong 2 phút
-      </div>}
+      {phone.invite && showPair && <PairDialog invite={phone.invite} mail={phone.mail} onEmail={phone.email}
+        onHide={() => setShowPair(false)} onCancel={phone.disconnect}/>}
+      {phone.invite && !showPair && phone.mail && <p role="status" className="bg-teal-50 px-4 py-2 text-center text-teal-950">{phone.mail}</p>}
       {phone.problem && <p role="alert" className="px-3 py-1 text-center text-red-700">{phone.problem}</p>}
       {slrError && !showSlrDock && (
         <div

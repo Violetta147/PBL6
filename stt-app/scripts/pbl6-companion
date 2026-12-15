@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Run as the Pi desktop user. Tokens are read interactively, never from argv.
+set -euo pipefail
+umask 077
+cd "$HOME/.config/pbl6-companion"
+origin=https://join.vohoangminh.site
+unit=pbl6-tunnel.service
+
+check_route() {
+  curl -fsS --max-time 12 -D - -o /dev/null "$origin/companion" |
+    tr -d '\r' | grep -i -x 'x-pbl6-companion: v1' >/dev/null || return 1
+  for route in /admin /api/conversations /api/settings /slr/ws/live; do
+    test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$origin$route")" = 404 || return 1
+  done
+}
+activate() {
+  if ! check_route; then
+    echo "Route unavailable or unexpected. Map join.vohoangminh.site to HTTP 127.0.0.1:3180, then run pbl6-companion activate."
+    return 1
+  fi
+  echo 'PBL6_PUBLIC_COMPANION=1' > public.env.new
+  mv public.env.new public.env
+  systemctl --user restart pbl6-ui
+  echo 'New QR invitations now use https://join.vohoangminh.site/companion'
+}
+case "${1:-}" in
+  tunnel)
+    read -rsp 'Paste only your Cloudflare Tunnel token, then press Enter: ' token
+    echo
+    [[ $token =~ ^[A-Za-z0-9_+/=-]{50,}$ ]] || { echo "Invalid token format."; exit 1; }
+    printf '%s' "$token" > tunnel.new
+    unset token
+    mv tunnel.new tunnel.token
+    systemctl --user enable "$unit"
+    systemctl --user restart "$unit"
+    echo "Connector started. Add a Published application route for join.vohoangminh.site to HTTP 127.0.0.1:3180."
+    echo "Then run ~/.local/bin/pbl6-companion activate"
+    ;;
+  activate) activate ;;
+  email)
+    read -rp 'Cloudflare account ID: ' account
+    [[ $account =~ ^[a-fA-F0-9]{32}$ ]] || { echo 'Invalid account ID.'; exit 1; }
+    read -rsp 'Email Sending API token: ' token
+    echo
+    [[ $token =~ ^[A-Za-z0-9._-]{20,}$ ]] || { echo 'Invalid token format.'; exit 1; }
+    printf 'PBL6_CF_ACCOUNT_ID=%s\nPBL6_CF_EMAIL_TOKEN=%s\n' "$account" "$token" > email.env.new
+    unset token
+    mv email.env.new email.env
+    systemctl --user restart pbl6-ui
+    echo 'Email credentials saved. Open Cài đặt → Đồng hành, save a recipient, and use Gửi thử.'
+    ;;
+  lan)
+    echo 'PBL6_PUBLIC_COMPANION=0' > public.env
+    systemctl --user disable --now "$unit"
+    systemctl --user restart pbl6-ui
+    echo "LAN mode restored."
+    ;;
+  *) echo "Usage: ~/.local/bin/pbl6-companion {tunnel|activate|email|lan}"; exit 2 ;;
+esac
