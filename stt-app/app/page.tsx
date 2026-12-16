@@ -28,6 +28,9 @@ import {
 import { SentenceSigningCard } from '../src/components/SentenceSigningCard';
 import { speakSentence } from '../src/lib/slrTts';
 
+import { PairDialog } from '../src/components/PairDialog';
+import { useCompanion } from '../src/lib/companion';
+
 type KeyboardBridge = {
   onScreenKeyboardChange?: (listener: (visible: boolean) => void) => () => void;
 };
@@ -36,12 +39,17 @@ export default function Home() {
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState<string>('');
-  const [cancelSignal, setCancelSignal] = useState<number>(0);
-  const [recordingStatus, setRecordingStatus] = useState<
-    'idle' | 'recording' | 'transcribing'
-  >('idle');
-  const [selectedMicrophoneId, setSelectedMicrophoneId] = useState<string | undefined>(undefined);
-  const [maxRecordSeconds, setMaxRecordSeconds] = useState<number>(120);
+  const conversationRef = useRef<Conversation | null>(null);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const [showPair, setShowPair] = useState(false);
+  const autoRequested = useRef(false);
+  const phone = useCompanion(data => {
+    if (data.conversation && data.messages) {
+      conversationRef.current = data.conversation;
+      setConversation(data.conversation);
+      setMessages(data.messages);
+    }
+  });
 
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -70,7 +78,6 @@ export default function Home() {
   const [ttsStatus, setTtsStatus] = useState<string>('');
   const [slrError, setSlrError] = useState<string | null>(null);
 
-  const conversationRef = useRef<Conversation | null>(null);
   conversationRef.current = conversation;
   const slrSettingsRef = useRef<SlrSettings>(slrSettings);
   slrSettingsRef.current = slrSettings;
@@ -197,30 +204,6 @@ export default function Home() {
     }
   }, [computeOskCeiling]);
 
-  const handleToggleOsk = useCallback(() => {
-    void requestOskVisible(!isOskOpen);
-  }, [isOskOpen, requestOskVisible]);
-
-  const refreshSettings = useCallback(() => {
-    fetch('/api/settings', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (typeof data?.selectedMicrophoneId === 'string') {
-          setSelectedMicrophoneId(data.selectedMicrophoneId);
-        } else {
-          setSelectedMicrophoneId(undefined);
-        }
-        if (typeof data?.maxRecordSeconds === 'number') {
-          setMaxRecordSeconds(data.maxRecordSeconds);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    refreshSettings();
-  }, [refreshSettings]);
-
   // Send message handler (First message creates conversation; subsequent appends)
   const handleSendMessage = useCallback(async (
     text: string,
@@ -229,6 +212,8 @@ export default function Home() {
     signSentence?: SignSentence
   ): Promise<boolean> => {
     try {
+      if (phone.connecting) return false;
+      if (phone.token) return phone.send({ text, sources, signGlosses, signSentence });
       const currentConv = conversationRef.current;
       if (!currentConv) {
         // First message of conversation
@@ -247,6 +232,10 @@ export default function Home() {
         conversationRef.current = data.conversation;
         setConversation(data.conversation);
         setMessages([data.message]);
+        if (!autoRequested.current && !phone.token) {
+          autoRequested.current = true;
+          void phone.connect({ conversationId: data.conversation.id, automatic: true });
+        }
         return true;
       } else {
         // Subsequent message in existing conversation
@@ -270,7 +259,7 @@ export default function Home() {
     } catch {
       return false;
     }
-  }, []);
+  }, [phone.token, phone.connecting]);
 
   const mergeGlosses = useCallback((records: LiveGlossItem[]) => {
     setLiveGlosses(prev => {
@@ -299,7 +288,7 @@ export default function Home() {
       try { ws = new WebSocket(`${toWsUrl(slrBaseUrl)}/ws/live`); }
       catch { scheduleReconnect(); return; }
       ws.onopen = () => { setSlrWsConnected(true); setSlrError(null); };
-      ws.onclose = () => { setSlrWsConnected(false); scheduleReconnect(); };
+      ws.onclose = () => { setSlrWsConnected(false); setRemaining(null); scheduleReconnect(); };
       ws.onerror = () => {};
       ws.onmessage = event => {
         let msg: SlrWsEvent;
@@ -313,6 +302,7 @@ export default function Home() {
           activeSessionKeyRef.current = snap.session_id ? `${snap.session_id}:${snap.epoch}` : null;
           setSlrRunning(Boolean(snap.running)); setSlrDraining(Boolean(snap.draining));
           setSlrError(snap.last_error ?? null);
+          setRemaining(snap.rest_remaining_seconds ?? null);
           setSegmenterState(snap.segmenter_state ?? 'UNKNOWN'); setSlrArms(snap.arms ?? [null, null]); setCaptureFps(snap.capture_fps ?? 0); setQueueDepth(snap.queue_depth ?? 0);
           for (const g of snap.glosses ?? []) seenSegmentIdsRef.current.add(g.segment_id);
           mergeGlosses((snap.glosses ?? []).map(toLiveGlossItem)); markClosed(snap.utterances ?? []);
@@ -320,9 +310,10 @@ export default function Home() {
           activeSessionIdRef.current = msg.session_id ?? null;
           seenSegmentIdsRef.current.clear(); savedSegmentIdsRef.current.clear();
           setClosedUtteranceIds([]); setAutoReadyIds([]); setTtsStatus(''); setSlrError(null);
-          setSlrRunning(true); setSlrDraining(false); setSegmenterState('UNKNOWN'); setSlrArms([null, null]);
+          void requestOskVisible(false); setRemaining(null); setSlrRunning(true); setSlrDraining(false); setSegmenterState('UNKNOWN'); setSlrArms([null, null]);
         } else if (msg.type === 'status') {
           setSlrError((prev) => (prev && prev.includes('Vision Backend') ? null : prev));
+          setRemaining(msg.rest_remaining_seconds ?? null);
           setSegmenterState(msg.segmenter_state ?? 'UNKNOWN'); setSlrArms(msg.arms ?? [null, null]); setQueueDepth(msg.queue_depth ?? 0); setCaptureFps(msg.capture_fps ?? 0);
         } else if (msg.type === 'gloss_result') {
           if (seenSegmentIdsRef.current.has(msg.gloss.segment_id)) return;
@@ -333,6 +324,7 @@ export default function Home() {
         } else if (msg.type === 'utterance_ready') {
           mergeGlosses((msg.utterance.segments ?? []).map(toLiveGlossItem)); markClosed([msg.utterance]);
         } else if (msg.type === 'session_stopped') {
+          setRemaining(null);
           setSlrRunning(Boolean(msg.snapshot?.running)); setSlrDraining(Boolean(msg.snapshot?.draining));
           mergeGlosses((msg.snapshot?.glosses ?? []).map(toLiveGlossItem)); markClosed(msg.snapshot?.utterances ?? []);
         } else if (msg.type === 'error') setSlrError(msg.message || 'Lỗi từ máy chủ nhận dạng SLR.');
@@ -342,7 +334,7 @@ export default function Home() {
     const scheduleReconnect = () => { if (!disposed && reconnectTimer === null) reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 2000); };
     connect();
     return () => { disposed = true; if (reconnectTimer) clearTimeout(reconnectTimer); ws?.close(); };
-  }, [hasMounted, slrBaseUrl, mergeGlosses]);
+  }, [hasMounted, slrBaseUrl, mergeGlosses, requestOskVisible]);
 
   const handleSlrSettingsChange = useCallback((next: SlrSettings) => {
     const saved = saveSlrSettings(next);
@@ -440,7 +432,6 @@ export default function Home() {
 
   // History Drawer openers / actions
   function handleOpenHistory() {
-    // Opening drawer does NOT interrupt in-flight recording or transcribing
     void requestOskVisible(false);
     setIsHistoryOpen(true);
   }
@@ -454,11 +445,10 @@ export default function Home() {
       setSlrError('Hãy gửi hoặc bỏ bản nháp trước khi đổi hội thoại.'); setIsHistoryOpen(false); return;
     }
     if (conversation && conversation.id === id) {
-      // Tapping the active conversation closes drawer without discarding draft or cancelling recording
       setIsHistoryOpen(false);
       return;
     }
-    setCancelSignal((prev) => prev + 1);
+    phone.disconnect();
     setDraft('');
     try {
       const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`);
@@ -479,18 +469,11 @@ export default function Home() {
     if (liveGlossesRef.current.length) {
       setSlrError('Hãy gửi hoặc bỏ bản nháp trước khi tạo hội thoại mới.'); setIsHistoryOpen(false); return;
     }
-    if (
-      !conversation &&
-      messages.length === 0 &&
-      draft === '' &&
-      recordingStatus === 'idle'
-    ) {
-      // Screen is already blank and idle: simply closes drawer per spec
-      setIsHistoryOpen(false);
-      return;
-    }
-    // Cancel in-flight recording, clear draft and start fresh blank conversation
-    setCancelSignal((prev) => prev + 1);
+    phone.disconnect();
+    setShowPair(false);
+    autoRequested.current = true;
+    void phone.connect({ conversationId: null, automatic: true });
+    conversationRef.current = null;
     setDraft('');
     setConversation(null);
     setMessages([]);
@@ -499,24 +482,35 @@ export default function Home() {
 
   // Settings View openers / actions
   function handleOpenSettings() {
-    // Cancels in-flight recording or transcribing, but preserves draft
     void requestOskVisible(false);
-    setCancelSignal((prev) => prev + 1);
     setIsSettingsOpen(true);
   }
 
   function handleCloseSettings() {
     void requestOskVisible(false);
     setIsSettingsOpen(false);
-    refreshSettings();
   }
 
   function handleActiveConversationDeleted() {
+    autoRequested.current = false;
+    phone.disconnect();
     setConversation(null);
     setMessages([]);
     setDraft('');
   }
 
+  phone.relay.current = {
+    live: { session: activeSessionIdRef.current, connected: slrWsConnected, running: slrRunning,
+      draining: slrDraining, state: segmenterState, glosses: liveGlosses.slice(-40) },
+    handle(command) {
+      if (command.session !== activeSessionIdRef.current || !slrWsConnected || slrBusy || slrDraining) return;
+      if (command.kind === 'pick') {
+        const item = liveGlossesRef.current.find(g => g.segmentId === command.id);
+        const pick = item?.top3.find(c => c.label_id === command.label);
+        if (pick) void handlePickSlrCandidate(command.id, pick);
+      }
+    },
+  };
   const showSlrDock = slrRunning || slrDraining;
   const showLiveCard = showSlrDock || liveGlosses.length > 0;
 
@@ -561,11 +555,26 @@ export default function Home() {
       <Header
         onOpenHistory={handleOpenHistory}
         onOpenSettings={handleOpenSettings}
+        phone={<button type="button" data-testid="phone-link" className="min-h-11 rounded-xl px-2 font-semibold text-teal-800 hover:bg-teal-50"
+          disabled={phone.connecting}
+          onClick={() => {
+            if (phone.paired) { phone.disconnect(); return; }
+            void requestOskVisible(false);
+            setShowPair(true);
+            autoRequested.current = true;
+            if (!phone.invite) void phone.connect({ conversationId: conversation?.id ?? null });
+          }}>
+          {phone.paired ? 'Ngắt ghép' : phone.invite ? 'Xem mã QR' : 'Ghép điện thoại'}
+        </button>}
         isSigning={showSlrDock}
         isSigningBusy={slrBusy}
         onToggleSigning={() => void handleToggleSigning()}
       />
 
+      {phone.invite && showPair && <PairDialog invite={phone.invite} mail={phone.mail} onEmail={phone.email}
+        onHide={() => setShowPair(false)} onCancel={phone.disconnect}/>}
+      {phone.invite && !showPair && phone.mail && <p role="status" className="bg-teal-50 px-4 py-2 text-center text-teal-950">{phone.mail}</p>}
+      {phone.problem && <p role="alert" className="px-3 py-1 text-center text-red-700">{phone.problem}</p>}
       {slrError && !showSlrDock && (
         <div
           role="alert"
@@ -590,6 +599,7 @@ export default function Home() {
             running={slrRunning}
             draining={slrDraining}
             segmenterState={segmenterState}
+            remaining={remaining}
             arms={slrArms}
             wsConnected={slrWsConnected}
             captureFps={captureFps}
@@ -631,19 +641,17 @@ export default function Home() {
             </div>
           )}
 
-          {!(sentenceEditing && isOskOpen) && <ConversationArea messages={messages} className="-order-1" />}
+          {!(sentenceEditing && isOskOpen) && <ConversationArea signing={showLiveCard} messages={messages} className="-order-1" />}
 
           {/* Shared Bottom Composer */}
-          {!(sentenceEditing && isOskOpen) && <Composer
+          {!showLiveCard && <Composer
             onSendMessage={handleSendMessage}
             draft={draft}
             onDraftChange={setDraft}
-            cancelSignal={cancelSignal}
-            onRecordingStateChange={setRecordingStatus}
-            selectedMicrophoneId={selectedMicrophoneId}
-            maxRecordSeconds={maxRecordSeconds}
+            connected={slrWsConnected}
+            onSign={() => void handleToggleSigning()}
+            busy={slrBusy}
             isOskOpen={isOskOpen}
-            onToggleOsk={handleToggleOsk}
             onRequestOsk={(visible) => void requestOskVisible(visible)}
           />}
         </div>
@@ -664,7 +672,6 @@ export default function Home() {
         onClose={handleCloseSettings}
         activeConversationId={conversation?.id}
         onActiveConversationDeleted={handleActiveConversationDeleted}
-        onSettingsSaved={refreshSettings}
         slrSettings={slrSettings}
         onSlrSettingsChange={handleSlrSettingsChange}
       />

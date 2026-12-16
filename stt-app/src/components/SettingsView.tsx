@@ -1,15 +1,16 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import type { AudioDevice, PublicSettings, Conversation } from '../contracts';
+import type { PublicSettings, Conversation } from '../contracts';
 import {
   DEFAULT_SLR_SETTINGS,
   normalizeSlrBaseUrl,
   stripSlrUrlScheme,
   type SlrSettings,
 } from '../lib/slrSettings';
-import { WebAudioRecorder } from '../utils/audioRecorder';
 import { ArrowLeftIcon, SearchIcon, TrashIcon } from './Icons';
+
+import { CompanionSettings } from './CompanionSettings';
 
 interface SettingsViewProps {
   isOpen: boolean;
@@ -21,10 +22,9 @@ interface SettingsViewProps {
   onSlrSettingsChange?: (next: SlrSettings) => void;
 }
 
-type TabType = 'stt' | 'slr' | 'history';
+type TabType = 'stt' | 'slr' | 'history' | 'phone';
 
 interface InitialSttState {
-  selectedMicrophoneId: string;
   maxRecordSeconds: number;
   timeoutSeconds: number;
   hasApiKey: boolean;
@@ -52,8 +52,6 @@ export function SettingsView({
   const [activeTab, setActiveTab] = useState<TabType>('stt');
 
   // STT Settings State
-  const [microphones, setMicrophones] = useState<AudioDevice[]>([]);
-  const [selectedMicId, setSelectedMicId] = useState<string>('');
   const [maxRecordSeconds, setMaxRecordSeconds] = useState<number | string>(120);
   const [timeoutSeconds, setTimeoutSeconds] = useState<number | string>(60);
   const [apiKey, setApiKey] = useState<string>('');
@@ -64,7 +62,6 @@ export function SettingsView({
 
   // Initial STT snapshot for dirty tracking
   const [initialStt, setInitialStt] = useState<InitialSttState>({
-    selectedMicrophoneId: '',
     maxRecordSeconds: 120,
     timeoutSeconds: 60,
     hasApiKey: false,
@@ -101,129 +98,32 @@ export function SettingsView({
     [onSlrSettingsChange]
   );
 
-  // Load Settings and Microphones (only when SettingsView opens)
-  const loadSttSettings = useCallback(async () => {
+  const [loadingSettings, setLoadingSettings] = useState(true);
+  const loadSttSettings = useCallback(async (signal: AbortSignal) => {
     try {
-      const [settingsRes, micsRes] = await Promise.all([
-        fetch('/api/settings', { cache: 'no-store' }),
-        fetch(`/api/devices/microphones?t=${Date.now()}`, { cache: 'no-store' }),
-      ]);
-
-      let loadedMicId = '';
-      if (settingsRes.ok) {
-        const settings: PublicSettings = await settingsRes.json();
-        const rawMic = settings.selectedMicrophoneId || '';
-        const micId = rawMic === 'default' ? '' : rawMic;
-        loadedMicId = micId;
-        const maxSec = settings.maxRecordSeconds ?? 120;
-        const timeSec = settings.timeoutSeconds ?? 60;
-        const hasKey = Boolean(settings.hasApiKey);
-
-        setSelectedMicId(micId);
-        setMaxRecordSeconds(maxSec);
-        setTimeoutSeconds(timeSec);
-        setHasApiKey(hasKey);
-        setClearApiKey(false);
-        setApiKey('');
-        setSaveError('');
-
-        setInitialStt({
-          selectedMicrophoneId: micId,
-          maxRecordSeconds: maxSec,
-          timeoutSeconds: timeSec,
-          hasApiKey: hasKey,
-        });
-      }
-
-      let devList: AudioDevice[] = [];
-      let webMics: AudioDevice[] = [];
-      try {
-        webMics = await WebAudioRecorder.enumerateMicrophones();
-      } catch {}
-
-      let serverMics: AudioDevice[] = [];
-      if (micsRes.ok) {
-        try {
-          const micsData = await micsRes.json();
-          serverMics = micsData.devices || [];
-        } catch {}
-      }
-
-      const hasRealWebMics = webMics.some((m) => m.id && m.id !== 'default');
-      const hasRealServerMics = serverMics.some((m) => m.id && m.id !== 'default');
-
-      if (hasRealWebMics) {
-        devList = webMics;
-      } else if (hasRealServerMics) {
-        devList = serverMics;
-      } else if (webMics.length > 0) {
-        devList = webMics;
-      } else {
-        devList = serverMics;
-      }
-
-      // If user saved a Windows GUID from backend and webMics provides a matching device:
-      // Map to web device ID so it seamlessly selects without showing "(Đã ngắt kết nối)"
-      if (loadedMicId && hasRealWebMics) {
-        const direct = devList.find((m) => m.id === loadedMicId);
-        if (!direct) {
-          const serverMatch = serverMics.find((s) => s.id === loadedMicId);
-          if (serverMatch) {
-            const webMatch = devList.find(
-              (w) =>
-                w.name === serverMatch.name ||
-                w.name.includes(serverMatch.name) ||
-                serverMatch.name.includes(w.name)
-            );
-            if (webMatch) {
-              setSelectedMicId(webMatch.id);
-              setInitialStt((prev) => ({ ...prev, selectedMicrophoneId: webMatch.id }));
-            }
-          }
-        }
-      }
-
-      setMicrophones(devList);
+      const settingsRes = await fetch('/api/settings', { cache: 'no-store', signal });
+      if (!settingsRes.ok) throw new Error();
+      const settings: PublicSettings = await settingsRes.json();
+      const maxSec = settings.maxRecordSeconds ?? 120;
+      const timeSec = settings.timeoutSeconds ?? 60;
+      const hasKey = Boolean(settings.hasApiKey);
+      setMaxRecordSeconds(maxSec);
+      setTimeoutSeconds(timeSec);
+      setHasApiKey(hasKey);
+      setClearApiKey(false);
+      setApiKey('');
+      setSaveError('');
+      setInitialStt({
+        maxRecordSeconds: maxSec,
+        timeoutSeconds: timeSec,
+        hasApiKey: hasKey,
+      });
     } catch {
-      // Ignore network errors on initial load
+      if (!signal.aborted) setSaveError('Không tải được cài đặt.');
+    } finally {
+      if (!signal.aborted) setLoadingSettings(false);
     }
   }, []);
-
-  // Hotplug detection for microphones
-  useEffect(() => {
-    if (!isOpen) return;
-    const unbind = WebAudioRecorder.onDeviceChange(async () => {
-      try {
-        let webMics: AudioDevice[] = [];
-        try {
-          webMics = await WebAudioRecorder.enumerateMicrophones();
-        } catch {}
-
-        let serverMics: AudioDevice[] = [];
-        try {
-          const res = await fetch(`/api/devices/microphones?t=${Date.now()}`, { cache: 'no-store' });
-          if (res.ok) {
-            const data = await res.json();
-            serverMics = data.devices || [];
-          }
-        } catch {}
-
-        const hasRealWebMics = webMics.some((m) => m.id && m.id !== 'default');
-        const hasRealServerMics = serverMics.some((m) => m.id && m.id !== 'default');
-
-        if (hasRealWebMics) {
-          setMicrophones(webMics);
-        } else if (hasRealServerMics) {
-          setMicrophones(serverMics);
-        } else if (webMics.length > 0) {
-          setMicrophones(webMics);
-        } else if (serverMics.length > 0) {
-          setMicrophones(serverMics);
-        }
-      } catch {}
-    });
-    return unbind;
-  }, [isOpen]);
 
   // Load History list with query and filter, tracking sequence to discard stale responses
   const loadHistoryList = useCallback(async (query: string, days: string) => {
@@ -264,9 +164,11 @@ export function SettingsView({
 
   // Initial load of STT settings when dialog opens
   useEffect(() => {
-    if (isOpen) {
-      void loadSttSettings();
-    }
+    setLoadingSettings(true);
+    if (!isOpen) return;
+    const controller = new AbortController();
+    void loadSttSettings(controller.signal);
+    return () => controller.abort();
   }, [isOpen, loadSttSettings]);
 
   // Debounced load of History list whenever search or filter changes
@@ -302,19 +204,12 @@ export function SettingsView({
 
   // Dirty check: comparison against baseline
   const isSttDirty = useMemo(() => {
-    const normSelected = selectedMicId === 'default' ? '' : selectedMicId;
-    const normInitial =
-      initialStt.selectedMicrophoneId === 'default'
-        ? ''
-        : initialStt.selectedMicrophoneId;
-    if (normSelected !== normInitial) return true;
     if (parsedMaxRecord !== initialStt.maxRecordSeconds) return true;
     if (parsedTimeout !== initialStt.timeoutSeconds) return true;
     if (apiKey.trim().length > 0) return true;
     if (clearApiKey) return true;
     return false;
   }, [
-    selectedMicId,
     initialStt,
     parsedMaxRecord,
     parsedTimeout,
@@ -326,16 +221,7 @@ export function SettingsView({
   const handleSaveStt = useCallback(async (): Promise<boolean> => {
     if (!isSttValid) return false;
 
-    const normSelected = selectedMicId === 'default' ? '' : selectedMicId;
-    const normInitial =
-      initialStt.selectedMicrophoneId === 'default'
-        ? ''
-        : initialStt.selectedMicrophoneId;
-
     const payload: Record<string, unknown> = {};
-    if (normSelected !== normInitial) {
-      payload.selectedMicrophoneId = normSelected;
-    }
     if (parsedMaxRecord !== initialStt.maxRecordSeconds) {
       payload.maxRecordSeconds = parsedMaxRecord;
     }
@@ -362,13 +248,10 @@ export function SettingsView({
       }
 
       const updated: PublicSettings = await res.json();
-      const updatedRawMic = updated.selectedMicrophoneId || '';
-      const updatedMic = updatedRawMic === 'default' ? '' : updatedRawMic;
       const updatedMax = updated.maxRecordSeconds ?? 120;
       const updatedTime = updated.timeoutSeconds ?? 60;
       const updatedHasKey = Boolean(updated.hasApiKey);
 
-      setSelectedMicId(updatedMic);
       setMaxRecordSeconds(updatedMax);
       setTimeoutSeconds(updatedTime);
       setHasApiKey(updatedHasKey);
@@ -377,7 +260,6 @@ export function SettingsView({
       setSaveError('');
 
       setInitialStt({
-        selectedMicrophoneId: updatedMic,
         maxRecordSeconds: updatedMax,
         timeoutSeconds: updatedTime,
         hasApiKey: updatedHasKey,
@@ -393,7 +275,6 @@ export function SettingsView({
     }
   }, [
     isSttValid,
-    selectedMicId,
     initialStt,
     parsedMaxRecord,
     parsedTimeout,
@@ -403,11 +284,6 @@ export function SettingsView({
 
   // Discard STT edits and revert to snapshot
   const handleDiscardStt = useCallback(() => {
-    const normInitial =
-      initialStt.selectedMicrophoneId === 'default'
-        ? ''
-        : initialStt.selectedMicrophoneId;
-    setSelectedMicId(normInitial);
     setMaxRecordSeconds(initialStt.maxRecordSeconds);
     setTimeoutSeconds(initialStt.timeoutSeconds);
     setApiKey('');
@@ -578,7 +454,7 @@ export function SettingsView({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden min-[900px]:landscape:flex-row">
         <nav
-          className="grid shrink-0 grid-cols-3 gap-1.5 border-b border-[#BAC5D0] bg-white px-2 py-2 sm:gap-2 sm:px-4 min-[900px]:landscape:flex min-[900px]:landscape:w-[190px] min-[900px]:landscape:flex-col min-[900px]:landscape:border-r min-[900px]:landscape:border-b-0"
+          className="grid shrink-0 grid-cols-4 gap-1.5 border-b border-[#BAC5D0] bg-white px-2 py-2 sm:gap-2 sm:px-4 min-[900px]:landscape:flex min-[900px]:landscape:w-[190px] min-[900px]:landscape:flex-col min-[900px]:landscape:border-r min-[900px]:landscape:border-b-0"
           aria-label="Nhóm cài đặt"
         >
           <button
@@ -617,6 +493,19 @@ export function SettingsView({
 
           <button
             type="button"
+            onClick={() => navigateWithGuard(() => setActiveTab('phone'))}
+            data-testid="settings-tab-phone"
+            aria-pressed={activeTab === 'phone'}
+            className={`min-h-[48px] min-w-0 rounded-xl px-1.5 py-2 text-center text-[15px] leading-tight transition-colors focus-visible:outline-2 focus-visible:outline-[#273D53] sm:px-3 sm:text-[17px] ${
+              activeTab === 'phone'
+                ? 'bg-[#273D53] font-semibold text-white'
+                : 'text-[#18212B] hover:bg-[#F5F7F9] font-medium'
+            }`}
+          >
+            Đồng hành
+          </button>
+          <button
+            type="button"
             onClick={() => navigateWithGuard(() => setActiveTab('history'))}
             data-testid="settings-tab-history"
             aria-pressed={activeTab === 'history'}
@@ -631,48 +520,14 @@ export function SettingsView({
         </nav>
 
         <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5" data-testid="settings-content">
-          {activeTab === 'stt' ? (
+          {activeTab === 'phone' ? <CompanionSettings/> : activeTab === 'stt' ? (
             /* Tab 1: Giọng nói thành chữ (STT) */
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 shadow-sm sm:p-6">
+            <fieldset disabled={loadingSettings} className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-6 rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 shadow-sm sm:p-6">
               {/* Group: Thu âm */}
               <section className="flex flex-col gap-4 border-b border-[#BAC5D0] pb-5">
                 <h2 className="text-[20px] font-bold text-[#273D53]">Thu âm</h2>
 
-                {/* Microphone dropdown */}
-                <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor="mic-select"
-                    className="text-[16px] font-semibold text-[#18212B]"
-                  >
-                    Nguồn micro
-                  </label>
-                  <select
-                    id="mic-select"
-                    value={selectedMicId === 'default' ? '' : selectedMicId}
-                    onChange={(e) => {
-                      setSelectedMicId(e.target.value);
-                      setSaveError('');
-                    }}
-                    data-testid="settings-mic-select"
-                    className="min-h-[44px] w-full rounded-xl border border-[#BAC5D0] bg-[#FFFFFF] px-3.5 py-2 text-[18px] text-[#18212B] focus:border-[#273D53] focus:outline-none"
-                  >
-                    <option value="">(Mặc định hệ điều hành)</option>
-                    {selectedMicId &&
-                      selectedMicId !== 'default' &&
-                      !microphones.some((m) => m.id === selectedMicId) && (
-                        <option key={selectedMicId} value={selectedMicId}>
-                          {selectedMicId} (Đã ngắt kết nối)
-                        </option>
-                      )}
-                    {microphones
-                      .filter((m) => m.id && m.id !== 'default')
-                      .map((mic) => (
-                        <option key={mic.id} value={mic.id}>
-                          {mic.name} {mic.isDefault ? '(Mặc định OS)' : ''}
-                        </option>
-                      ))}
-                  </select>
-                </div>
+                <p className="text-slate-600">Thu âm trên điện thoại đã ghép. Khóa Deepgram được lưu trên thiết bị chính.</p>
 
                 {/* Max record duration */}
                 <div className="flex flex-col gap-1.5">
@@ -867,7 +722,7 @@ export function SettingsView({
                   Lưu cài đặt
                 </button>
               </div>
-            </div>
+            </fieldset>
           ) : activeTab === 'slr' ? (
             /* Tab 2: Ngôn ngữ ký hiệu (SLR) */
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 shadow-sm sm:p-6">

@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { audit, configured, current, requireUser } from './admin';
 import { promisify } from 'node:util';
 import { AppError, errorResponse, jsonResponse } from './errors';
-import { boundedBody, requireCompanionReadOrigin, requireLocalOrigin } from './http';
+import { boundedBody, requireLocalOrigin } from './http';
 import { publicSettings, readSettings, runtimePlatform, updateSettings } from './settings';
 import { readAudio } from './audio';
 import { transcribe } from './deepgram';
@@ -43,12 +43,12 @@ export async function putSettings(request: Request): Promise<Response> {
 }
 
 // The production adapter always uses the official endpoint. Injection is for offline tests only.
-export function makeTranscriptionHandler(deps = { readSettings, readAudio, transcribe }) {
+export function makeTranscriptionHandler(deps = { readSettings, readAudio, transcribe }, authorize = (request: Request) => requireLocalOrigin(request, true)) {
   return async (request: Request): Promise<Response> => {
     let acquired = false;
     const state = globalThis as typeof globalThis & { pbl6SttBusy?: boolean };
     try {
-      requireLocalOrigin(request, true);
+      authorize(request);
       if (state.pbl6SttBusy) {
         throw new AppError('busy', 'Đang nhận dạng một file khác. Hãy chờ kết quả rồi gửi tiếp.', 409);
       }
@@ -77,7 +77,7 @@ async function resolveParams<T>(context: RouteContext<T>): Promise<T> {
 export async function getConversationsHandler(request: Request): Promise<Response> {
   try {
     if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
-    requireCompanionReadOrigin(request);
+    requireLocalOrigin(request);
     const url = new URL(request.url);
     const query = url.searchParams.get('query') || undefined;
     const filterDaysParam = url.searchParams.get('filterDays') || url.searchParams.get('olderThanDays');
@@ -123,7 +123,7 @@ export async function getConversationHandler(
   context: RouteContext<{ id: string }>
 ): Promise<Response> {
   try {
-    requireCompanionReadOrigin(request);
+    requireLocalOrigin(request);
     if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
     const { id } = await resolveParams(context);
     const data = await getConversationWithMessages(id);
@@ -486,4 +486,9 @@ export async function postOskHandler(request: Request): Promise<Response> {
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+// Keep a clear migration response for older clients without accessing Pi audio hardware.
+export function phoneOnly() {
+  return errorResponse(new AppError('phone_only', 'Dùng micro trên điện thoại đã ghép trong Đồng hành.', 410));
 }

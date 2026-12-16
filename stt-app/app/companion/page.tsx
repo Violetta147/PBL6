@@ -1,414 +1,113 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import type { Conversation, Message } from '../../src/contracts';
-import { LiveGlossPicker, toLiveGlossItem } from '../../src/components/LiveSigningCard';
-import { MessageText } from '../../src/components/MessageCard';
-import {
-  DEFAULT_SLR_SETTINGS,
-  loadSlrSettings,
-  resolveSlrBaseUrl,
-  toWsUrl,
-  type SlrSettings,
-} from '../../src/lib/slrSettings';
-import {
-  formatUserFacingState,
-  pickSlrCandidate,
-  startSlrSession,
-  stopSlrSession,
-  type SegmenterState,
-  type SlrGlossRecord,
-  type SlrTopCandidate,
-  type SlrWsEvent,
-} from '../../src/lib/slrClient';
+import { useEffect, useState } from 'react';
+import type { Message } from '../../src/contracts';
+import { LiveGlossPicker } from '../../src/components/LiveSigningCard';
+import { PhoneRecorder } from '../../src/components/PhoneRecorder';
+import { companionRequest, useCompanion, type Control } from '../../src/lib/companion';
+import { MessageCard, MessageText } from '../../src/components/MessageCard';
+import { formatUserFacingState } from '../../src/lib/slrClient';
 
 export default function CompanionPage() {
-  const [hasMounted, setHasMounted] = useState(false);
-  const [slrSettings, setSlrSettings] = useState<SlrSettings>(DEFAULT_SLR_SETTINGS);
-  const [wsConnected, setWsConnected] = useState(false);
-  const [running, setRunning] = useState(false);
-  const [draining, setDraining] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [segmenterState, setSegmenterState] = useState<SegmenterState>('UNKNOWN');
-  const [liveGlosses, setLiveGlosses] = useState<SlrGlossRecord[]>([]);
-  const [latestUtterance, setLatestUtterance] = useState<string>('');
-  const [errorText, setErrorText] = useState<string | null>(null);
-
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [selectedConvId, setSelectedConvId] = useState<string>('');
   const [messages, setMessages] = useState<Message[]>([]);
-
-  const seenSegIdsRef = useRef<Set<string>>(new Set());
-  const activeSessionKeyRef = useRef<string | null>(null);
-  const activeSessionIdRef = useRef<string | null>(null);
-  const selectedConvIdRef = useRef<string>('');
-  selectedConvIdRef.current = selectedConvId;
+  const [pin, setPin] = useState('');
+  const [publicPage, setPublicPage] = useState(false);
+  const [secure, setSecure] = useState<boolean>();
+  const [limit, setLimit] = useState(120);
+  const [history, setHistory] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const phone = useCompanion(data => {
+    setMessages(data.messages ?? []);
+    if (data.maxRecordSeconds) setLimit(data.maxRecordSeconds);
+  });
 
   useEffect(() => {
-    setHasMounted(true);
-    setSlrSettings(loadSlrSettings());
-  }, []);
-
-  const slrBaseUrl = useMemo(
-    () =>
-      hasMounted
-        ? resolveSlrBaseUrl(slrSettings.slrBaseUrl)
-        : 'http://127.0.0.1:8765',
-    [hasMounted, slrSettings.slrBaseUrl]
-  );
-
-  const loadConversations = useCallback(async (preferId?: string) => {
-    try {
-      const listRes = await fetch('/api/conversations', { cache: 'no-store' });
-      if (!listRes.ok) return;
-      const list = (await listRes.json()) as Conversation[];
-      setConversations(list);
-
-      const targetId =
-        preferId && list.some((c) => c.id === preferId)
-          ? preferId
-          : selectedConvIdRef.current && list.some((c) => c.id === selectedConvIdRef.current)
-          ? selectedConvIdRef.current
-          : list[0]?.id ?? '';
-
-      setSelectedConvId(targetId);
-      if (targetId) {
-        const detailRes = await fetch(
-          `/api/conversations/${encodeURIComponent(targetId)}`,
-          { cache: 'no-store' }
-        );
-        if (detailRes.ok) {
-          const data = (await detailRes.json()) as {
-            conversation: Conversation;
-            messages: Message[];
-          };
-          setMessages(data.messages ?? []);
-        }
-      } else {
-        setMessages([]);
-      }
-    } catch {
-      // Ignore transient network errors.
+    setSecure(window.isSecureContext && !!navigator.mediaDevices?.getUserMedia);
+    setPublicPage(location.hostname === 'join.vohoangminh.site');
+    function redeem() {
+      const secret = new URLSearchParams(location.hash.slice(1)).get('join');
+      if (!secret) return;
+      window.history.replaceState(null, '', '/companion');
+      setError('');
+      if (/^[\w-]{43}$/.test(secret)) void phone.connect({ secret });
+      else setError('Liên kết không hợp lệ. Hãy quét mã QR mới.');
     }
+    redeem();
+    window.addEventListener('hashchange', redeem);
+    return () => window.removeEventListener('hashchange', redeem);
   }, []);
 
   useEffect(() => {
-    if (!hasMounted) return;
-    void loadConversations();
-  }, [hasMounted, loadConversations]);
+    if (!phone.token) { setMessages([]); setHistory(false); }
+  }, [phone.token]);
 
-  useEffect(() => {
-    if (!hasMounted) return;
-    let disposed = false;
-    let ws: WebSocket | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    const connect = () => {
-      if (disposed) return;
-      try {
-        ws = new WebSocket(`${toWsUrl(slrBaseUrl)}/ws/live`);
-      } catch {
-        scheduleReconnect();
-        return;
-      }
-
-      ws.onopen = () => {
-        setWsConnected(true);
-        setErrorText(null);
-      };
-
-      ws.onclose = () => {
-        setWsConnected(false);
-        scheduleReconnect();
-      };
-
-      ws.onerror = () => {};
-
-      ws.onmessage = (event) => {
-        let msg: SlrWsEvent;
-        try {
-          msg = JSON.parse(String(event.data)) as SlrWsEvent;
-        } catch {
-          return;
-        }
-
-        if (msg.type === 'snapshot') {
-          const snap = msg.snapshot;
-          activeSessionIdRef.current = snap.session_id;
-          const sessionKey = snap.session_id ? `${snap.session_id}:${snap.epoch}` : null;
-          if (sessionKey && sessionKey !== activeSessionKeyRef.current) {
-            activeSessionKeyRef.current = sessionKey;
-            seenSegIdsRef.current.clear();
-          }
-          setRunning(Boolean(snap.running));
-          setDraining(Boolean(snap.draining));
-          setSegmenterState(snap.segmenter_state ?? 'UNKNOWN');
-
-          const closedUtt = new Set(
-            (snap.utterances ?? []).map((u) => u.utterance_id)
-          );
-          for (const g of snap.glosses ?? []) {
-            seenSegIdsRef.current.add(g.segment_id);
-          }
-          setLiveGlosses(
-            (snap.glosses ?? []).filter((g) => !closedUtt.has(g.utterance_id))
-          );
-          const lastUtt = snap.utterances?.[snap.utterances.length - 1];
-          if (lastUtt) {
-            setLatestUtterance(lastUtt.segments?.length
-              ? lastUtt.segments.map((g) => toLiveGlossItem(g).label).join(' ')
-              : lastUtt.raw_glosses.join(' '));
-          }
-        } else if (msg.type === 'session_started') {
-          activeSessionIdRef.current = msg.session_id ?? null;
-          seenSegIdsRef.current.clear();
-          setLiveGlosses([]);
-          setRunning(true);
-          setDraining(false);
-          setSegmenterState('UNKNOWN');
-          setErrorText(null);
-        } else if (msg.type === 'status') {
-          setSegmenterState(msg.segmenter_state ?? 'UNKNOWN');
-        } else if (msg.type === 'gloss_result') {
-          if (seenSegIdsRef.current.has(msg.gloss.segment_id)) return;
-          seenSegIdsRef.current.add(msg.gloss.segment_id);
-          setLiveGlosses((prev) => [...prev, msg.gloss]);
-        } else if (msg.type === 'gloss_corrected') {
-          if (msg.session_id !== activeSessionIdRef.current) return;
-          setLiveGlosses((prev) => prev.map((g) => g.segment_id === msg.gloss.segment_id ? msg.gloss : g));
-        } else if (msg.type === 'utterance_ready') {
-          const utt = msg.utterance;
-          const joined = utt.segments?.length
-            ? utt.segments.map((g) => toLiveGlossItem(g).label).join(' ')
-            : (utt.raw_glosses ?? []).join(' ');
-          setLatestUtterance(joined);
-          setLiveGlosses((prev) =>
-            prev.filter((g) => g.utterance_id !== msg.utterance.utterance_id)
-          );
-          setTimeout(() => {
-            void loadConversations();
-          }, 300);
-        } else if (msg.type === 'session_stopped') {
-          setRunning(Boolean(msg.snapshot?.running));
-          setDraining(Boolean(msg.snapshot?.draining));
-          void loadConversations();
-        } else if (msg.type === 'error') {
-          setErrorText(msg.message);
-        }
-      };
-    };
-
-    const scheduleReconnect = () => {
-      if (disposed || timer !== null) return;
-      timer = setTimeout(() => {
-        timer = null;
-        connect();
-      }, 2500);
-    };
-
-    connect();
-    return () => {
-      disposed = true;
-      if (timer !== null) clearTimeout(timer);
-      try {
-        ws?.close();
-      } catch {
-        // Ignore close errors.
-      }
-    };
-  }, [hasMounted, slrBaseUrl, loadConversations]);
-
-  const handleToggleSession = async () => {
-    if (busy) return;
+  async function control(command: Control) {
+    if (busy || !phone.paired) return;
     setBusy(true);
-    setErrorText(null);
-    try {
-      if (running || draining) {
-        const snap = await stopSlrSession(slrBaseUrl);
-        setRunning(Boolean(snap.running));
-        setDraining(Boolean(snap.draining));
-      } else {
-        seenSegIdsRef.current.clear();
-        setLiveGlosses([]);
-        const snap = await startSlrSession(slrBaseUrl, slrSettings.cameraIndex);
-        activeSessionIdRef.current = snap.session_id;
-        setRunning(Boolean(snap.running));
-        setDraining(Boolean(snap.draining));
-        setSegmenterState(snap.segmenter_state ?? 'UNKNOWN');
-      }
-    } catch (error) {
-      setErrorText(
-        error instanceof Error
-          ? error.message
-          : `Không kết nối được máy chủ SLR (${slrBaseUrl}).`
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
+    setError('');
+    try { await companionRequest('control', phone.token, command); }
+    catch { setError('Chưa gửi được thao tác. Hãy kiểm tra thiết bị chính.'); }
+    finally { setBusy(false); }
+  }
 
-  const handlePickCandidate = async (segmentId: string, candidate: SlrTopCandidate) => {
-    const sessionId = activeSessionIdRef.current;
-    if (!sessionId) return;
-    setErrorText(null);
-    try {
-      const gloss = await pickSlrCandidate(slrBaseUrl, sessionId, segmentId, candidate.label_id);
-      if (activeSessionIdRef.current === sessionId) {
-        setLiveGlosses((prev) => prev.map((g) => g.segment_id === segmentId ? gloss : g));
-      }
-    } catch (error) {
-      if (activeSessionIdRef.current === sessionId) {
-        setErrorText(error instanceof Error ? error.message : 'Không xác nhận được từ này.');
-      }
-    }
-  };
-
-  const handleSelectConversation = async (id: string) => {
-    setSelectedConvId(id);
-    await loadConversations(id);
-  };
-
-  const userStatus = formatUserFacingState(running, draining, segmenterState);
-
-  return (
-    <main className="min-h-dvh bg-[#F5F7F9] text-[#18212B] flex flex-col">
-      <header className="bg-[#273D53] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-[18px] font-bold leading-tight">
-            PBL6 · Trình duyệt đồng hành
-          </h1>
-          <div className="text-[13px] text-white/80">
-            {wsConnected
-              ? 'Đã đồng bộ trực tiếp với thiết bị chính'
-              : `Đang nối lại tới ${slrBaseUrl}...`}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => void handleToggleSession()}
-          disabled={busy || draining}
-          data-testid="companion-session-button"
-          className={`min-h-[44px] rounded-xl px-4 py-2 text-[16px] font-bold text-white transition cursor-pointer disabled:opacity-50 ${
-            running || draining
-              ? 'bg-[#DC2626] hover:bg-[#B91C1C]'
-              : 'bg-[#087A47] hover:opacity-95'
-          }`}
-        >
-          {draining ? 'Đang hoàn tất...' : running ? 'Kết thúc ký' : 'Bắt đầu ký'}
-        </button>
-      </header>
-
-      <div className="mx-auto w-full max-w-2xl flex-1 p-4 space-y-4">
-        {errorText && (
-          <div
-            role="alert"
-            className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] p-3 text-[15px] font-medium text-[#B91C1C]"
-          >
-            {errorText}
-          </div>
-        )}
-
-        {/* Live Signing Status Card */}
-        <section className="rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 space-y-3 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[13px] font-bold uppercase tracking-wider text-[#4F5D6B]">
-              Đang dịch trực tiếp
-            </span>
-            <span className="rounded-full bg-[#F5F7F9] border border-[#BAC5D0] px-3 py-1 text-[13px] font-semibold text-[#18212B]">
-              {userStatus}
-            </span>
-          </div>
-
-          <LiveGlossPicker
-            key={activeSessionIdRef.current}
-            glosses={liveGlosses.map(toLiveGlossItem)}
-            onPickCandidate={handlePickCandidate}
-            emptyText={running ? 'Chờ ký hiệu mới...' : 'Chưa bật phiên ký.'}
-          />
-
-          {latestUtterance && (
-            <div className="border-t border-[#E2E8F0] pt-2">
-              <div className="text-[13px] font-semibold text-[#4F5D6B]">
-                Chuỗi vừa chốt:
-              </div>
-              <div className="text-[20px] font-bold text-[#18212B]">
-                {latestUtterance}
-              </div>
+  const latest = messages.at(-1);
+  const live = phone.live;
+  return <main className="mx-auto flex h-dvh max-w-2xl flex-col bg-slate-50 text-slate-900">
+    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-slate-900 px-4 py-3 text-white">
+      <h1 className="text-xl font-semibold">Đồng hành</h1>
+      {phone.paired && <div className="flex gap-2">
+        <button className="min-h-11 rounded-xl px-3 ring-1 ring-slate-500" onClick={() => setHistory(!history)}>
+          {history ? 'Trực tiếp' : 'Lịch sử'}</button>
+        <button className="min-h-11 text-sm" onClick={phone.disconnect}>Ngắt ghép</button>
+      </div>}
+    </header>
+    {(phone.problem || error) && <p role="alert" className="bg-red-50 px-4 py-3 text-red-900">{phone.problem || error}</p>}
+    {!phone.paired ? <div className="m-auto w-full max-w-md overflow-y-auto p-5">
+      <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+        {phone.connecting || phone.token ? <h2 role="status" className="text-xl font-semibold">Đang kết nối…</h2> : <>
+          <h2 className="text-2xl font-semibold">Quét mã QR để tham gia</h2>
+          <p className="text-slate-600">Chọn “Ghép điện thoại” trên thiết bị chính, sau đó quét mã bằng camera điện thoại.</p>
+          {secure !== undefined && !publicPage && <form className="space-y-2 border-t border-slate-200 pt-4" onSubmit={e => {
+            e.preventDefault(); setError(''); void phone.connect({code: pin}); setPin('');
+          }}>
+            <label htmlFor="pin" className="font-medium">Hoặc nhập mã 6 số</label>
+            <div className="flex gap-2">
+              <input id="pin" inputMode="numeric" autoComplete="one-time-code" placeholder="Mã 6 số" value={pin}
+                onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-xl"/>
+              <button className="min-h-12 rounded-xl bg-teal-700 px-4 font-semibold text-white disabled:bg-slate-500" disabled={pin.length !== 6}>Ghép nối</button>
             </div>
-          )}
-        </section>
-
-        {/* Conversation History Card */}
-        <section className="rounded-2xl border border-[#BAC5D0] bg-[#FFFFFF] p-4 space-y-3 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[13px] font-bold uppercase tracking-wider text-[#4F5D6B]">
-              Lịch sử hội thoại
-            </span>
-            <div className="flex items-center gap-2">
-              <select
-                value={selectedConvId}
-                onChange={(e) => void handleSelectConversation(e.target.value)}
-                aria-label="Chọn hội thoại"
-                className="min-h-[38px] max-w-[220px] rounded-lg border border-[#BAC5D0] bg-[#F5F7F9] px-2.5 py-1 text-[14px] text-[#18212B]"
-              >
-                {conversations.length === 0 ? (
-                  <option value="">Chưa có hội thoại</option>
-                ) : (
-                  conversations.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))
-                )}
-              </select>
-              <button
-                type="button"
-                onClick={() => void loadConversations()}
-                className="min-h-[38px] rounded-lg border border-[#BAC5D0] bg-[#FFFFFF] px-3 py-1 text-[14px] font-semibold text-[#273D53] hover:bg-[#F5F7F9] cursor-pointer"
-              >
-                Làm mới
-              </button>
+          </form>}
+        </>}
+      </section>
+    </div> : <>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        {history ? <>
+          {!messages.length && <p>Chưa có tin nhắn.</p>}
+          {messages.map(m => <MessageCard key={m.id} message={m} compact/>)}
+        </> : <>
+          <section aria-live="polite" className="rounded-3xl bg-teal-100 p-5 text-teal-950">
+            <p className="text-sm font-semibold text-teal-800">{latest ? 'Tin nhắn mới nhất' : 'Đã ghép điện thoại'}</p>
+            <p className="mt-2 whitespace-pre-wrap break-words text-[28px] font-semibold leading-tight">
+              {latest ? <MessageText message={latest}/> : 'Chờ tin nhắn đầu tiên'}
+            </p>
+          </section>
+          {live && <section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div><h2 className="font-semibold">Ký hiệu</h2><p role="status" className="text-sm text-slate-600">
+                {live.connected ? formatUserFacingState(live.running, live.draining, live.state) : 'Đang kết nối lại…'}</p></div>
             </div>
-          </div>
-
-          <div className="space-y-2.5">
-            {messages.length === 0 ? (
-              <p className="text-[15px] text-[#4F5D6B] py-4 text-center">
-                Chưa có tin nhắn nào trong hội thoại này.
-              </p>
-            ) : (
-              messages.map((m) => (
-                <article
-                  key={m.id}
-                  className="rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-3 space-y-1"
-                >
-                  <div className="flex items-center justify-between text-[13px] font-semibold">
-                    <span
-                      className={
-                        m.sources?.includes('sign')
-                          ? 'text-[#087A47]'
-                          : 'text-[#273D53]'
-                      }
-                    >
-                      {m.sources?.includes('sign') ? 'Ký hiệu (SLR)' : 'Giọng nói / Chữ'}
-                    </span>
-                    <span className="text-[#4F5D6B] font-normal">
-                      {new Date(m.createdAt).toLocaleTimeString('vi-VN', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
-                  <p className="text-[19px] leading-relaxed text-[#18212B] whitespace-pre-wrap break-words m-0">
-                    <MessageText message={m} />
-                  </p>
-                </article>
-              ))
-            )}
-          </div>
-        </section>
+            {(live.running || live.glosses.length > 0) && <LiveGlossPicker key={live.session} glosses={live.glosses}
+              onPickCandidate={(id, candidate) => void control({ kind: 'pick', session: live.session, id, label: candidate.label_id })}
+              emptyText="Chờ ký hiệu mới…"/>}
+          </section>}
+        </>}
       </div>
-    </main>
-  );
+      <footer className="shrink-0 border-t border-slate-200 bg-white p-4">
+        {secure ? <PhoneRecorder key={phone.token} token={phone.token} maxSeconds={limit} send={phone.send}/>
+          : <p className="text-slate-700">Mở Đồng hành qua HTTPS để dùng micro điện thoại.</p>}
+      </footer>
+    </>}
+  </main>;
 }

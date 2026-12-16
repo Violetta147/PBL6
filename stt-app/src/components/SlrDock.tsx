@@ -8,6 +8,7 @@ interface SlrDockProps {
   running: boolean;
   draining: boolean;
   segmenterState: SegmenterState;
+  remaining?: number | null;
   arms?: readonly (string | null)[];
   wsConnected: boolean;
   captureFps: number;
@@ -28,6 +29,7 @@ export function SlrDock({
   running,
   draining,
   segmenterState,
+  remaining,
   arms = [],
   wsConnected,
   captureFps,
@@ -55,11 +57,11 @@ export function SlrDock({
       data-testid="slr-dock"
       className="flex w-full shrink-0 flex-col gap-2 border-b border-[#BAC5D0] bg-white p-2.5 select-none sm:p-3 min-[900px]:landscape:w-[340px] min-[900px]:landscape:border-r min-[900px]:landscape:border-b-0"
     >
-      <div className="grid min-h-0 grid-cols-2 gap-3 min-[900px]:landscape:flex min-[900px]:landscape:flex-1 min-[900px]:landscape:flex-col">
+      <div className="flex min-h-0 flex-col gap-2 min-[900px]:landscape:flex min-[900px]:landscape:flex-1 min-[900px]:landscape:flex-col">
       <div
         data-testid="slr-video-panel"
         className={`relative flex min-h-0 items-center justify-center overflow-hidden rounded-xl border-2 border-[#BAC5D0] bg-[#0F172A] min-[900px]:landscape:h-auto min-[900px]:landscape:flex-1 ${
-          compact ? 'h-[clamp(100px,16dvh,170px)]' : 'h-[clamp(116px,31dvh,320px)]'
+          compact ? 'h-[clamp(100px,16dvh,170px)]' : 'h-[clamp(136px,35dvh,380px)]'
         }`}
       >
         {/* Mirrored preview for natural signer feedback; backend keeps raw orientation */}
@@ -70,6 +72,11 @@ export function SlrDock({
           className="h-full w-full object-contain -scale-x-100"
         /> : <span className="text-[18px] text-white">Camera đã dừng · Không ghi hình</span>}
 
+        {running && wsConnected && remaining != null && remaining > 0 && (
+          <div data-testid="rest-timer" role="timer" className="absolute right-3 top-3 rounded-full bg-slate-950/90 px-4 py-2 text-lg font-semibold tabular-nums text-white">
+            Chốt câu sau {Math.ceil(remaining)} giây
+          </div>
+        )}
         {showDiagnostics && (
           <div
             data-testid="slr-diagnostics-bar"
@@ -80,10 +87,10 @@ export function SlrDock({
         )}
       </div>
       <section data-testid="slr-status-panel" data-state={status.kind} role="status"
-        className="flex min-h-[100px] flex-col items-center justify-center gap-3 rounded-xl border-2 px-3 py-4 text-center min-[900px]:landscape:shrink-0"
+        className="flex flex-wrap items-center justify-center gap-x-3 rounded-xl border px-3 py-2 text-center min-[900px]:landscape:shrink-0"
         style={{ backgroundColor: status.background, borderColor: status.border, color: status.color }}>
         <span data-testid="slr-user-status" className="text-[20px] font-bold leading-snug sm:text-[22px]">{status.label}</span>
-        <span className={`text-[14px] leading-snug ${compact ? 'hidden' : ''}`}>{status.detail}</span>
+        <span className={`text-[14px] leading-snug ${compact ? 'hidden' : ''}`}>{remaining != null && wsConnected ? 'Ký tiếp để nối câu' : status.detail}</span>
       </section>
       </div>
 

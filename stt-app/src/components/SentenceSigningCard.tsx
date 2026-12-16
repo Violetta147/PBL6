@@ -113,7 +113,7 @@ export function SentenceSigningCard({ running, glosses, sessionId, autoReadyIds,
   const groups = new Set(glosses.map(g => g.utteranceId)).size;
   const button = 'min-h-[44px] rounded-xl border px-3 py-2 text-[16px] font-semibold disabled:opacity-45 cursor-pointer';
 
-  return <article aria-label="Thẻ đang ký trực tiếp" data-testid="live-signing-card" className="w-full rounded-2xl border-2 border-[#273D53] bg-white p-3 space-y-2">
+  return <article aria-label="Thẻ đang ký trực tiếp" data-testid="live-signing-card" className="w-full rounded-2xl border border-slate-200 shadow-sm bg-white p-3 space-y-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-[13px] font-bold uppercase text-[#273D53]" role="status">
         {busy ? 'Đang chốt lượt ký…' : review ? 'Kiểm tra bản nháp' : unclear ? 'Chờ chỉnh · Chưa gửi' : running ? 'Đang ký trực tiếp' : 'Bản nháp · Chưa gửi'}
@@ -131,9 +131,9 @@ export function SentenceSigningCard({ running, glosses, sessionId, autoReadyIds,
     <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#E2E8F0] pt-2">
       {items.length > 0 && <button type="button" disabled={busy || sending} className={`${button} border-[#B54239] text-[#A8322A]`} onClick={() => { operation.current += 1; onDiscard(items.map(g => g.segmentId)); onEditFocus(false); onHideKeyboard(); }}>Bỏ bản nháp</button>}
       {review ? <>
-        <button type="button" disabled={sending} className={`${button} border-[#BAC5D0]`} onClick={() => { setEditingGlosses(true); onEditFocus(false); onHideKeyboard(); }}>Sửa gloss</button>
-        <button type="button" data-testid="sign-sentence-send" disabled={sending || !sentence.trim()} onClick={() => void send()} className={`${button} border-[#273D53] bg-[#273D53] text-white`}>{sending ? 'Đang gửi…' : 'Gửi câu'}</button>
-      </> : <button type="button" data-testid="slr-save-message-button" disabled={!items.length || unclear || busy || sending || pendingRecognition} onClick={() => void createDraft(true)} className={`${button} border-[#273D53] bg-[#273D53] text-white`}>{busy ? 'Đang xử lý…' : 'Kết thúc câu'}</button>}
+        <button type="button" disabled={sending} className={`${button} border-[#BAC5D0]`} onClick={() => { setEditingGlosses(true); onEditFocus(false); onHideKeyboard(); }}>Sửa từ</button>
+        <button type="button" data-testid="sign-sentence-send" disabled={sending || !sentence.trim()} onClick={() => void send()} className={`${button} border-teal-700 bg-teal-700 text-white`}>{sending ? 'Đang gửi…' : 'Gửi câu'}</button>
+      </> : <button type="button" data-testid="slr-save-message-button" disabled={!items.length || unclear || busy || sending || pendingRecognition} onClick={() => void createDraft(true)} className={`${button} border-teal-700 bg-teal-700 text-white`}>{busy ? 'Đang xử lý…' : 'Kết thúc câu'}</button>}
     </div>
   </article>;
 }

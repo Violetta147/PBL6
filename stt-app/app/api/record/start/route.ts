@@ -1,6 +1,1 @@
-import { postRecordStartHandler } from '../../../../src/server/handlers';
-
-export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-
-export const POST = postRecordStartHandler;
+export { phoneOnly as POST } from '../../../../src/server/handlers';

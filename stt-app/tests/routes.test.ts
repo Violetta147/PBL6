@@ -288,7 +288,7 @@ test('Record stop handler accepts multipart WAV audio payload', async () => {
   }
 });
 
-test('LAN companion read access allows GET conversations from RFC1918 LAN while keeping mutations and settings loopback-only', async () => {
+test('unpaired LAN clients cannot access history, settings or mutations', async () => {
   const createRes = await postConversationHandler(req('/api/conversations', {
     method: 'POST',
     body: JSON.stringify({ text: 'Xin chào từ Kiosk', sources: ['sign'] }),
@@ -301,16 +301,13 @@ test('LAN companion read access allows GET conversations from RFC1918 LAN while 
   const lanHeaders = { Host: lanHost, Origin: lanOrigin };
 
   const lanList = await getConversationsHandler(new Request(`${lanOrigin}/api/conversations`, { headers: lanHeaders }));
-  assert.equal(lanList.status, 200);
-  const listData = await lanList.json();
-  assert.equal(listData.length, 1);
+  assert.equal(lanList.status, 403);
 
   const lanDetail = await getConversationHandler(
     new Request(`${lanOrigin}/api/conversations/${conversation.id}`, { headers: lanHeaders }),
     { params: Promise.resolve({ id: conversation.id }) }
   );
-  assert.equal(lanDetail.status, 200);
-  assert.equal((await lanDetail.json()).messages[0].text, 'Xin chào từ Kiosk');
+  assert.equal(lanDetail.status, 403);
 
   const lanCreateBlocked = await postConversationHandler(new Request(`${lanOrigin}/api/conversations`, {
     method: 'POST',
@@ -349,4 +346,120 @@ test('OSK endpoint toggles visibility on loopback and blocks non-local origins',
   }));
   assert.equal(lanBlocked.status, 403);
   assert.equal((await lanBlocked.json()).error.code, 'local_only');
+});
+
+test('only a paired phone can post a voice reply via a private HTTPS proxy', async () => {
+  const { POST } = await import('../app/api/companion/route');
+  function call(action: string, from: string, payload: object, token = '') {
+    return POST(new Request(origin + '/api/companion?action=' + action, {
+      method: 'POST',
+      headers: { origin: from, host: new URL(from).host, 'x-pair-token': token },
+      body: JSON.stringify(payload),
+    }));
+  }
+  const phone = 'https://192.168.1.11';
+  const invite = await (await call('invite', origin, {conversationId: null})).json();
+  assert.equal((await call('invite', phone, {conversationId:null})).status, 403);
+  assert.equal((await call('pair', 'http://192.168.1.11', {code: invite.code})).status, 403);
+  const pair = await (await call('pair', phone, {code: invite.code})).json();
+  const reply = await call('send', phone, {text:'Chào bạn', sources:['sign']}, pair.token);
+  assert.equal(reply.status, 200);
+  const sync = await (await call('sync', origin, {}, invite.token)).json();
+  assert.deepEqual(sync.messages[0].sources, ['voice']);
+  assert.equal(sync.messages[0].text, 'Chào bạn');
+  await call('disconnect', origin, {}, invite.token);
+  assert.equal((await call('send', phone, {text:'Tin cũ'}, pair.token)).status, 403);
+});
+
+test('public companion requires a one-time fragment, restricts scope and expires', async t => {
+  const { POST } = await import('../app/api/companion/route');
+  const publicOrigin = 'https://join.vohoangminh.site';
+  const before = process.env.PBL6_PUBLIC_COMPANION;
+  t.after(() => {
+    if (before === undefined) delete process.env.PBL6_PUBLIC_COMPANION;
+    else process.env.PBL6_PUBLIC_COMPANION = before;
+  });
+  function call(action: string, body: object = {}, token = '', from = publicOrigin) {
+    return POST(req('/api/companion?action=' + action, { method: 'POST', body: JSON.stringify(body),
+      headers: { Host: new URL(from).host, Origin: from, 'x-pair-token':token } }));
+  }
+  const issue = async () => (await call('invite', {conversationId:null}, '', origin)).json();
+  delete process.env.PBL6_PUBLIC_COMPANION;
+  const lan = await issue();
+  assert.equal((await call('pair',{secret:new URL(lan.url).hash.slice(6)})).status,403);
+  process.env.PBL6_PUBLIC_COMPANION = '1';
+  const invite = await issue();
+  const url = new URL(invite.url);
+  assert.equal(url.origin,publicOrigin);
+  assert.equal(url.search, '');
+  assert.match(url.hash,/^#join=[a-zA-Z0-9_-]{43}$/);
+  for (const action of ['invite','preferences','save','test','email','sync','send','control','audio'])
+    assert.equal((await call(action,{},invite.token)).status,403);
+  assert.equal((await call('pair',{code:invite.code})).status,403);
+  const redeem = () => call('pair',{secret:url.hash.slice(6)});
+  const attempts = await Promise.all([redeem(),redeem()]);
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[200,403]);
+  const {token} = await attempts.find(r=>r.ok)!.json();
+  const glosses = [{ segmentId: 'g', top3: [{label_id: 7}] }];
+  for (const running of [false, true]) {
+    const live = {connected:true, draining:false, session:'s', running, glosses};
+    await call('sync', {live}, invite.token, origin);
+    assert.deepEqual((await (await call('sync', {}, token)).json()).live, live);
+    assert.equal((await call('control', {session:'s', kind:running ? 'stop' : 'start'}, token)).status, 403);
+  }
+  const pick = {session:'s', kind:'pick', id:'g', label:7};
+  assert.equal((await call('control', pick, token)).status, 200);
+  assert.deepEqual((await (await call('sync', {}, invite.token, origin)).json()).control, pick);
+  const reply = await call('send',{text:'Thử nghiệm',conversationId:'someone-else',sources:['sign']},token);
+  const data = await reply.json();
+  assert.deepEqual(data.messages[0].sources,['voice']);
+  assert.notEqual(data.conversation.id,'someone-else');
+  assert.equal((await call('disconnect',{},invite.token,origin)).status,200);
+  assert.equal((await call('sync',{},token)).status,403);
+  const fresh = await issue();
+  let now = fresh.expires - 300000;
+  t.mock.method(Date,'now',()=>now);
+  for(let i=0;i<9;i++) {
+    now += 30000;
+    assert.equal((await call('sync',{},fresh.token,origin)).status,200);
+  }
+  now += 30000;
+  assert.equal((await call('pair',{secret:new URL(fresh.url).hash.slice(6)})).status,403);
+});
+
+test('email defaults off, only uses saved recipient and invitation and limits resends', async t => {
+  const { POST } = await import('../app/api/companion/route');
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const k of ['PBL6_PUBLIC_COMPANION','PBL6_CF_ACCOUNT_ID','PBL6_CF_EMAIL_TOKEN']) {
+      if (previous[k] === undefined) delete process.env[k]; else process.env[k]=previous[k];
+    }
+  });
+  const call = (action: string, data: object={}, token='') => POST(req('/api/companion?action='+action,
+    {method:'POST',headers:{'x-pair-token':token},body:JSON.stringify(data)}));
+  const automatic = () => call('invite',{conversationId:null,automatic:true});
+  assert.deepEqual(await (await automatic()).json(),{skipped:true});
+  process.env.PBL6_PUBLIC_COMPANION='1';
+  process.env.PBL6_CF_ACCOUNT_ID='a'.repeat(32);
+  process.env.PBL6_CF_EMAIL_TOKEN='test-only';
+  const recipient='demo@example.org';
+  const sent: Record<string,string>[]=[];
+  t.mock.method(globalThis,'fetch',async (path:string,init:RequestInit) => {
+    assert.equal(path,'https://api.cloudflare.com/client/v4/accounts/'+'a'.repeat(32)+'/email/sending/send');
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({success:true,result:{queued:[recipient]}});
+  });
+  assert.equal((await call('save',{enabled:true,recipient:'bad@a.com,evil@a.com'})).status,400);
+  const saved=await (await call('save',{enabled:true,recipient})).json();
+  assert.equal(saved.ready,true);
+  assert.ok(!JSON.stringify(saved).includes('test-only'));
+  const invite=await (await automatic()).json();
+  assert.equal(invite.email,true);
+  assert.equal((await call('email',{recipient:'wrong@example.org'},invite.token)).status,200);
+  assert.equal(sent[0].to,recipient);
+  assert.ok(sent[0].text.includes(invite.url));
+  assert.equal((await call('email',{},invite.token)).status,429);
+  assert.equal(sent.length,1);
+  await call('save',{enabled:false,recipient});
+  assert.deepEqual(await (await automatic()).json(),{skipped:true});
 });

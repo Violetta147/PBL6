@@ -117,6 +117,13 @@ export class WebAudioRecorder {
     // Stop any existing stream
     this.cancelRecording();
 
+    // Create the context during the user gesture, before waiting for phone permission.
+    const AudioContextClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    this.audioContext = new AudioContextClass();
+
+    if (this.audioContext.state === 'suspended') void this.audioContext.resume().catch(() => {});
     let targetDeviceId = deviceId;
     if (deviceId && deviceId !== 'default' && navigator.mediaDevices.enumerateDevices) {
       try {
@@ -156,6 +163,10 @@ export class WebAudioRecorder {
         throw err;
       }
     }
+    if (!this.audioContext) {
+      this.cancelRecording();
+      throw new Error('Recording cancelled');
+    }
     const tracks = this.stream.getAudioTracks();
     if (tracks.length === 0) {
       throw new Error('No audio tracks found in media stream.');
@@ -170,11 +181,6 @@ export class WebAudioRecorder {
         }
       }
     };
-
-    const AudioContextClass =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.audioContext = new AudioContextClass();
 
     this.chunks = [];
     this.startTime = Date.now();

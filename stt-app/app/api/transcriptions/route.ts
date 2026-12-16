@@ -1,4 +1,1 @@
-import { makeTranscriptionHandler } from '../../../src/server/handlers';
-export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-export const POST = makeTranscriptionHandler();
+export { phoneOnly as POST } from '../../../src/server/handlers';

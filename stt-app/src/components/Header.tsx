@@ -6,6 +6,7 @@ import { CameraIcon } from './Icons';
 interface HeaderProps {
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
+  phone: React.ReactNode;
   isSigning?: boolean;
   isSigningBusy?: boolean;
   onToggleSigning?: () => void;
@@ -14,6 +15,7 @@ interface HeaderProps {
 export function Header({
   onOpenHistory,
   onOpenSettings,
+  phone,
   isSigning = false,
   isSigningBusy = false,
   onToggleSigning,
@@ -33,23 +35,19 @@ export function Header({
         </button>
       </div>
 
-      {/* Right buttons: Bắt đầu ký + Cài đặt */}
+      {phone}
       <div className="flex shrink-0 items-center justify-end gap-1.5 select-none sm:gap-2">
-        {onToggleSigning && (
+        {isSigning && onToggleSigning && (
           <button
             type="button"
             onClick={onToggleSigning}
             disabled={isSigningBusy}
             data-testid="slr-toggle-button"
-            aria-label={isSigning ? 'Dừng nhận dạng ký hiệu' : 'Bắt đầu nhận dạng ký hiệu'}
-            className={`flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-2 text-[15px] font-semibold text-white transition-colors focus-visible:outline-2 focus-visible:outline-[#273D53] disabled:opacity-50 cursor-pointer sm:gap-2 sm:px-4 sm:text-[18px] ${
-              isSigning
-                ? 'bg-[#DC2626] hover:bg-[#B91C1C]'
-                : 'bg-[#273D53] hover:bg-[#1E2F40]'
-            }`}
+            aria-label="Dừng nhận dạng ký hiệu"
+            className="flex min-h-12 items-center gap-2 whitespace-nowrap rounded-xl bg-red-700 px-3 font-semibold text-white disabled:opacity-50"
           >
             <CameraIcon size={18} />
-            <span>{isSigning ? 'Kết thúc phiên ký' : 'Bắt đầu ký'}</span>
+            Dừng ký
           </button>
         )}
         <button

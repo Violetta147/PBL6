@@ -42,6 +42,7 @@ export interface SlrUtteranceRecord {
 
 export interface SlrSnapshot {
   schema_version: string;
+  rest_remaining_seconds?: number | null;
   session_id: string | null;
   epoch: number;
   running: boolean;
@@ -59,6 +60,7 @@ export type SlrWsEvent =
   | { type: 'snapshot'; snapshot: SlrSnapshot }
   | {
       type: 'status';
+      rest_remaining_seconds?: number | null;
       segmenter_state: SegmenterState;
       arms: (string | null)[];
       timestamp: number;

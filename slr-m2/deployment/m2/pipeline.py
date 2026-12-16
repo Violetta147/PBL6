@@ -256,6 +256,11 @@ class LiveSessionManager:
             self._emit("gloss_corrected", {"gloss": updated})
             return updated
 
+    def _rest_remaining(self) -> float | None:
+        if not self._utterance_has_segments or not all(arm == "rest" for arm in self._arms):
+            return None
+        return round(max(0.0, self.config.utterance_rest - self._utterance_rest._rest_seconds), 3)
+
     def run_if_idle(self, action: Callable[[], None]) -> bool:
         """Exclude new session starts during a short, prevalidated model swap."""
         with self._state_lock:
@@ -273,6 +278,7 @@ class LiveSessionManager:
                 "running": self._running,
                 "draining": self._draining,
                 "segmenter_state": self._segmenter.state,
+                "rest_remaining_seconds": self._rest_remaining(),
                 "arms": list(self._arms),
                 "queue_depth": self._pending_segments,
                 "capture_fps": round(self._capture_fps, 1),
@@ -453,21 +459,6 @@ class LiveSessionManager:
             self._arms = list(arms)
             new_state = self._segmenter.state
 
-        now = time.perf_counter()
-        if new_state != prev_state or (now - self._last_status_emit) >= 0.25:
-            self._last_status_emit = now
-            self._emit(
-                "status",
-                {
-                    "segmenter_state": new_state,
-                    "arms": list(arms),
-                    "timestamp": timestamp,
-                    "queue_depth": self._pending_segments,
-                    "capture_fps": round(self._capture_fps, 1),
-                    "pose_fps": round(self._pose_fps, 1),
-                },
-            )
-
         # M1 owns segment boundaries. M2 owns utterance IDs and the pause-aware rest clock.
         events = [
             self._handle_segmenter_event(ev)
@@ -484,6 +475,23 @@ class LiveSessionManager:
             self._utterance_id += 1
             self._utterance_has_segments = False
             events.append(ended)
+
+        now = time.perf_counter()
+        if new_state != prev_state or (now - self._last_status_emit) >= 0.25:
+            self._last_status_emit = now
+            self._emit(
+                "status",
+                {
+                    "segmenter_state": new_state,
+                    "rest_remaining_seconds": self._rest_remaining(),
+                    "arms": list(arms),
+                    "timestamp": timestamp,
+                    "queue_depth": self._pending_segments,
+                    "capture_fps": round(self._capture_fps, 1),
+                    "pose_fps": round(self._pose_fps, 1),
+                },
+            )
+
         return events
 
     def _handle_segmenter_event(self, ev: dict[str, Any]) -> dict[str, Any]:
