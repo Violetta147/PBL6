@@ -1,0 +1,4 @@
+# Preserve bytes used by checkpoint and notebook SHA-256 checks.
+*.py -text
+*.ipynb -text
+*.zip -text
