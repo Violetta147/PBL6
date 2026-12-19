@@ -118,6 +118,7 @@ def _build_runtime(
     runtime_controller: Any,
     crop_rescue_enabled: bool,
     pose_transport: str,
+    precision_profile: bool,
 ) -> dict[str, Any]:
     if inference_mode not in ("local", "pi-split", "remote-fallback"):
         raise ValueError(f"Unsupported inference_mode: {inference_mode}")
@@ -154,7 +155,10 @@ def _build_runtime(
                 else {"bundle": "remote-vision-backend", "vision_backend_url": vision_backend_url}
             )
         elif inference_mode == "pi-split":
-            bone = BoneClassifier(bundle=bundle)
+            bone = BoneClassifier(
+                bundle=bundle, backend="torch" if precision_profile else "auto",
+                precision_windows=precision_profile,
+            )
             split_client = SplitClassifierClient(
                 vision_backend_url,
                 bone_classifier=bone,
@@ -185,7 +189,9 @@ def _build_runtime(
 
     loaded_classifier = classifier
     if loaded_classifier is None and preload_model:
-        loaded_classifier = SLRClassifier(bundle=bundle, crop_rescue_enabled=crop_rescue_enabled)
+        loaded_classifier = SLRClassifier(
+            bundle=bundle, crop_rescue_enabled=crop_rescue_enabled, precision_windows=precision_profile,
+        )
     if loaded_classifier is None:
         raise ValueError("Either classifier, classifier_fn, or preload_model=True is required")
 
@@ -214,6 +220,7 @@ def create_app(
     utterance_rest: float | None = DEFAULT_UTTERANCE_REST_SECONDS,
     *,
     crop_rescue_enabled: bool = False,
+    precision_profile: bool = False,
     measure_pose: bool = False,
     pose_transport: str = "websocket",
     pose_max_in_flight: int = 1,
@@ -240,6 +247,7 @@ def create_app(
         runtime_controller=runtime_controller,
         crop_rescue_enabled=crop_rescue_enabled,
         pose_transport=pose_transport,
+        precision_profile=precision_profile,
     )
     model_identity = rt["model_identity"]
     controller = rt["controller"]
@@ -253,9 +261,16 @@ def create_app(
         if event_listener is not None:
             event_listener(event)
 
+    turn_precision = None
+    if precision_profile:
+        from deployment.m2.turn_precision import TurnPrecision
+
+        turn_precision = TurnPrecision()
+
     manager = LiveSessionManager(
         classifier_fn=rt["fn"],
         config=cfg,
+        turn_precision=turn_precision,
         on_event=publish,
         pose_provider=rt["pose_provider"],
         on_capture_start=rt["on_capture_start"],
@@ -319,6 +334,7 @@ def create_app(
             "draining": snap["draining"],
             "ws_clients": hub.client_count,
             "runtime": _runtime_status(),
+            "precision_profile": "07b_windows+context" if turn_precision else None,
         }
 
     @app.get("/api/state")
@@ -472,6 +488,10 @@ def main() -> None:
         "--measure-pose", action="store_true",
         help="Collect live LAN pose timing at GET /api/metrics/pose",
     )
+    parser.add_argument(
+        "--precision-profile", action="store_true",
+        help="Enable frozen 07b alternate-window and lexical turn correction",
+    )
     parser.add_argument("--tts-dir", type=Path, default=DEFAULT_TTS_DIR)
     args = parser.parse_args()
     if args.pose_max_in_flight == 2 and (
@@ -484,6 +504,7 @@ def main() -> None:
     app = create_app(
         bundle=args.bundle,
         preload_model=True,
+        precision_profile=args.precision_profile,
         tts_dir=args.tts_dir,
         inference_mode=args.inference_mode,
         vision_backend_url=args.vision_backend_url,
