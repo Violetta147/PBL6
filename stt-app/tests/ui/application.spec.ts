@@ -59,6 +59,47 @@ test('unclear gloss waits for correction, local gloss draft waits for review, ed
   expect(generated).toBe(0); expect(sent).toBe(1);
 });
 
+for (const close of ['manual', 'rest'] as const) {
+  test(`the ${close} draft uses the finalized context-corrected glosses`, async ({ page }) => {
+    const record = (segment_id: string, label: string, label_id: number) => ({
+      segment_id, utterance_id: '0', start: 0, end: 1,
+      raw: { top1_label: label, top1_id: label_id, confidence: .95, low_confidence: false,
+        top5: [{ label, label_id, score: .95 }] },
+    });
+    const glosses = [
+      record('1', 'Mẹ', 201), record('2', 'Ăn', 378),
+      record('3', 'Cà phê', 69), record('4', 'Buổi sáng', 4),
+    ];
+    const drinking = { label: 'Uống', label_id: 348, score: .04 };
+    glosses[1].raw.top5.push(drinking);
+    const corrected = glosses.map(gloss => gloss.segment_id === '2' ? { ...gloss, context_candidate: drinking } : gloss);
+    let socket: WebSocketRoute;
+    await page.routeWebSocket('**/ws/live', ws => {
+      socket = ws;
+      ws.send(JSON.stringify({ type: 'snapshot', snapshot: { session_id: 'precision-ui', epoch: 1,
+        running: true, draining: false, segmenter_state: 'READY', arms: ['rest', 'rest'],
+        queue_depth: 0, glosses, utterances: [] } }));
+    });
+    if (close === 'manual') {
+      await page.route('**/api/session/utterance/finish', route => {
+        const headers = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST',
+          'access-control-allow-headers': 'content-type' };
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        return route.fulfill({ headers, json: { ok: true, state: { glosses: corrected } } });
+      });
+    }
+    await page.goto('/');
+    const finish = page.getByTestId('slr-save-message-button');
+    await expect(finish).toBeEnabled();
+    if (close === 'manual') await finish.click();
+    else socket!.send(JSON.stringify({ type: 'utterance_ready', utterance: {
+      utterance_id: '0', revision: 1, reason: 'utterance_rest', timestamp: 4, segments: corrected,
+    } }));
+    await expect(page.getByTestId('sign-sentence-input')).toHaveValue('Mẹ Uống Cà phê Buổi sáng');
+    await expect(page.getByTestId('message-card')).toHaveCount(0);
+  });
+}
+
 test('settings keep sidebar in landscape and top tabs in portrait', async ({ page }, info) => {
   for (const viewport of [{ width: 1024, height: 600 }, { width: 600, height: 1024 }]) {
     await page.setViewportSize(viewport); await page.goto('/');

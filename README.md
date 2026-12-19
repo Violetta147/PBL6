@@ -5,6 +5,7 @@
 ## Chạy và theo dõi hệ thống
 
 - [Nhận dạng ký hiệu trên Pi và máy xử lý hình ảnh](docs/M2_POSE_BENCHMARK.md)
+- [Hiệu chỉnh chuỗi gloss bằng hồ sơ 07b cố định](slr-m2/deployment/m2/PRECISION_PROFILE.md)
 - [Ứng dụng hội thoại](stt-app/README.md) và [hướng dẫn chạy trên Pi](stt-app/DEPLOY_PI.md)
 - [Web Admin](stt-app/README.md#web-admin) quản lý thành viên, hội thoại và cảnh báo.
 - [ThingsBoard](iot/README.md) nhận số liệu từ Pi và phân phối bản cập nhật mô hình.
