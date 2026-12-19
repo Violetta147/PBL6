@@ -13,7 +13,7 @@ test('unclear gloss waits for correction, local gloss draft waits for review, ed
     segment_id: id, utterance_id: '0', start: 0, movement_start: 0, movement_end: 1, end: 1,
     raw: { top1_label: top5[0].label, top1_id: top5[0].label_id, confidence: top5[0].score, low_confidence: low, top5 },
   });
-  const glosses = [record('1', [candidate('Bố', 33, .99)]), record('2', [candidate('Ăn', 10, .4), candidate('Đi', 380, .3), candidate('Uống', 11, .2)], true), record('3', [candidate('Bệnh viện', 32, .99)])];
+  const glosses = [record('1', [candidate('Bố', 33, .99)]), record('2', [candidate('Ăn', 378, .4), candidate('Đi', 380, .3), candidate('Uống', 348, .2)], true), record('3', [candidate('Bệnh viện', 32, .99)])];
   let socket: WebSocketRoute;
   await page.routeWebSocket('**/ws/live', ws => {
     socket = ws;
@@ -36,7 +36,7 @@ test('unclear gloss waits for correction, local gloss draft waits for review, ed
   await page.route('**/api/conversations', async route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
     sent++; const body = route.request().postDataJSON();
-    expect(body.text).toBe('Bố muốn đi bệnh viện.'); expect(body.signSentence).toMatchObject({ generatedText: 'Bố Đi Bệnh viện', model: 'local-gloss' });
+    expect(body.text).toBe('Bố muốn đi bệnh viện.'); expect(body.signSentence).toMatchObject({ sourceGlossText: 'Bố Đi Bệnh viện', generatedText: 'Bố đi bệnh viện.', model: 'local-gloss-rules' });
     const now = new Date().toISOString();
     const conversation = { id: 'sentence-conversation', title: body.text, createdAt: now, updatedAt: now, messageCount: 1 };
     await route.fulfill({ status: 201, json: { conversation, message: { id: 'sentence-message', conversationId: conversation.id, createdAt: now, ...body } } });
@@ -51,7 +51,7 @@ test('unclear gloss waits for correction, local gloss draft waits for review, ed
   expect(generated).toBe(0);
   await page.getByTestId('slr-save-message-button').click();
   const sentence = page.getByTestId('sign-sentence-input');
-  await expect(sentence).toHaveValue('Bố Đi Bệnh viện');
+  await expect(sentence).toHaveValue('Bố đi bệnh viện.');
   await expect(page.getByTestId('message-card')).toHaveCount(0); expect(sent).toBe(0);
   await sentence.fill('Bố muốn đi bệnh viện.');
   await page.getByTestId('sign-sentence-send').click();
@@ -60,7 +60,7 @@ test('unclear gloss waits for correction, local gloss draft waits for review, ed
 });
 
 for (const close of ['manual', 'rest'] as const) {
-  test(`the ${close} draft uses the finalized context-corrected glosses`, async ({ page }) => {
+  test(`the ${close} draft translates the finalized context-corrected glosses`, async ({ page }) => {
     const record = (segment_id: string, label: string, label_id: number) => ({
       segment_id, utterance_id: '0', start: 0, end: 1,
       raw: { top1_label: label, top1_id: label_id, confidence: .95, low_confidence: false,
@@ -95,7 +95,7 @@ for (const close of ['manual', 'rest'] as const) {
     else socket!.send(JSON.stringify({ type: 'utterance_ready', utterance: {
       utterance_id: '0', revision: 1, reason: 'utterance_rest', timestamp: 4, segments: corrected,
     } }));
-    await expect(page.getByTestId('sign-sentence-input')).toHaveValue('Mẹ Uống Cà phê Buổi sáng');
+    await expect(page.getByTestId('sign-sentence-input')).toHaveValue('Buổi sáng mẹ uống cà phê.');
     await expect(page.getByTestId('message-card')).toHaveCount(0);
   });
 }

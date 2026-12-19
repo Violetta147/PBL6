@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SignGloss, SignSentence } from '../contracts';
 import { LiveGlossPicker, type LiveGlossItem } from './LiveSigningCard';
+import { translateGlosses } from '../lib/glossTranslation';
 import type { SlrTopCandidate } from '../lib/slrClient';
 
 type Draft = { fingerprint: string; metadata: Omit<SignSentence, 'confirmedAt'> };
@@ -46,7 +47,8 @@ export function SentenceSigningCard({ running, glosses, sessionId, autoReadyIds,
       const raw = localStorage.getItem(cacheKey);
       if (raw) {
         const saved = JSON.parse(raw);
-        if (saved.fingerprint === fingerprint && saved.result?.metadata?.model === 'local-gloss' && typeof saved.sentence === 'string') {
+        const model = saved.result?.metadata?.model;
+        if (saved.fingerprint === fingerprint && (model === 'local-gloss' || model === 'local-gloss-rules') && typeof saved.sentence === 'string') {
           saved.result.fingerprint = fingerprint;
           setResult(saved.result); setSentence(saved.sentence);
         }
@@ -67,17 +69,19 @@ export function SentenceSigningCard({ running, glosses, sessionId, autoReadyIds,
     if (!source.items.length || source.items.some(g => g.lowConfidence) || sendingRef.current) return;
     const seq = ++operation.current;
     const glossText = source.items.map(item => item.label).join(' ').trim();
+    const translation = translateGlosses(source.items.map(item => item.labelId));
+    const generatedText = translation.status === 'invalid' ? glossText : translation.text;
     setError(''); setEditingGlosses(false);
     setResult({
       fingerprint: source.fingerprint,
       metadata: {
         sourceGlossText: glossText,
-        generatedText: glossText,
-        model: 'local-gloss',
+        generatedText,
+        model: translation.status === 'invalid' ? 'local-gloss' : 'local-gloss-rules',
         requestId: seq.toString(),
       },
     });
-    setSentence(glossText);
+    setSentence(generatedText);
   }, []);
 
   const finishAndDraft = useCallback(async () => {

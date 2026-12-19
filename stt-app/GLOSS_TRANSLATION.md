@@ -17,12 +17,12 @@ const result = translateGlosses([201, 348, 69, 4]);
 | `[359, 390]` Xe máy · Đẹp (vật) | Xe máy đẹp. |
 | `[73, 390]` Cái ghế · Đẹp (vật) | Cái ghế đẹp. |
 
-## Use in a future integration
+## Signing and reviewing a draft
 
-- Call `translateGlosses(items.map(item => item.labelId))` with chronological items from a single closed turn. Use each item's finalized ID, which accounts for the context correction and any manual selection.
+- The signing card calls `translateGlosses` on the finalized IDs of a closed turn, after any context correction or manual selection. A pause creates a draft if automatic drafting is enabled and the turn has no unresolved glosses. You can also tap **Kết thúc câu** to create it manually.
 - `translated` means the turn matched a supported clause. `appliedRules` records any reorderings in the order applied. A recognized clause already in natural order has an empty list.
 - `literal` returns the lexicon surfaces in input order for fragments and unsupported or ambiguous structures. An empty turn returns an empty literal draft. `invalid` returns empty text and the zero-based positions of all invalid IDs. Keep the original glosses for review when the result is invalid.
-- Preserve the draft as editable text. Track the source glosses separately. The rule set covers clear time and negative-modal placement and preserves classifier wording. It leaves implied classifiers, question force, and complex clause structure unresolved.
+- Review or edit the draft, then tap **Gửi câu** to send it. Conversation history retains both the source glosses and the initial draft. If a class ID is invalid, the signing card uses the displayed gloss labels as an editable draft. The rule set leaves implied classifiers, question force, and complex clause structure unresolved.
 
 ## Verification
 
