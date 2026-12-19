@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, replace
 import inspect
 import json
 import math
+import os
 import platform
 import queue
 import threading
@@ -48,6 +49,7 @@ class FrameRingBuffer:
         self.max_seconds = float(max_seconds)
         self._items: deque[tuple[float, np.ndarray]] = deque()
         self._lock = threading.Lock()
+        self._evicted = False
 
     def append(self, timestamp: float, frame: np.ndarray) -> None:
         with self._lock:
@@ -55,6 +57,7 @@ class FrameRingBuffer:
             cutoff = timestamp - self.max_seconds
             while len(self._items) > 1 and self._items[0][0] < cutoff:
                 self._items.popleft()
+                self._evicted = True
 
     def slice(self, start: float, end: float) -> tuple[list[np.ndarray], list[float]]:
         with self._lock:
@@ -65,6 +68,42 @@ class FrameRingBuffer:
                     frames.append(frame.copy())
                     timestamps.append(ts)
             return frames, timestamps
+
+    def record(self, path: Path) -> dict[str, Any]:
+        with self._lock:
+            if self._evicted or not self._items:
+                raise ValueError("No complete recording in the camera buffer; use a shorter trial.")
+            samples = list(self._items)
+
+        height, width = samples[0][1].shape[:2]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        writer = cv2.VideoWriter(
+            str(path), cv2.VideoWriter_fourcc(*"FFV1"), LIVE_CAPTURE_FPS, (width, height)
+        )
+        try:
+            if not writer.isOpened():
+                raise ValueError("Cannot open lossless FFV1 writer.")
+            for _, frame in samples:
+                if frame.shape != (height, width, 3):
+                    raise ValueError("Camera resolution changed during recording.")
+                writer.write(frame)
+        finally:
+            writer.release()
+
+        reader = cv2.VideoCapture(str(path))
+        try:
+            for _, expected in samples:
+                ok, actual = reader.read()
+                if not ok or not np.array_equal(actual, expected):
+                    raise ValueError("Saved video does not match the original camera frames.")
+            if reader.read()[0]:
+                raise ValueError("Saved video contains extra frames.")
+        finally:
+            reader.release()
+
+        timestamps = [ts for ts, _ in samples]
+        path.with_suffix(".timestamps.json").write_text(json.dumps(timestamps), encoding="utf-8")
+        return {"video": str(path), "frames": len(samples)}
 
     def clear(self) -> None:
         with self._lock:
@@ -288,6 +327,7 @@ class LiveSessionManager:
                 "utterances": list(self._utterances),
                 "incomplete_events": list(self._incomplete_events),
                 "last_error": self._last_error,
+                "trial_recording": getattr(self, "_trial_recording", None),
             }
 
     def _reset_session_state(self) -> str:
@@ -313,6 +353,7 @@ class LiveSessionManager:
             self._closed_utterances = set()
             self._incomplete_events = []
             self._last_error = None
+            self._trial_recording = None
             self._consecutive_pose_errors = 0
             self._capture_open_event = threading.Event()
             self._capture_open_error = None
@@ -563,6 +604,17 @@ class LiveSessionManager:
             capture_thread.join(timeout=5.0)
         if pose_thread is not None and pose_thread.is_alive() and pose_thread is not threading.current_thread():
             pose_thread.join(timeout=5.0)
+
+        recording_dir = os.environ.get("PBL6_TRIAL_RECORDING_DIR")
+        if recording_dir and capture_thread is not None and capture_thread.name == "m2-capture-reader":
+            path = Path(recording_dir) / f"{self._session_id}.mkv"
+            try:
+                if capture_thread.is_alive() or self._last_error:
+                    raise ValueError("Camera capture did not finish cleanly.")
+                self._trial_recording = self._ring.record(path)
+            except (OSError, ValueError, cv2.error) as error:
+                path.unlink(missing_ok=True)
+                self._trial_recording = {"error": str(error)}
 
         # Mark any open movement incomplete (end_of_file), keeping already-queued completed segments.
         for ev in self._segmenter.finish():
@@ -1030,6 +1082,18 @@ class LiveSessionManager:
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
                 cap.set(cv2.CAP_PROP_FPS, LIVE_CAPTURE_FPS)
 
+            recorded_timestamps = None
+            if video_path:
+                timestamps_path = Path(video_path).with_suffix(".timestamps.json")
+                if timestamps_path.is_file():
+                    recorded_timestamps = json.loads(timestamps_path.read_text(encoding="utf-8"))
+                    if (
+                        not isinstance(recorded_timestamps, list) or not recorded_timestamps
+                        or any(not math.isfinite(ts) or ts < 0 for ts in recorded_timestamps)
+                        or any(a >= b for a, b in zip(recorded_timestamps, recorded_timestamps[1:]))
+                    ):
+                        raise ValueError("Invalid recorded frame timestamps.")
+
             video_fps = cap.get(cv2.CAP_PROP_FPS)
             if not np.isfinite(video_fps) or video_fps <= 0:
                 video_fps = 30.0
@@ -1045,6 +1109,8 @@ class LiveSessionManager:
                     ok, bgr = cap.read()
                     if not ok:
                         if video_path:
+                            if recorded_timestamps is not None and frame_idx != len(recorded_timestamps):
+                                raise ValueError("Recording ended before all timestamped frames were read.")
                             break
                         time.sleep(0.01)
                         continue
@@ -1057,7 +1123,11 @@ class LiveSessionManager:
                     if len(fps_window) >= 2 and fps_window[-1] > fps_window[0]:
                         self._capture_fps = (len(fps_window) - 1) / (fps_window[-1] - fps_window[0])
 
-                    if video_path:
+                    if recorded_timestamps is not None:
+                        if frame_idx >= len(recorded_timestamps):
+                            raise ValueError("Recording has more frames than timestamps.")
+                        ts = recorded_timestamps[frame_idx]
+                    elif video_path:
                         pos_msec = cap.get(cv2.CAP_PROP_POS_MSEC)
                         ts = (pos_msec / 1000.0) if (np.isfinite(pos_msec) and pos_msec >= 0) else (frame_idx / video_fps)
                         if ts <= last_ts:

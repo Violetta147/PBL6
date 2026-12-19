@@ -272,10 +272,102 @@ async def run_injection(
     return trace
 
 
+def compare_glosses(expected: list[str], actual: list[str]) -> dict[str, Any]:
+    # Each cell stores substitutions, deletions, and insertions for the best alignment.
+    previous = [(0, 0, i) for i in range(len(actual) + 1)]
+    for index, target in enumerate(expected, start=1):
+        current = [(0, index, 0)]
+        for column, prediction in enumerate(actual, start=1):
+            s, d, i = previous[column - 1]
+            diagonal = (s + (target != prediction), d, i)
+            s, d, i = previous[column]
+            deletion = (s, d + 1, i)
+            s, d, i = current[-1]
+            insertion = (s, d, i + 1)
+            current.append(min((diagonal, deletion, insertion), key=sum))
+        previous = current
+    substitutions, deletions, insertions = previous[-1]
+    return {
+        "glosses": actual,
+        "correct": len(expected) - substitutions - deletions,
+        "substitutions": substitutions,
+        "deletions": deletions,
+        "insertions": insertions,
+        "gloss_error_rate": (substitutions + deletions + insertions) / len(expected),
+    }
+
+
+def paired_report(pair: dict[str, Any], expected: list[str]) -> dict[str, Any]:
+    results = {}
+    for mode in ("live", "offline"):
+        state = pair[mode]
+        if state["running"] or state["draining"] or state["last_error"]:
+            raise ValueError(f"{mode} trial did not finish cleanly.")
+        results[mode] = compare_glosses(expected, [g["raw"]["top1_label"] for g in state["glosses"]])
+    return {
+        "reference": expected,
+        "recorded_frames": pair["live"]["trial_recording"]["frames"],
+        "live_frames_processed": pair["pose"]["counts"]["pose_replies"],
+        **results,
+        "live_minus_offline_error_pp": 100 * (
+            results["live"]["gloss_error_rate"] - results["offline"]["gloss_error_rate"]
+        ),
+    }
+
+
+async def replay_live_trial(
+    live_url: str, offline_url: str, timeout: float, local_video: Path | None = None
+) -> dict[str, Any]:
+    if live_url.rstrip("/") == offline_url.rstrip("/"):
+        raise ValueError("Use separate live and offline servers.")
+    async with httpx.AsyncClient(timeout=10) as client:
+        async def read(base: str, path: str) -> dict[str, Any]:
+            response = await client.get(base.rstrip("/") + path)
+            response.raise_for_status()
+            return response.json()
+
+        live = await read(live_url, "/api/state")
+        recording = live.get("trial_recording") or {}
+        if live["running"] or live["draining"] or not recording.get("video"):
+            raise ValueError("Finish a live trial with a complete camera recording first.")
+        pose = await read(live_url, "/api/metrics/pose")
+        if pose["session_id"] != live["session_id"]:
+            raise ValueError("Realtime metrics belong to a different signing trial.")
+        health_live = await read(live_url, "/api/health")
+        health_offline = await read(offline_url, "/api/health")
+        if health_offline["runtime"]["inference_mode"] != "local":
+            raise ValueError("Offline replay requires a server in local inference mode.")
+        if health_offline["running"] or health_offline["draining"]:
+            raise ValueError("Offline server is busy.")
+        if health_live["model"]["checkpoint_sha256"] != health_offline["model"]["checkpoint_sha256"]:
+            raise ValueError("Live and offline model checkpoints differ.")
+        current = await read(live_url, "/api/state")
+        if current["session_id"] != live["session_id"]:
+            raise ValueError("A new live trial started before the previous trial was collected.")
+
+    original_path = Path(recording["video"])
+    video = (local_video or original_path).resolve()
+    if video.name != original_path.name:
+        raise ValueError(f"Copy the video from this trial without renaming it: {original_path.name}")
+    timestamps_path = video.with_suffix(".timestamps.json")
+    if not video.is_file() or not timestamps_path.is_file():
+        raise ValueError("Copy the video and its .timestamps.json file into the same local directory.")
+    timestamps = json.loads(timestamps_path.read_text(encoding="utf-8"))
+    if not isinstance(timestamps, list) or len(timestamps) != recording["frames"]:
+        raise ValueError("The timestamp count does not match the realtime recording.")
+    trace = await run_injection(offline_url, video, False, timeout)
+    if trace["error"] or not any(e.get("type") == "session_stopped" for e in trace["events"]):
+        raise ValueError("Offline replay did not finish within the timeout.")
+    offline = trace["final_snapshot"]
+    if live["config"] != offline["config"]:
+        raise ValueError("Live and offline segmenter configurations differ.")
+    return {"live": live, "offline": offline, "pose": pose}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Inject local test video into M2.1 server")
     parser.add_argument("--base-url", default="http://127.0.0.1:8765")
-    parser.add_argument("--video", type=Path, help="Direct path to local .mp4/.avi test video")
+    parser.add_argument("--video", type=Path, help="Path to a local test video or a recording copied from the live server")
     parser.add_argument(
         "--demo-sequence",
         action="store_true",
@@ -285,7 +377,25 @@ def main() -> None:
     parser.add_argument("--no-realtime", dest="realtime", action="store_false")
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_TRACE)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--live-url", help="Compare the latest finished camera trial against offline replay")
+    source.add_argument("--paired-trace", type=Path, help="Score an existing paired trial without replaying it")
+    parser.add_argument("--expected", help="Reference glosses separated by |")
     args = parser.parse_args()
+
+    if args.live_url or args.paired_trace:
+        expected = [label.strip() for label in (args.expected or "").split("|")]
+        if not all(expected):
+            parser.error("Paired scoring requires nonempty reference glosses in --expected.")
+        if args.paired_trace:
+            pair = json.loads(args.paired_trace.read_text(encoding="utf-8"))
+        else:
+            pair = asyncio.run(replay_live_trial(args.live_url, args.base_url, args.timeout, args.video))
+        trace = paired_report(pair, expected)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(trace, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"Saved paired gloss report: {args.out.resolve()}")
+        return
 
     if args.video:
         target_video = Path(args.video).resolve()
