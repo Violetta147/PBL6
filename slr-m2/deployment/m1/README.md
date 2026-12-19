@@ -17,7 +17,9 @@ To check the model bundle after setup:
 "$m1_python" -m deployment.m1 preflight
 ```
 
-Change `Config.rest` in [segmenter.py](segmenter.py#L9) to adjust the default rest confirmation in seconds. It applies both at the start of a replay and after a movement. Existing replays retain their saved settings.
+Change `Config.rest` in [segmenter.py](segmenter.py) to adjust the default rest confirmation in seconds. It applies both at the start of a replay and after a movement. Existing replays retain their saved settings.
+
+On this tracking experiment branch, M1 can keep `READY` over one incomplete frame when one arm is visibly active and the other arm is missing. Both arms must be tracked again on the very next frame, with at most 200 ms between the complete frames around the dropout. The onset timer excludes that interval. It still needs 350 ms of active time with both arms tracked to enter `CAPTURING`. A second dropout during the same onset, both arms missing, or a late recovery resets the pending start. Tracking-loss handling for a segment already in `CAPTURING` is unchanged.
 
 ## Try replay with a local dataset clip
 
