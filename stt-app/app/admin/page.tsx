@@ -8,14 +8,14 @@ import s from './admin.module.css';
 import { Access, action, Operations, Gmail } from './Access';
 import type { User } from '../../src/server/admin';
 
-type Overview = {
-  device: string;
-  conversationStatsAvailable?: boolean;
+type ConversationStats = {
+  conversationStatsAvailable?: true;
   conversations: number;
   messages: number;
   sources: Record<MessageSource, number>;
   days: { date: string; messages: number; sign: number }[];
 };
+type Overview = { device: string } & (ConversationStats | { conversationStatsAvailable: false });
 type Detail = { conversation: Conversation; messages: Message[] };
 type Device = SlrSnapshot & { pose_fps?: number; turnCount?: number; vision_status?: 'online' | 'offline' | 'unknown' };
 type Sample = { time: number; camera: number; pose: number | undefined };
@@ -190,7 +190,8 @@ function Dashboard({ user }: { user: User }) {
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const visible = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const days = overview?.days.slice(-period) ?? [];
+  const stats = overview?.conversationStatsAvailable === false ? undefined : overview;
+  const days = stats?.days.slice(-period) ?? [];
   const peak = Math.max(1, ...days.map(day => day.messages));
   const peakFps = Math.max(1, ...samples.map(sample => Math.max(sample.camera, sample.pose ?? 0)));
   const health = monitoring ? (connection === 'online' ? 'Đã kết nối' : connection === 'offline' ? 'Mất kết nối' : 'Đang kiểm tra') : 'Đã tạm dừng';
@@ -311,13 +312,18 @@ function Dashboard({ user }: { user: User }) {
         </section>
       </div>}
       {(tab === 'events' || tab === 'accounts' || tab === 'audit') && <Operations key={tab} revision={revision} openGmail={openGmail} device={base} tab={tab} user={user} />}
-      {overview && tab === 'overview' && overview.conversationStatsAvailable !== false && <>
+      {overview?.conversationStatsAvailable === false && (tab === 'overview' || (manager && tab === 'history')) &&
+        <section className={s.panel} aria-labelledby="conversation-data-status">
+          <h2 id="conversation-data-status">{tab === 'overview' ? 'Thống kê hội thoại' : 'Hội thoại trên Pi'}</h2>
+          <p className={s.muted} role="status">Đang chờ Raspberry Pi đồng bộ dữ liệu hội thoại.</p>
+        </section>}
+      {stats && tab === 'overview' && <>
         <section aria-labelledby="stats-summary">
           <h2 className={s.statsHeading} id="stats-summary">Thống kê tin nhắn và hội thoại</h2>
           <div className={s.summaryMetrics}>
-            <Metric label="Hội thoại" value={count(overview.conversations)} note="Đã lưu trên máy" />
-            <Metric label="Tin nhắn" value={count(overview.messages)} note="Mọi nguồn nhập" />
-            <Metric label="Tin từ ký hiệu" value={count(overview.sources.sign)} note="Đã lưu vào lịch sử" />
+            <Metric label="Hội thoại" value={count(stats.conversations)} note="Đã lưu trên máy" />
+            <Metric label="Tin nhắn" value={count(stats.messages)} note="Mọi nguồn nhập" />
+            <Metric label="Tin từ ký hiệu" value={count(stats.sources.sign)} note="Đã lưu vào lịch sử" />
           </div>
         </section>
         <div className={s.overviewGrid}>
@@ -346,22 +352,17 @@ function Dashboard({ user }: { user: User }) {
           </section>
           <section className={s.panel}><h2>Nguồn nhập</h2>
             {Object.entries(sources).map(([key, label]) => {
-              const value = overview.sources[key as MessageSource] ?? 0;
+              const value = stats.sources[key as MessageSource] ?? 0;
               return <div key={key} className={s.source}>
                 <div><span>{label}</span><b>{count(value)}</b></div>
-                <progress aria-label={label} value={value} max={Math.max(1, overview.messages)} />
+                <progress aria-label={label} value={value} max={Math.max(1, stats.messages)} />
               </div>;
             })}
             <p className={s.muted}>Một tin nhắn có thể có nhiều nguồn.</p>
           </section>
         </div>
       </>}
-      {manager && overview && tab === 'history' && overview.conversationStatsAvailable === false &&
-        <section className={s.panel}>
-          <h2>Hội thoại trên Pi</h2>
-          <p className={s.muted}>Pi chưa gửi hội thoại đến Web Admin.</p>
-        </section>}
-      {manager && overview && tab === 'history' && overview.conversationStatsAvailable !== false && <section className={s.panel}>
+      {manager && stats && tab === 'history' && <section className={s.panel}>
         <div className={s.toolbar}>
           <input aria-label="Tìm tên hội thoại" placeholder="Tìm tên hội thoại…" value={query} onChange={event => {
             setQuery(event.target.value); setPage(1);

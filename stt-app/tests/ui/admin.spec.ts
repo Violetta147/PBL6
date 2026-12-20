@@ -243,3 +243,61 @@ test('roles, logout, audit, offline alert, recovery and persistent history', asy
   expect((await details()).users.some((person: {name:string; role:string}) =>
     person.name === viewer.name && person.role === 'admin')).toBeTruthy();
 });
+
+for (const role of ['admin', 'viewer'] as const) {
+  test(`${role} sees waiting for Pi data, then real conversation statistics`, async ({ page }) => {
+    const saved = await page.request.post('/api/conversations', {
+      headers, data: { text: 'Mẫu thống kê hội thoại', sources: ['sign'] },
+    });
+    expect(saved.status()).toBe(201);
+    const { conversation } = await saved.json();
+    const errors: Error[] = [];
+    page.on('pageerror', error => errors.push(error));
+    try {
+      if (role === 'viewer') {
+        const viewer = { name: 'stats-reader', password: 'TestReader1234!' };
+        expect((await page.request.post('/api/admin', {
+          headers, data: { action: 'add', role, ...viewer },
+        })).ok()).toBeTruthy();
+        expect((await page.request.post('/api/admin', {
+          headers, data: { action: 'login', ...viewer },
+        })).ok()).toBeTruthy();
+      }
+      const unavailable = (route: import('@playwright/test').Route) => route.fulfill({
+        json: { device: 'http://127.0.0.1:18876', conversationStatsAvailable: false },
+      });
+      await page.route('**/api/admin/overview', unavailable);
+      await page.route('**/api/state', route => route.fulfill({
+        json: { running: false, capture_fps: 0, vision_status: 'online' },
+      }));
+      await page.goto('/admin');
+      const device = page.getByRole('region', { name: 'Trạng thái thiết bị' });
+      const waiting = page.getByText('Đang chờ Raspberry Pi đồng bộ dữ liệu hội thoại.');
+      const stats = page.getByRole('region', { name: 'Thống kê tin nhắn và hội thoại' });
+      const chart = page.getByRole('img', { name: 'Biểu đồ tin nhắn đã lưu theo ngày' });
+      await expect(device.getByText('Đã kết nối', { exact: true }).first()).toBeVisible();
+      await expect(waiting).toBeVisible();
+      await expect(stats).toHaveCount(0);
+      await expect(chart).toHaveCount(0);
+      const history = page.getByRole('button', { name: 'Hội thoại', exact: true });
+      if (role === 'admin') {
+        await history.click();
+        await expect(waiting).toBeVisible();
+        await page.getByRole('button', { name: 'Tổng quan', exact: true }).click();
+      } else {
+        await expect(history).toHaveCount(0);
+      }
+
+      await page.unroute('**/api/admin/overview', unavailable);
+      await page.getByRole('button', { name: 'Làm mới' }).click();
+      await expect(waiting).toHaveCount(0);
+      await expect(stats).toBeVisible();
+      await expect(chart.locator('[title]').last()).toHaveAttribute('title', /[1-9]\d* từ ký hiệu/);
+      await expect(chart).toBeVisible();
+      expect(errors).toEqual([]);
+    } finally {
+      await page.request.post('/api/admin', { headers, data: { action: 'login', ...account } });
+      await page.request.delete('/api/conversations/' + conversation.id, { headers });
+    }
+  });
+}
