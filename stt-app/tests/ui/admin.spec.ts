@@ -15,17 +15,19 @@ test.beforeEach(async ({page}) => {
 
 test('admin manages stored conversations and reflects their counts', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
-  const title = 'Hội thoại quản trị ' + Date.now();
+  const title = 'Hội thoại từ app hội thoại ' + Date.now();
+  const saved = await page.request.post('/api/conversations', {
+    headers, data: { text: title, sources: ['keyboard'] },
+  });
+  expect(saved.status()).toBe(201);
   await page.goto('/admin');
   await expect(page.getByText('Tin nhắn theo ngày')).toBeVisible();
   await expect(page.locator('main').locator('..')).toHaveCSS('background-color', 'rgb(13, 25, 35)');
   await page.getByLabel('Khoảng ngày').selectOption('30');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   await page.getByLabel('Chuyển trang').selectOption('history');
-  await page.getByRole('button', { name: 'Tạo hội thoại' }).click();
-  await page.getByLabel('Tin nhắn đầu tiên').fill(title);
-  await page.getByRole('button', { name: 'Tạo', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Đã tạo hội thoại.');
+  await expect(page.getByRole('button', { name: 'Tạo hội thoại' })).toHaveCount(0);
+  await page.getByRole('button', { name: title, exact: true }).click();
   await page.getByLabel('Tên hội thoại', { exact: true }).fill('Tên chưa lưu');
   page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'Đóng' }).click();

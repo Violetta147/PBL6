@@ -2,16 +2,9 @@
 
 **Pi tự gửi số liệu về homelab, kể cả khi laptop tắt.** Trong bản thử, laptop vẫn xử lý hình ảnh. Khi laptop tắt, nhóm vẫn theo dõi được Pi nhưng chưa thể nhận dạng ký hiệu mới.
 
-## Theo dõi và cập nhật
+Xem [sơ đồ luồng dữ liệu Pi và homelab](../README.md#luồng-dữ-liệu-pi-và-homelab).
 
-```mermaid
-flowchart LR
-    P["Pi"] -->|"Chủ động gửi số liệu"| T["ThingsBoard trên homelab"]
-    P -->|"Trạng thái M2"| W["Web Admin trên homelab"]
-    T -->|"Báo có bản mới"| P
-    P -->|"Tải và kiểm tra bản mới"| P
-    T --> D["Bảng theo dõi"]
-```
+## Theo dõi và cập nhật
 
 - **Theo dõi.** Pi gửi trạng thái, số phiên, số ký hiệu, độ trễ và tốc độ xử lý. Không cần mở bảng. Video, câu dịch và âm thanh không gửi lên ThingsBoard.
 - **Mất mạng.** Pi tự kết nối lại và gửi bù các mẫu độ trễ còn lưu. Biểu đồ tốc độ có thể bị trống trong lúc mất kết nối.

@@ -15,7 +15,6 @@ app/*
 app/api/*
 !app/api/admin/
 !app/api/health/
-!app/api/conversations/
 **/.env*
 **/*.sqlite*
 **/*.pem
