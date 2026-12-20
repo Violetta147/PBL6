@@ -65,3 +65,6 @@ systemctl --user start pbl6-ui
 - [Triển khai Kiosk trên Pi](../../stt-app/DEPLOY_PI.md)
 - [Triển khai và kiểm tra máy chủ nhận dạng Pi/Vision](../../slr-m2/deployment/m2/PI4_M22_RUNBOOK.md)
 - [Triển khai Web Admin và vị trí bản sao lưu homelab](https://chatgpt.com/space/page_c3b8f28b670c8191ab642fc4f8866dad)
+- **Tài liệu vận hành nội bộ (chỉ lưu riêng trên Homelab, không chứa trong repo):** `~/pbl6-ops/van-hanh-noi-bo.md` (xem nhanh qua `ssh violetta-ts "cat ~/pbl6-ops/van-hanh-noi-bo.md"`).
+- **Sao lưu toàn bộ Homelab để chuyển sang máy dự phòng:** chạy `ssh violetta-ts "~/pbl6-ops/backup-server.sh"` để tạo file `~/pbl6-admin-backups/full-server-<timestamp>.tar.gz`.
+- **Bật loa I2S MAX98357A trên Pi (nếu chưa bật):** thêm `dtparam=i2s=on` và `dtoverlay=max98357a` vào `/boot/firmware/config.txt` rồi `sudo reboot` (sau đó kiểm tra bằng `aplay -l`).

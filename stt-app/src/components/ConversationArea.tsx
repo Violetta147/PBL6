@@ -42,7 +42,7 @@ export function ConversationArea({ messages, signing, className = '' }: Conversa
       ) : (
         <div className="mt-auto flex flex-col space-y-3">
           {messages.map((msg) => (
-            <MessageCard key={msg.id} message={msg} />
+            <MessageCard key={msg.id} message={msg} hideSpeakButton />
           ))}
           <div ref={bottomRef} aria-hidden="true" className="h-1" />
         </div>

@@ -27,6 +27,7 @@ import { SentenceSigningCard } from '../src/components/SentenceSigningCard';
 
 import { PairDialog } from '../src/components/PairDialog';
 import { useCompanion } from '../src/lib/companion';
+import { unlockAudio } from '../src/lib/slrTts';
 
 type KeyboardBridge = {
   onScreenKeyboardChange?: (listener: (visible: boolean) => void) => () => void;
@@ -89,6 +90,13 @@ export default function Home() {
   useEffect(() => {
     setHasMounted(true);
     setSlrSettings(loadSlrSettings());
+    const onGesture = () => unlockAudio();
+    window.addEventListener('pointerdown', onGesture, { once: true, passive: true });
+    window.addEventListener('keydown', onGesture, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
   }, []);
 
   const slrBaseUrl = useMemo(
