@@ -1,6 +1,8 @@
 # Khoa • Đấu dây Pi 4 Model B
 
-**Làm ngay bước 1 và 2. Để adapter servo rút điện.** Quân dùng [QUAN.md](QUAN.md) qua SSH. Tháo hẳn USB và dây UNO. Bộ này thử phần cứng độc lập, chưa tự bám người hay đọc trạng thái nhận dạng.
+**Pi đã bật PWM phần cứng ở GPIO12 và GPIO13** dùng [hướng dẫn tự căn với Vision](SMART_CAMERA.md). Hai chân đang là đầu ra, tuyệt đối không nối chúng với nhau.
+
+Các bước dưới đây dành cho bài thử GPIO bằng `pi_bench.py` khi các chân còn ở chế độ input. Để adapter servo rút điện. Quân dùng [QUAN.md](QUAN.md) qua SSH. Tháo hẳn USB và dây UNO.
 
 ```text
 Pi 4 (USB-C 5 V 3 A)
