@@ -23,7 +23,7 @@ test('admin manages stored conversations and reflects their counts', async ({ pa
   await page.goto('/admin');
   await expect(page.getByText('Tin nhắn theo ngày')).toBeVisible();
   await expect(page.locator('main').locator('..')).toHaveCSS('background-color', 'rgb(13, 25, 35)');
-  await page.getByLabel('Khoảng ngày').selectOption('30');
+  await page.getByLabel('Khoảng thời gian').selectOption('30');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   await page.getByLabel('Chuyển trang').selectOption('history');
   await expect(page.getByRole('button', { name: 'Tạo hội thoại' })).toHaveCount(0);
@@ -74,9 +74,9 @@ test('overview separates Pi reachability from Vision and puts the incident befor
   await expect(work).toContainText('Chưa phát hiện cảnh báo');
 
   state = 'unreachable';
-  await expect(work.getByRole('alert')).toContainText('Mất kết nối với máy nhận dạng');
+  await expect(work.getByRole('alert')).toContainText('Mất kết nối với Raspberry Pi');
   await expect(status).toContainText('Chưa xác định');
-  await work.getByRole('link', { name: 'Xem diễn biến' }).click();
+  await work.getByRole('link', { name: 'Xem lịch sử & cảnh báo' }).click();
   await expect(page.getByRole('heading', { name: 'Lịch sử & cảnh báo' })).toBeVisible();
 });
 
@@ -95,7 +95,7 @@ test('device view renders measured fields and stops polling on request', async (
   await expect(page.getByText('21', { exact: true })).toBeVisible();
   await expect(page.getByText('19', { exact: true })).toBeVisible();
   await page.getByText('Xem số liệu từng lần đo').click();
-  await expect(page.getByText(/Camera 21 FPS · Xử lý 19 FPS/)).toBeVisible();
+  await expect(page.getByText(/Camera FPS: 21 · FPS xử lý tư thế: 19/)).toBeVisible();
   await page.getByRole('button', { name: 'Tạm dừng hiển thị' }).click();
   await expect(page.getByText('Đã tạm dừng', { exact: true })).toBeVisible();
   const before = requests;

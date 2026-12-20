@@ -121,7 +121,7 @@ export function DailyTrendChart({
         datasets: [
           {
             type: 'bar',
-            label: 'Tin từ ký hiệu',
+            label: 'Tin nhắn từ ký hiệu',
             data: days.map(d => d.sign),
             backgroundColor: '#71d6c3',
             borderRadius: 4,
@@ -130,7 +130,7 @@ export function DailyTrendChart({
           },
           {
             type: 'bar',
-            label: 'Nguồn khác',
+            label: 'Nguồn tin nhắn khác',
             data: days.map(d => d.other),
             backgroundColor: '#48657a',
             borderRadius: 4,
@@ -139,7 +139,7 @@ export function DailyTrendChart({
           },
           {
             type: 'line',
-            label: 'Phiên hội thoại',
+            label: 'Hội thoại',
             data: days.map(d => d.conversations),
             borderColor: '#f1cf96',
             backgroundColor: '#f1cf96',
@@ -176,7 +176,7 @@ export function DailyTrendChart({
               title: items => {
                 const idx = items[0]?.dataIndex ?? 0;
                 const d = days[idx];
-                return d ? `${d.date.split('-').reverse().join('/')} · ${d.messages} tin` : '';
+                return d ? `${d.date.split('-').reverse().join('/')} · ${d.messages} tin nhắn` : '';
               },
             },
           },
@@ -280,7 +280,7 @@ export function TopicDonutChart({
               label: ctx => {
                 const item = nonEmpty[ctx.dataIndex];
                 return item
-                  ? ` ${item.conversations} phiên (${item.sharePct}%) · ${item.messages} tin`
+                  ? ` ${item.conversations} hội thoại (${item.sharePct}%) · ${item.messages} tin nhắn`
                   : '';
               },
             },
@@ -302,7 +302,7 @@ export function TopicDonutChart({
       <canvas ref={canvasRef} aria-label="Phân bố chủ đề giao tiếp" />
       <div className={s.donutCenter} aria-hidden="true">
         <strong>{(activeEntry ? activeEntry.conversations : total).toLocaleString('vi-VN')}</strong>
-        <span>{activeEntry ? activeEntry.label : 'phiên'}</span>
+        <span>{activeEntry ? activeEntry.label : 'hội thoại'}</span>
       </div>
     </div>
   );
@@ -357,7 +357,7 @@ export function DepthBarChart({
             callbacks: {
               label: ctx => {
                 const item = distribution[ctx.dataIndex];
-                return item ? ` ${item.count} phiên (${item.sharePct}%)` : '';
+                return item ? ` ${item.count} hội thoại (${item.sharePct}%)` : '';
               },
             },
           },
@@ -420,7 +420,7 @@ export function DeviceFpsChart({
             fill: true,
           },
           {
-            label: 'Xử lý tư thế FPS',
+            label: 'FPS xử lý tư thế',
             data: samples.map(sample => sample.pose ?? null),
             borderColor: '#7ab8f5',
             backgroundColor: 'rgba(122, 184, 245, 0.08)',

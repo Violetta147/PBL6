@@ -25,9 +25,9 @@ type Data = {
 
 const stamp = (time: number) => new Date(time).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
 const stateLabel: Record<string, string> = {
-  offline: 'Mất kết nối với máy nhận dạng',
+  offline: 'Mất kết nối với Raspberry Pi',
   vision_offline: 'Mất kết nối với Vision',
-  error: 'M2 báo lỗi',
+  error: 'Raspberry Pi báo lỗi',
   running: 'Đang nhận dạng',
   idle: 'Đang nghỉ',
 };
@@ -684,7 +684,7 @@ export function Operations({
                 </select>
               </label>
               <label>
-                Mức độ{' '}
+                Loại cảnh báo{' '}
                 <select
                   aria-label="Lọc loại cảnh báo"
                   value={alertSeverity}
@@ -693,15 +693,15 @@ export function Operations({
                     setAlertPage(1);
                   }}
                 >
-                  <option value="all">Tất cả lỗi</option>
-                  <option value="offline">Mất kết nối Pi</option>
-                  <option value="vision_offline">Mất kết nối Vision</option>
-                  <option value="error">M2 báo lỗi</option>
+                  <option value="all">Tất cả cảnh báo</option>
+                  <option value="offline">Mất kết nối với Raspberry Pi</option>
+                  <option value="vision_offline">Mất kết nối với Vision</option>
+                  <option value="error">Raspberry Pi báo lỗi</option>
                 </select>
               </label>
             </div>
             <div className={s.muted}>
-              {last ? 'Lần ghi cuối · ' + stamp(last.time) : 'Chưa có bản ghi trong khoảng đã chọn'}
+              {last ? 'Lần đo gần nhất · ' + stamp(last.time) : 'Chưa có lần đo trong khoảng thời gian đã chọn'}
             </div>
           </div>
 
@@ -734,10 +734,10 @@ export function Operations({
                 )}
                 <p>
                   {item.state === 'offline'
-                    ? 'Kiểm tra nguồn của Pi, mạng và dịch vụ nhận dạng.'
+                    ? 'Kiểm tra nguồn, dịch vụ và kết nối mạng của Raspberry Pi.'
                     : item.state === 'vision_offline'
-                      ? 'Kiểm tra máy tính chạy Vision và kết nối mạng với Pi.'
-                      : 'Kiểm tra lỗi trên máy nhận dạng.'}{' '}
+                      ? 'Kiểm tra Vision và kết nối mạng giữa Vision với Raspberry Pi.'
+                      : 'Kiểm tra lỗi trên Raspberry Pi.'}{' '}
                   Cảnh báo tự đóng khi trạng thái thay đổi.
                 </p>
               </div>
@@ -777,7 +777,7 @@ export function Operations({
 
           <section className={s.panel}>
             <div className={s.sectionHead}>
-              <h2>Lịch sử thiết bị</h2>
+              <h2>Lịch sử Raspberry Pi</h2>
               <span className={s.muted}>{device}</span>
             </div>
             <p className={s.muted}>
@@ -791,7 +791,7 @@ export function Operations({
                       <th>Ngày</th>
                       <th>Lần đo</th>
                       <th>Mất kết nối</th>
-                      <th>FPS camera</th>
+                      <th>Camera FPS</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -801,7 +801,7 @@ export function Operations({
                         <td>{row.total}</td>
                         <td>
                           <span className={row.offline ? s.loss : undefined}>{row.offline}</span>
-                          <meter aria-label="Tỷ lệ mẫu mất kết nối" max={row.total} value={row.offline} />
+                          <meter aria-label="Tỷ lệ lần đo mất kết nối" max={row.total} value={row.offline} />
                         </td>
                         <td>{row.fps ?? '—'}</td>
                       </tr>
@@ -816,15 +816,15 @@ export function Operations({
                   FPS là số khung hình trung bình mỗi giây khi camera hoạt động. Dấu — nghĩa là chưa có số đo.
                 </small>
                 <details>
-                  <summary>{readingsPager?.total ?? data.readings.length} bản ghi gần nhất</summary>
+                  <summary>{readingsPager?.total ?? data.readings.length} lần đo gần nhất</summary>
                   <div className={s.readings}>
                     {data.readings.map(row => (
                       <div key={row.time}>
                         <time>{stamp(row.time)}</time>
                         <strong>{stateLabel[row.state] ?? row.state}</strong>
-                        {row.camera !== null && <span>Camera {row.camera} FPS</span>}
-                        {row.pose !== null && <span>Tư thế {row.pose} FPS</span>}
-                        {row.queue !== null && <span>Chờ {row.queue}</span>}
+                        {row.camera !== null && <span>Camera FPS: {row.camera}</span>}
+                        {row.pose !== null && <span>FPS xử lý tư thế: {row.pose}</span>}
+                        {row.queue !== null && <span>Đoạn chờ: {row.queue}</span>}
                       </div>
                     ))}
                   </div>
@@ -907,7 +907,7 @@ export function Operations({
                 <h2 id="invite-title">Mời quản trị viên</h2>
                 {!data.mailReady && (
                   <p className={s.error}>
-                    Chưa bật gửi thư. Chủ homelab cần chạy configure-gmail.sh và kiểm tra tên miền Funnel.
+                    Chưa bật gửi thư. Chủ Homelab cần chạy configure-gmail.sh và kiểm tra tên miền Funnel.
                   </p>
                 )}
                 <label>
@@ -947,7 +947,7 @@ export function Operations({
                   Gmail người được mời
                   <input name="email" type="email" autoComplete="off" required />
                 </label>
-                <small>Link dùng một lần trong 24 giờ. Tài khoản được mời có đầy đủ quyền quản trị.</small>
+                <small>Liên kết dùng một lần trong 24 giờ. Tài khoản được mời có đầy đủ quyền quản trị.</small>
                 {inviteError && (
                   <p role="alert" className={s.error}>
                     {inviteError}
@@ -1031,7 +1031,7 @@ export function Operations({
                   resetDialog.current?.showModal();
                 }}
               >
-                Reset Web Admin
+                Đặt lại Web Admin
               </button>
               <dialog
                 ref={resetDialog}
@@ -1065,13 +1065,13 @@ export function Operations({
                     }
                   }}
                 >
-                  <h2 id="reset-database-title">Xóa dữ liệu Web Admin</h2>
+                  <h2 id="reset-database-title">Đặt lại Web Admin</h2>
                   <p>
-                    Tất cả tài khoản, hội thoại, lịch sử thiết bị, cảnh báo và nhật ký quản trị sẽ bị xóa. Sau đó bạn
+                    Tất cả tài khoản, hội thoại, lịch sử Raspberry Pi, cảnh báo và nhật ký quản trị sẽ bị xóa. Sau đó bạn
                     dùng mã khởi tạo để tạo lại quản trị viên.
                   </p>
                   <label>
-                    Mật khẩu admin hiện tại
+                    Mật khẩu hiện tại
                     <input name="password" type="password" autoComplete="current-password" required />
                   </label>
                   <label>
@@ -1097,7 +1097,7 @@ export function Operations({
                       Hủy
                     </button>
                     <button className={s.danger} disabled={busy}>
-                      {busy ? 'Đang xóa…' : 'Xóa và thiết lập lại'}
+                      {busy ? 'Đang xóa…' : 'Đặt lại Web Admin'}
                     </button>
                   </div>
                 </form>

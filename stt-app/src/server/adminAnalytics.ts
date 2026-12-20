@@ -598,10 +598,10 @@ export function computeOverviewAnalytics(
 
   // Depth distribution on currentItems
   const depthLabels: Array<{ bucket: DepthBucket; label: string }> = [
-    { bucket: '1', label: '1 tin' },
-    { bucket: '2-3', label: '2–3 tin' },
-    { bucket: '4-6', label: '4–6 tin' },
-    { bucket: '7+', label: '7+ tin' },
+    { bucket: '1', label: '1 tin nhắn' },
+    { bucket: '2-3', label: '2–3 tin nhắn' },
+    { bucket: '4-6', label: '4–6 tin nhắn' },
+    { bucket: '7+', label: '7+ tin nhắn' },
   ];
   const depthCounts = new Map<DepthBucket, number>(depthLabels.map(d => [d.bucket, 0]));
   for (const item of currentItems) {
@@ -633,7 +633,7 @@ export function computeOverviewAnalytics(
       id: 'no-data',
       tone: 'info',
       title: 'Chưa có dữ liệu hội thoại trong khung thời gian này',
-      detail: 'Mở rộng khoảng ngày hoặc chờ Raspberry Pi đồng bộ phiên hội thoại mới về homelab.',
+      detail: 'Mở rộng khoảng thời gian hoặc chờ Raspberry Pi đồng bộ hội thoại mới về Homelab.',
     });
   } else {
     if (topHourEntry) {
@@ -653,7 +653,7 @@ export function computeOverviewAnalytics(
         id: 'top-topic',
         tone: 'info',
         title: `Chủ đề nổi bật: ${topNamedTopic.label}`,
-        detail: `${topNamedTopic.conversations.toLocaleString('vi-VN')} phiên (${topNamedTopic.sharePct}% số hội thoại trong kỳ).`,
+        detail: `${topNamedTopic.conversations.toLocaleString('vi-VN')} hội thoại (${topNamedTopic.sharePct}% tổng hội thoại trong kỳ).`,
         action: { label: 'Xem hội thoại', filter: { topic: topNamedTopic.id } },
       });
     }
@@ -663,8 +663,8 @@ export function computeOverviewAnalytics(
       insights.push({
         id: 'emergency-alert',
         tone: 'warning',
-        title: `Có ${emergency.conversations.toLocaleString('vi-VN')} phiên thuộc Hỗ trợ khẩn cấp & y tế`,
-        detail: 'Kiểm tra nhanh nội dung để đánh giá nhu cầu hỗ trợ thực tế tại điểm đặt Kiosk.',
+        title: `Có ${emergency.conversations.toLocaleString('vi-VN')} hội thoại thuộc Hỗ trợ khẩn cấp & y tế`,
+        detail: 'Kiểm tra nhanh nội dung để đánh giá nhu cầu hỗ trợ thực tế tại điểm đặt Raspberry Pi.',
         action: { label: 'Mở danh sách', filter: { topic: 'emergency_health' } },
       });
     }
@@ -676,8 +676,8 @@ export function computeOverviewAnalytics(
         tone: 'info',
         title: `Ký hiệu chiếm ${signSharePct}% tổng tin nhắn`,
         detail: signDelta !== null
-          ? `${currentSignCount.toLocaleString('vi-VN')} tin từ ký hiệu (${signDelta >= 0 ? '+' : ''}${signDelta}% so với kỳ trước).`
-          : `${currentSignCount.toLocaleString('vi-VN')} tin từ ký hiệu trong kỳ.`,
+          ? `${currentSignCount.toLocaleString('vi-VN')} tin nhắn từ ký hiệu (${signDelta >= 0 ? '+' : ''}${signDelta}% so với kỳ trước).`
+          : `${currentSignCount.toLocaleString('vi-VN')} tin nhắn từ ký hiệu trong kỳ.`,
       });
     }
   }

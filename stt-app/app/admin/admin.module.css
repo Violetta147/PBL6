@@ -569,7 +569,8 @@
   animation: livePulse 2.4s ease-in-out infinite;
 }
 
-.healthList dd[data-state="offline"] {
+.healthList dd[data-state="offline"],
+.healthList dd[data-state="error"] {
   color: var(--warning-text);
 }
 

@@ -95,7 +95,7 @@ const sources: Record<MessageSource, string> = {
 
 const changeKinds: Record<SyncChangeKind, string> = {
   create: 'Tạo hội thoại',
-  message: 'Thêm câu',
+  message: 'Thêm tin nhắn',
   rename: 'Đổi tên',
   delete: 'Xóa hội thoại',
 };
@@ -617,13 +617,22 @@ function Dashboard({ user }: { user: User }) {
   const fallbackDays = stats?.days.slice(-numericPeriod) ?? [];
   const days = bi?.dailyTrend ?? fallbackDays.map(d => ({ ...d, conversations: 0, other: d.messages - d.sign }));
   const peakFps = Math.max(1, ...samples.map(sample => Math.max(sample.camera, sample.pose ?? 0)));
-  const health = monitoring
-    ? connection === 'online'
-      ? 'Đã kết nối'
+  const piState = !monitoring
+    ? 'unknown'
+    : connection === 'online'
+      ? device?.last_error
+        ? 'error'
+        : 'online'
+      : connection;
+  const health = !monitoring
+    ? 'Đã tạm dừng'
+    : connection === 'online'
+      ? device?.last_error
+        ? 'Báo lỗi'
+        : 'Đã kết nối'
       : connection === 'offline'
         ? 'Mất kết nối'
-        : 'Đang kiểm tra'
-    : 'Đã tạm dừng';
+        : 'Đang kiểm tra';
   const liveDevice = monitoring ? device : undefined;
   const isStale = Boolean(lastSeen && (connection !== 'online' || nowTick - lastSeen > 10000));
 
@@ -632,18 +641,18 @@ function Dashboard({ user }: { user: User }) {
     ? undefined
     : connection === 'offline'
       ? {
-          title: 'Mất kết nối với máy nhận dạng',
-          next: 'Kiểm tra Pi có bật, dịch vụ M2 đang chạy và mạng từ máy chủ quản trị đến Pi.',
+          title: 'Mất kết nối với Raspberry Pi',
+          next: 'Kiểm tra nguồn, dịch vụ và kết nối mạng từ Homelab đến Raspberry Pi.',
         }
       : vision === 'offline'
         ? {
             title: 'Mất kết nối với Vision',
-            next: 'Kiểm tra máy tính chạy Vision và kết nối mạng giữa máy đó với Pi.',
+            next: 'Kiểm tra Vision và kết nối mạng giữa Vision với Raspberry Pi.',
           }
         : device?.last_error
           ? {
-              title: 'Máy nhận dạng báo lỗi',
-              next: 'Mở mục Thiết bị để xem lỗi gần nhất của máy nhận dạng.',
+              title: 'Raspberry Pi báo lỗi',
+              next: 'Mở mục Thiết bị để xem lỗi gần nhất của Raspberry Pi.',
             }
           : undefined;
   const warning = Boolean(incident);
@@ -766,7 +775,7 @@ function Dashboard({ user }: { user: User }) {
                   {
                     overview: '',
                     history: 'Tìm kiếm, phân loại chủ đề, lọc chéo và xuất danh sách hội thoại',
-                    device: 'Số đo trực tiếp từ máy nhận dạng ký hiệu',
+                    device: 'Số đo trực tiếp từ Raspberry Pi',
                     events: 'Các lần mất kết nối và lỗi nhận dạng',
                     accounts: 'Quản lý tài khoản quản trị và lời mời',
                     audit: 'Các thay đổi về tài khoản và vận hành',
@@ -838,7 +847,7 @@ function Dashboard({ user }: { user: User }) {
           <div role="alert" className={s.error}>
             {incident.title}{' '}
             <button className={s.button} onClick={() => (location.hash = 'events')}>
-              Xem cảnh báo
+              Xem lịch sử & cảnh báo
             </button>
           </div>
         )}
@@ -849,18 +858,14 @@ function Dashboard({ user }: { user: User }) {
               <h2 id="device-summary">Trạng thái thiết bị</h2>
               <dl className={s.healthList}>
                 <div>
-                  <dt>
-                    Raspberry Pi <small>Dịch vụ M2</small>
-                  </dt>
-                  <dd data-state={monitoring ? connection : 'unknown'}>
+                  <dt>Raspberry Pi</dt>
+                  <dd data-state={piState}>
                     <span>{health}</span>
                     {lastSeen && <small>Phản hồi gần nhất · {timestamp(lastSeen)}</small>}
                   </dd>
                 </div>
                 <div>
-                  <dt>
-                    Vision <small>Xử lý hình ảnh</small>
-                  </dt>
+                  <dt>Vision</dt>
                   <dd data-state={vision ?? 'unknown'}>
                     {vision === 'online' ? 'Đã kết nối' : vision === 'offline' ? 'Mất kết nối' : 'Chưa xác định'}
                   </dd>
@@ -882,7 +887,7 @@ function Dashboard({ user }: { user: User }) {
                       </a>
                     )}
                     <a href="#events" className={s.textButton}>
-                      Xem diễn biến
+                      Xem lịch sử & cảnh báo
                     </a>
                   </div>
                 </>
@@ -915,7 +920,7 @@ function Dashboard({ user }: { user: User }) {
 
         {overview?.conversationStatsAvailable === false && (tab === 'overview' || tab === 'history') && (
           <section className={s.panel} aria-labelledby="conversation-data-status">
-            <h2 id="conversation-data-status">{tab === 'overview' ? 'Thống kê hội thoại' : 'Hội thoại trên Pi'}</h2>
+            <h2 id="conversation-data-status">{tab === 'overview' ? 'Thống kê hội thoại' : 'Hội thoại từ Raspberry Pi'}</h2>
             <p className={s.muted} role="status">
               Đang chờ Raspberry Pi đồng bộ dữ liệu hội thoại.
             </p>
@@ -927,9 +932,9 @@ function Dashboard({ user }: { user: User }) {
             <div className={s.biToolbar}>
               <div className={s.biControls}>
                 <label>
-                  Khoảng ngày{' '}
+                  Khoảng thời gian{' '}
                   <select
-                    aria-label="Khoảng ngày"
+                    aria-label="Khoảng thời gian"
                     value={biFrom || biTo ? 'custom' : period}
                     onChange={event => {
                       const val = event.target.value;
@@ -1009,7 +1014,7 @@ function Dashboard({ user }: { user: User }) {
                   return (
                     <article className={s.kpiCard}>
                       <div className={s.kpiTop}>
-                        <span>Phiên hội thoại</span>
+                        <span>Hội thoại</span>
                         <span className={s.deltaBadge} data-trend={delta.trend}>
                           {delta.text}
                         </span>
@@ -1018,7 +1023,7 @@ function Dashboard({ user }: { user: User }) {
                         <strong>{count(k?.value ?? stats.conversations)}</strong>
                         <small className={s.muted}>{bi?.range.label ?? 'Trong kỳ'}</small>
                       </div>
-                      <SparklineChart values={k?.sparkline ?? []} label="Xu hướng phiên hội thoại" />
+                      <SparklineChart values={k?.sparkline ?? []} label="Xu hướng hội thoại" />
                     </article>
                   );
                 })()}
@@ -1035,7 +1040,7 @@ function Dashboard({ user }: { user: User }) {
                       </div>
                       <div className={s.kpiValueRow}>
                         <strong>{count(k?.value ?? stats.messages)}</strong>
-                        <small className={s.muted}>Mọi nguồn nhập</small>
+                        <small className={s.muted}>Mọi nguồn tin nhắn</small>
                       </div>
                       <SparklineChart values={k?.sparkline ?? []} color="#7ab8f5" label="Xu hướng tin nhắn" />
                     </article>
@@ -1050,12 +1055,12 @@ function Dashboard({ user }: { user: User }) {
                       <div className={s.kpiTop}>
                         <span>Độ sâu TB</span>
                         <span className={s.deltaBadge} data-trend={trend}>
-                          {diff > 0 ? `+${diff}` : diff} tin/phiên
+                          {diff > 0 ? `+${diff}` : diff} tin nhắn / hội thoại
                         </span>
                       </div>
                       <div className={s.kpiValueRow}>
                         <strong>{k ? k.value.toLocaleString('vi-VN') : '0'}</strong>
-                        <small className={s.muted}>Tin / hội thoại</small>
+                        <small className={s.muted}>Tin nhắn / hội thoại</small>
                       </div>
                       <SparklineChart values={k?.sparkline ?? []} color="#b8a1f7" label="Xu hướng độ sâu" />
                     </article>
@@ -1067,16 +1072,16 @@ function Dashboard({ user }: { user: User }) {
                   return (
                     <article className={s.kpiCard}>
                       <div className={s.kpiTop}>
-                        <span>Tin từ ký hiệu</span>
+                        <span>Tin nhắn từ ký hiệu</span>
                         <span className={s.deltaBadge} data-trend={delta.trend}>
                           {delta.text}
                         </span>
                       </div>
                       <div className={s.kpiValueRow}>
                         <strong>{count(k?.value ?? stats.sources.sign)}</strong>
-                        <small className={s.muted}>{k ? `${k.sharePct}% tổng tin` : 'Đã lưu'}</small>
+                        <small className={s.muted}>{k ? `${k.sharePct}% tổng tin nhắn` : 'Đã lưu'}</small>
                       </div>
-                      <SparklineChart values={k?.sparkline ?? []} color="#f1cf96" label="Xu hướng ký hiệu" />
+                      <SparklineChart values={k?.sparkline ?? []} color="#f1cf96" label="Xu hướng tin nhắn từ ký hiệu" />
                     </article>
                   );
                 })()}
@@ -1094,10 +1099,10 @@ function Dashboard({ user }: { user: User }) {
                     <i /> Tin nhắn từ ký hiệu
                   </span>
                   <span>
-                    <i /> Nguồn khác
+                    <i /> Nguồn tin nhắn khác
                   </span>
                   <span>
-                    <i /> Phiên hội thoại
+                    <i /> Hội thoại
                   </span>
                 </div>
                 <div role="img" aria-label="Biểu đồ tin nhắn đã lưu theo ngày">
@@ -1109,7 +1114,7 @@ function Dashboard({ user }: { user: User }) {
                     {days.map(day => (
                       <span
                         key={day.date}
-                        title={day.date + ' · ' + day.messages + ' tin, ' + day.sign + ' từ ký hiệu'}
+                        title={day.date + ' · ' + day.messages + ' tin nhắn, ' + day.sign + ' từ ký hiệu'}
                       />
                     ))}
                   </div>
@@ -1123,7 +1128,7 @@ function Dashboard({ user }: { user: User }) {
                   <ul className={s.dayList}>
                     {days.map(day => (
                       <li key={day.date}>
-                        {day.date} · {day.messages} tin · {day.sign} từ ký hiệu
+                        {day.date} · {day.messages} tin nhắn · {day.sign} từ ký hiệu
                       </li>
                     ))}
                   </ul>
@@ -1181,7 +1186,7 @@ function Dashboard({ user }: { user: User }) {
                   <h2>Nhịp hoạt động 24 giờ</h2>
                   {bi?.peakHour && (
                     <span className={s.badge}>
-                      Cao điểm: {String(bi.peakHour.hour).padStart(2, '0')}h ({count(bi.peakHour.messages)} tin)
+                      Cao điểm: {String(bi.peakHour.hour).padStart(2, '0')}h ({count(bi.peakHour.messages)} tin nhắn)
                     </span>
                   )}
                 </div>
@@ -1208,7 +1213,7 @@ function Dashboard({ user }: { user: User }) {
               </section>
 
               <section className={s.panel}>
-                <h2>Nguồn nhập</h2>
+                <h2>Nguồn tin nhắn</h2>
                 {Object.entries(sources).map(([key, label]) => {
                   const value = (bi?.sources ?? stats.sources)[key as MessageSource] ?? 0;
                   const maxVal = Math.max(1, bi?.kpis.messages.value ?? stats.messages);
@@ -1337,14 +1342,14 @@ function Dashboard({ user }: { user: User }) {
                     ))}
                   </select>
                   <select
-                    aria-label="Lọc nguồn câu thay đổi"
+                    aria-label="Lọc nguồn tin nhắn"
                     value={changeSource}
                     onChange={e => {
                       setChangeSource(e.target.value as '' | MessageSource);
                       setChangesPage(1);
                     }}
                   >
-                    <option value="">Tất cả nguồn</option>
+                    <option value="">Tất cả nguồn tin nhắn</option>
                     {Object.entries(sources).map(([key, label]) => (
                       <option key={key} value={key}>
                         {label}
@@ -1394,14 +1399,14 @@ function Dashboard({ user }: { user: User }) {
                   </div>
                 )}
 
-                <div className={s.tableScroll} tabIndex={0} role="region" aria-label="Thay đổi hội thoại từ Pi">
+                <div className={s.tableScroll} tabIndex={0} role="region" aria-label="Thay đổi hội thoại từ Raspberry Pi">
                   <table>
                     <thead>
                       <tr>
                         <th scope="col">Giờ</th>
                         <th scope="col">Thao tác</th>
                         <th scope="col">Hội thoại</th>
-                        <th scope="col">Nguồn câu</th>
+                        <th scope="col">Nguồn tin nhắn</th>
                         <th scope="col">Chi tiết</th>
                       </tr>
                     </thead>
@@ -1499,14 +1504,14 @@ function Dashboard({ user }: { user: User }) {
                 ))}
               </select>
               <select
-                aria-label="Lọc nguồn"
+                aria-label="Lọc nguồn tin nhắn"
                 value={convSource}
                 onChange={e => {
                   setConvSource(e.target.value as '' | MessageSource);
                   setPage(1);
                 }}
               >
-                <option value="">Tất cả nguồn</option>
+                <option value="">Tất cả nguồn tin nhắn</option>
                 {Object.entries(sources).map(([key, label]) => (
                   <option key={key} value={key}>
                     {label}
@@ -1541,8 +1546,8 @@ function Dashboard({ user }: { user: User }) {
               >
                 <option value="updated_desc">Mới cập nhật</option>
                 <option value="updated_asc">Cũ nhất</option>
-                <option value="messages_desc">Nhiều tin nhất</option>
-                <option value="messages_asc">Ít tin nhất</option>
+                <option value="messages_desc">Nhiều tin nhắn nhất</option>
+                <option value="messages_asc">Ít tin nhắn nhất</option>
                 <option value="title_asc">Tên A–Z</option>
               </select>
               {hasHistoryFilters && (
@@ -1794,7 +1799,7 @@ function Dashboard({ user }: { user: User }) {
             <section className={s.panel}>
               <div className={s.sectionHead}>
                 <div>
-                  <h2>Máy nhận dạng M2</h2>
+                  <h2>Raspberry Pi</h2>
                   <p className={s.muted}>{base}</p>
                 </div>
                 <button
@@ -1808,7 +1813,7 @@ function Dashboard({ user }: { user: User }) {
                 </button>
               </div>
               <div className={s.toolbar}>
-                <p className={s.status} data-online={monitoring && connection === 'online'}>
+                <p className={s.status} data-online={piState === 'online'}>
                   {health}
                 </p>
                 {isStale && <span className={s.staleBadge}>Dữ liệu cũ</span>}
@@ -1818,7 +1823,7 @@ function Dashboard({ user }: { user: User }) {
                   </span>
                 )}
               </div>
-              <p className={s.muted}>Máy chủ vẫn ghi lịch sử khi bạn tạm dừng hiển thị hoặc đóng trang.</p>
+              <p className={s.muted}>Homelab vẫn ghi lịch sử khi bạn tạm dừng hiển thị hoặc đóng trang.</p>
               {liveDevice && (
                 <p>{formatUserFacingState(liveDevice.running, liveDevice.draining, liveDevice.segmenter_state)}</p>
               )}
@@ -1835,7 +1840,7 @@ function Dashboard({ user }: { user: User }) {
                 <Metric
                   label="Lượt ký đã chốt"
                   value={count(liveDevice?.turnCount ?? liveDevice?.utterances?.length)}
-                  note="Trong phiên hiện tại"
+                  note="Trong lượt đang chạy"
                 />
               </div>
             </section>
@@ -1845,44 +1850,44 @@ function Dashboard({ user }: { user: User }) {
                 <>
                   <div className={s.legend}>
                     <span>
-                      <i /> Camera
+                      <i /> Camera FPS
                     </span>
                     <span>
-                      <i /> Xử lý tư thế
+                      <i /> FPS xử lý tư thế
                     </span>
                   </div>
                   <DeviceFpsChart samples={samples} />
                   <p className={s.muted}>
-                    {samples.length} mẫu gần nhất trong lần mở trang này · Cao nhất {count(peakFps)} FPS
+                    {samples.length} lần đo gần nhất trong lần mở trang này · Cao nhất {count(peakFps)} FPS
                   </p>
                   <details>
                     <summary>Xem số liệu từng lần đo</summary>
                     <ul className={s.dayList}>
                       {samples.map(sample => (
                         <li key={sample.time}>
-                          {new Date(sample.time).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} · Camera{' '}
-                          {count(sample.camera)} FPS · Xử lý {count(sample.pose)} FPS
+                          {new Date(sample.time).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} · Camera FPS:{' '}
+                          {count(sample.camera)} · FPS xử lý tư thế: {count(sample.pose)}
                         </li>
                       ))}
                     </ul>
                   </details>
                 </>
               ) : (
-                <p className={s.muted}>Chưa có mẫu FPS. Khi Kiosk bắt đầu nhận dạng ký hiệu, tốc độ xử lý sẽ tự động hiển thị tại đây.</p>
+                <p className={s.muted}>Chưa có lần đo FPS. Khi Raspberry Pi bắt đầu nhận dạng ký hiệu, tốc độ sẽ tự động hiển thị tại đây.</p>
               )}
             </section>
             <section className={s.panel}>
               <div className={s.sectionHead}>
                 <div>
                   <h2>Chu kỳ đồng bộ hội thoại</h2>
-                  <p className={s.muted}>Điều khiển lịch gửi hội thoại từ Pi qua ThingsBoard.</p>
+                  <p className={s.muted}>Điều khiển lịch đồng bộ hội thoại từ Raspberry Pi qua ThingsBoard.</p>
                 </div>
                 {syncConfig && (
                   <span className={s.syncPill} data-status={syncConfig.status}>
                     {syncConfig.status === 'applied'
                       ? 'Đã áp dụng'
                       : syncConfig.status === 'pending'
-                        ? 'Chờ Pi áp dụng'
+                        ? 'Chờ Raspberry Pi áp dụng'
                         : syncConfig.status === 'unconfigured'
                           ? 'Chưa cấu hình ThingsBoard'
                           : 'Không kết nối được ThingsBoard'}
@@ -1891,13 +1896,13 @@ function Dashboard({ user }: { user: User }) {
               </div>
               <div className={s.metrics}>
                 <Metric
-                  label="Chu kỳ đang chạy trên Pi"
+                  label="Chu kỳ đang chạy trên Raspberry Pi"
                   value={
                     syncConfig?.appliedSec
                       ? syncIntervalOptions.find(o => o.value === syncConfig.appliedSec)?.label ?? `${syncConfig.appliedSec}s`
                       : '—'
                   }
-                  note={syncConfig?.appliedAt ? `Áp dụng lúc ${timestamp(syncConfig.appliedAt)}` : 'Chưa có phản hồi từ Pi'}
+                  note={syncConfig?.appliedAt ? `Áp dụng lúc ${timestamp(syncConfig.appliedAt)}` : 'Chưa có phản hồi từ Raspberry Pi'}
                 />
                 <Metric
                   label="Chu kỳ yêu cầu"
