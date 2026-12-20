@@ -100,8 +100,13 @@ export function useCompanion(onChange: (data: Snapshot) => void) {
       return true;
     } catch (e) {
       if (active.current !== key) return false;
-      if (e instanceof PairError) reset();
-      setProblem(e instanceof PairError ? e.message : action === 'send' ? 'Chưa gửi được. Hãy thử lại.' : 'Đang kết nối lại…');
+      if (e instanceof PairError) {
+        const wasPaired = paired;
+        reset();
+        if (wasPaired) setProblem(e.message);
+        return false;
+      }
+      setProblem(action === 'send' ? 'Chưa gửi được. Hãy thử lại.' : 'Đang kết nối lại…');
       return false;
     }
   }

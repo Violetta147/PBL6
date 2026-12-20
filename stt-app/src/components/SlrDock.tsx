@@ -96,15 +96,6 @@ export function SlrDock({
       </section>
       </div>
 
-      {modelInfo && (modelInfo.signingModel || modelInfo.otaVersion) && (
-        <div
-          data-testid="slr-dock-model"
-          className="rounded-lg border border-[#DCE3EA] bg-[#F5F7F9] px-2.5 py-1 text-center font-mono text-[12px] text-[#4F5D6B]"
-        >
-          Model: {modelInfo.signingModel ?? '—'}{modelInfo.otaVersion ? ` · OTA: ${modelInfo.otaVersion}` : ''}
-        </div>
-      )}
-
       {errorMessage && (
         <p
           role="alert"
