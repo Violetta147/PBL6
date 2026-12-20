@@ -67,3 +67,9 @@ PBL6_TRANSLATION_PORT=8770 bash deployment/m2/pi_start.sh <VISION_HOST_IP> --mod
 When updating a systemd installation, remove the old `--precision-profile` switch from the recognition service before restarting. The Pi needs ONNX Runtime and the existing 07b ONNX file. The service fails to start if either is missing.
 
 If ViT5 abstains or is unavailable, the kiosk uses the offline rules and labels the fallback. An omitted translation port also selects this fallback. Time and negation warnings appear below the translated text. Automatic speech follows the kiosk speaker setting after finalization. No signer confirmation is recorded.
+
+## C1 lexical correction
+
+For C1 INT8 split recognition, use the updated C1 release and kiosk app with the laptop worker above. Before a closed turn is saved, the kiosk sends the fused top three plus the entropy and two candidate margins from each existing C1 stream to the laptop's separate `/correct` endpoint. The frozen Variant B NumPy/SciPy bundle reranks only those three candidates. The translation and rule-based draft stages consume the resulting gloss IDs through their existing paths.
+
+Set `PBL6_C1_LEXICAL=0` when starting the laptop worker to bypass Variant B. Single-sign turns, turns without complete C1 summaries, and turns whose correction request fails retain the original glosses.

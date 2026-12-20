@@ -3,6 +3,7 @@ import argparse
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 from threading import Lock
 
@@ -127,6 +128,13 @@ class TranslationServer(ThreadingHTTPServer):
     def __init__(self, port, translator):
         self.translator = translator
         self.inference = Lock()
+        self.corrector = None
+        if os.environ.get("PBL6_C1_LEXICAL") != "0":
+            try:
+                from c1_lexical import C1Lexical
+                self.corrector = C1Lexical()
+            except (ImportError, OSError, ValueError, KeyError) as exc:
+                print(f"C1 lexical correction unavailable: {exc}", flush=True)
         super().__init__(("127.0.0.1", port), Handler)
 
 
@@ -158,12 +166,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "not_found"})
 
     def do_POST(self):
-        if self.path != "/draft":
+        if self.path not in ("/draft", "/correct"):
             return self.reply(404, {"error": "not_found"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"error": "expected_json"})
         length = self.headers.get("Content-Length", "")
-        if not length.isascii() or not length.isdecimal() or len(length) > 4 or not 0 < int(length) <= 2048:
+        limit = 65536 if self.path == "/correct" else 2048
+        if not length.isascii() or not length.isdecimal() or len(length) > 5 or not 0 < int(length) <= limit:
             return self.reply(400, {"error": "invalid_body_length"})
         try:
             payload = json.loads(self.rfile.read(int(length)))
@@ -172,6 +181,11 @@ class Handler(BaseHTTPRequestHandler):
         ids = payload.get("ids") if isinstance(payload, dict) else None
         if not validate_ids(ids):
             return self.reply(400, {"error": "invalid_gloss_ids"})
+        if self.path == "/correct":
+            corrector = self.server.corrector
+            if corrector is not None:
+                ids = corrector.correct(ids, payload.get("segments"))
+            return self.reply(200, {"ids": ids})
         if not self.server.inference.acquire(blocking=False):
             return self.reply(503, {"error": "translator_busy"})
         try:

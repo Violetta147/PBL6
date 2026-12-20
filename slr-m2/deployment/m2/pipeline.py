@@ -1183,6 +1183,8 @@ class LiveSessionManager:
                         "executor": pred.get("inference_executor", "local"),
                         "source_frames": pred.get("source_frames", len(item["frames"])),
                     }
+                    if "c1_lexical_v1" in pred:
+                        record["raw"]["c1_lexical_v1"] = pred["c1_lexical_v1"]
                     if "landmark_payload_bytes" in pred:
                         record["landmark_payload_bytes"] = pred["landmark_payload_bytes"]
                     with self._state_lock:
