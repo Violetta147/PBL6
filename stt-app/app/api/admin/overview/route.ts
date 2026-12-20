@@ -1,6 +1,7 @@
 import { requireUser } from '../../../../src/server/admin';
 import { monitoredDevice } from '../../../../src/server/deviceMonitor';
 import { readStorage } from '../../../../src/server/storage';
+import { readReceivedConversations } from '../../../../src/server/receivedConversations';
 import { errorResponse, jsonResponse } from '../../../../src/server/errors';
 import { MESSAGE_SOURCES } from '../../../../src/contracts';
 
@@ -25,10 +26,11 @@ export async function GET(request: Request) {
           ? state.vision_status : 'unknown',
       });
     }
-    if (process.env.PBL6_ADMIN_ONLY === '1') {
+    const data = process.env.PBL6_ADMIN_ONLY === '1' ? readReceivedConversations() : await readStorage();
+    if (!data) {
       return jsonResponse({ device: monitoredDevice(), conversationStatsAvailable: false });
     }
-    const { conversations, messages } = await readStorage();
+    const { conversations, messages } = data;
     const now = Date.now();
     const days = Array.from({ length: 30 }, (_, index) => ({
       date: day.format(now - (29 - index) * 86400000),

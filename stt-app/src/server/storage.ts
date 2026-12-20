@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { MESSAGE_SOURCES, type Conversation, type Message, type MessageSource, type SignGloss, type SignSentence } from '../contracts';
 import { AppError } from './errors';
 import { runtimePlatform } from './settings';
+import { acknowledgedSequences } from './conversation-sync-log.mjs';
 
 export type StorageData = {
   schemaVersion: 1;
@@ -156,10 +157,9 @@ async function recordChange(data: StorageData, change: Omit<PendingChange, 'sequ
   });
   // The app owns the conversation file. The worker owns the acknowledgement file.
   const receipt = JSON.parse(ack);
-  if (receipt.stream === outbox.stream && Number.isSafeInteger(receipt.sequence) && receipt.sequence <= outbox.sequence) {
-    const first = outbox.pending.findIndex(entry => entry.sequence > receipt.sequence);
-    outbox.pending = first < 0 ? [] : outbox.pending.slice(first);
-  }
+  const device = process.env.PBL6_CONVERSATION_SYNC_DEVICE ?? 'pi';
+  const acknowledged = acknowledgedSequences(receipt?.device === device ? receipt : null, outbox.stream);
+  outbox.pending = outbox.pending.filter(entry => !acknowledged.has(entry.sequence));
   if (change.kind === 'delete') outbox.pending = outbox.pending.filter(entry => entry.id !== change.id);
   queue(outbox, change);
 }

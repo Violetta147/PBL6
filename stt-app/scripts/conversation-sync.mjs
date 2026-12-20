@@ -1,6 +1,7 @@
 import { open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { acknowledgedSequences, syncLog } from '../src/server/conversation-sync-log.mjs';
 
 async function readReceipt(path) {
   return JSON.parse(await readFile(path, 'utf8').catch(error => {
@@ -9,10 +10,11 @@ async function readReceipt(path) {
   }));
 }
 
-export async function syncConversations({ directory, endpoint, token }) {
+export async function syncConversations({ directory, endpoint, token, device = 'pi' }) {
   const target = new URL(endpoint);
   if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || target.username || target.password ||
-      target.search || target.hash || target.pathname !== '/api/admin/conversation-sync' || !/^[a-f0-9]{64}$/.test(token)) {
+      target.search || target.hash || target.pathname !== '/api/admin/conversation-sync' || !/^[a-f0-9]{64}$/.test(token) ||
+      !/^[a-zA-Z0-9_-]{1,64}$/.test(device)) {
     throw new Error('Conversation sync requires a loopback endpoint and a shared token');
   }
 
@@ -29,7 +31,7 @@ export async function syncConversations({ directory, endpoint, token }) {
   try {
     const stat = await file.stat({ bigint: true });
     version = `${stat.ino}:${stat.mtimeNs}:${stat.size}`;
-    if (receipt.version === version) return 0;
+    if (receipt.device === device && Array.isArray(receipt.acknowledged) && receipt.version === version) return 0;
     snapshot = JSON.parse(await file.readFile('utf8'));
   } finally {
     await file.close();
@@ -37,8 +39,11 @@ export async function syncConversations({ directory, endpoint, token }) {
   if (!snapshot.sync) return 0;
 
   const { stream, pending } = snapshot.sync;
-  const last = receipt.stream === stream ? receipt.sequence : 0;
-  const batch = pending.filter(change => change.sequence > last).slice(0, 12);
+  const acknowledged = acknowledgedSequences(receipt.device === device ? receipt : null, stream);
+  const unconfirmed = pending.filter(change => !acknowledged.has(change.sequence));
+  const batch = unconfirmed.slice(0, 12);
+  const batchId = randomUUID();
+  const started = Date.now();
   const conversationIds = new Set(batch.map(change => change.id));
   const messageIds = new Set(batch.map(change => change.messageId));
   const conversations = new Map(snapshot.conversations.filter(item => conversationIds.has(item.id)).map(item => [item.id, item]));
@@ -51,44 +56,76 @@ export async function syncConversations({ directory, endpoint, token }) {
     const message = messages.get(messageId);
     if (!conversation || !message) throw new Error('Conversation queue and storage are inconsistent');
     const { text, createdAt, sources } = message;
-    return {
-      ...event, title: title ?? conversation.title, createdAt: conversation.createdAt,
-      message: { id: messageId, text, createdAt, sources },
-    };
+    const payload = { ...event, message: { id: messageId, text, createdAt, sources } };
+    return kind === 'create'
+      ? { ...payload, title, createdAt: conversation.createdAt }
+      : payload;
   });
-  const sequence = batch.at(-1)?.sequence ?? last;
+  let saved = 0;
+  let duplicates = 0;
+  let conflicts = 0;
   if (changes.length) {
-    const response = await fetch(target, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ stream, changes }),
-    });
-    if (!response.ok) throw new Error(`Conversation sync returned HTTP ${response.status}`);
-    const confirmation = await response.json();
-    if (confirmation.stream !== stream || !Number.isSafeInteger(confirmation.sequence) || confirmation.sequence < sequence) {
-      throw new Error('Conversation sync was not acknowledged');
+    let httpStatus;
+    try {
+      const response = await fetch(target, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ device, stream, batchId, changes }),
+      });
+      httpStatus = response.status;
+      if (!response.ok) throw new Error(`Conversation sync returned HTTP ${response.status}`);
+      const confirmation = await response.json();
+      const remaining = new Set(batch.map(change => change.sequence));
+      const statuses = ['saved', 'duplicate', 'conflict', 'missing_conversation', 'blocked'];
+      if (confirmation?.device !== device || confirmation.stream !== stream || confirmation.batchId !== batchId ||
+          !Array.isArray(confirmation.results) || confirmation.results.length !== remaining.size ||
+          !confirmation.results.every(item => item && remaining.delete(item.sequence) && statuses.includes(item.status))) {
+        throw new Error('Conversation sync returned an invalid receipt');
+      }
+      for (const { sequence, status } of confirmation.results) {
+        if (status === 'saved' || status === 'duplicate') acknowledged.add(sequence);
+        if (status === 'saved') saved++;
+        if (status === 'duplicate') duplicates++;
+        if (status === 'conflict') conflicts++;
+      }
+    } catch (error) {
+      const permanent = httpStatus >= 400 && httpStatus < 500;
+      syncLog('pi', permanent || (httpStatus >= 200 && httpStatus < 300) ? 'error' : 'warn', 'batch_unconfirmed', {
+        batchId, httpStatus, pending: unconfirmed.length, durationMs: Date.now() - started,
+      });
+      throw error;
     }
   }
 
   const temporary = `${receiptPath}.${randomUUID()}.tmp`;
+  const remaining = unconfirmed.length - saved - duplicates;
   try {
     await writeFile(temporary, JSON.stringify({
-      stream, sequence, version: pending.at(-1)?.sequence > sequence ? undefined : version,
+      device, stream, acknowledged: pending.filter(change => acknowledged.has(change.sequence)).map(change => change.sequence),
+      version: remaining ? undefined : version,
     }), { mode: 0o600, flag: 'wx' });
     await rename(temporary, receiptPath);
   } finally {
     await rm(temporary, { force: true });
   }
-  return changes.length;
+  if (changes.length) {
+    syncLog('pi', conflicts ? 'error' : remaining || duplicates ? 'warn' : 'info', 'batch_acknowledged', {
+      batchId, saved, duplicates, pending: remaining, conflicts, durationMs: Date.now() - started,
+    });
+  }
+  return saved + duplicates;
 }
 
-if (import.meta.main) {
+async function main() {
   try {
-    const { PBL6_STT_DATA_DIR, PBL6_CONVERSATION_SYNC_URL, PBL6_CONVERSATION_SYNC_TOKEN } = process.env;
-    await syncConversations({ directory: PBL6_STT_DATA_DIR, endpoint: PBL6_CONVERSATION_SYNC_URL, token: PBL6_CONVERSATION_SYNC_TOKEN });
+    const { PBL6_STT_DATA_DIR, PBL6_CONVERSATION_SYNC_URL, PBL6_CONVERSATION_SYNC_TOKEN, PBL6_CONVERSATION_SYNC_DEVICE } = process.env;
+    await syncConversations({ directory: PBL6_STT_DATA_DIR, endpoint: PBL6_CONVERSATION_SYNC_URL,
+      token: PBL6_CONVERSATION_SYNC_TOKEN, device: PBL6_CONVERSATION_SYNC_DEVICE });
   } catch (error) {
     // Log the failure without message bodies, credentials or request headers.
-    console.error('Conversation sync did not complete:', error.cause?.code ?? error.name);
+    syncLog('pi', 'error', 'sync_failed', { code: error.cause?.code ?? error.name });
     process.exitCode = 1;
   }
 }
+
+if (import.meta.main) void main();

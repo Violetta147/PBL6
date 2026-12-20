@@ -28,6 +28,8 @@ const timestamp = (value: string | number) => new Date(value).toLocaleString('vi
 });
 const count = (value?: number) => value?.toLocaleString('vi-VN') ?? '—';
 const pageSize = 12;
+const receivedOnly = process.env.NEXT_PUBLIC_ADMIN_ONLY === '1';
+const conversationsEndpoint = receivedOnly ? '/api/admin/conversation-sync' : '/api/conversations';
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: 'no-store', ...init });
@@ -121,7 +123,7 @@ function Dashboard({ user }: { user: User }) {
   const refresh = useCallback(async () => {
     const summary = await api<Overview>('/api/admin/overview');
     const conversations = manager && summary.conversationStatsAvailable !== false
-      ? await api<Conversation[]>('/api/conversations') : [];
+      ? await api<Conversation[]>(conversationsEndpoint) : [];
     setBase(summary.device);
     setOverview(summary);
     setRecords(conversations);
@@ -175,7 +177,8 @@ function Dashboard({ user }: { user: User }) {
   }
 
   async function open(id: string) {
-    const next = await api<Detail>('/api/conversations/' + encodeURIComponent(id));
+    const suffix = receivedOnly ? '?id=' : '/';
+    const next = await api<Detail>(conversationsEndpoint + suffix + encodeURIComponent(id));
     setDetail(next);
     setTitle(next.conversation.title);
   }
@@ -370,7 +373,10 @@ function Dashboard({ user }: { user: User }) {
           <button className={s.button} disabled={!filtered.length} onClick={exportCsv}>Xuất CSV</button>
         </div>
         {detail && <section className={s.form} aria-label="Chi tiết hội thoại">
-          <form className={s.toolbar} onSubmit={event => {
+          {receivedOnly ? <div className={s.toolbar}>
+            <h2>{detail.conversation.title}</h2>
+            <button className={s.button} onClick={() => setDetail(undefined)}>Đóng</button>
+          </div> : <form className={s.toolbar} onSubmit={event => {
             event.preventDefault();
             void run(async () => {
               await api('/api/conversations/' + encodeURIComponent(detail.conversation.id), json('PATCH', { title: title.trim() }));
@@ -384,11 +390,11 @@ function Dashboard({ user }: { user: User }) {
             <button className={s.button} type="button" disabled={busy} onClick={() => {
               if (canLeaveEditor()) setDetail(undefined);
             }}>Đóng</button>
-          </form>
+          </form>}
           <ol className={s.messages}>{detail.messages.map(message => <li key={message.id}>
             <p>{message.text}</p><small>{timestamp(message.createdAt)} · {message.sources.map(source => sources[source]).join(', ')}</small>
           </li>)}</ol>
-          <button className={s.danger} disabled={busy} onClick={() => {
+          {!receivedOnly && <button className={s.danger} disabled={busy} onClick={() => {
             if (!window.confirm('Xóa hội thoại này và toàn bộ tin nhắn bên trong?')) return;
             void run(async () => {
               await api('/api/conversations/' + encodeURIComponent(detail.conversation.id), { method: 'DELETE' });
@@ -396,7 +402,7 @@ function Dashboard({ user }: { user: User }) {
               await refresh();
               setNotice('Đã xóa hội thoại.');
             });
-          }}>Xóa hội thoại</button>
+          }}>Xóa hội thoại</button>}
         </section>}
         <div className={s.tableScroll}><table><thead><tr><th scope="col">Hội thoại</th><th scope="col">Cập nhật</th><th scope="col">Tin nhắn</th></tr></thead>
           <tbody>{visible.map(row => <tr key={row.id}>

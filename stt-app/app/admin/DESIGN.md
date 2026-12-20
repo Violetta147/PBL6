@@ -89,6 +89,12 @@ Mục **Hội thoại** dành cho quản trị viên xem và xuất các phiên 
 
 App hội thoại lưu dữ liệu và ghi việc cần gửi cùng lúc trên Pi. Worker chạy riêng theo lịch, lấy các việc chưa gửi rồi chuyển một lô nhỏ về homelab. Mốc thử ban đầu là 30 giây sau khi lượt trước kết thúc. Nếu gửi thất bại, việc đó vẫn nằm trong hàng chờ. Homelab dùng mã thay đổi để tránh ghi trùng khi nhận lại, rồi xác nhận sau khi lưu. Web Admin đọc dữ liệu đã nhận trên homelab.
 
+Đầu nhận thử nghiệm tại `/api/admin/conversation-sync` nhận tối đa 12 thao tác mỗi lô. SQLite lưu thay đổi và biên nhận trong cùng giao dịch. Pi chỉ đánh dấu các thao tác có trạng thái `saved` hoặc `duplicate` trong đúng biên nhận của lô vừa gửi. Một lô có thể lưu được một phần. Thao tác thất bại và các thao tác sau đó của cùng hội thoại vẫn chờ.
+
+Đầu nhận mặc định tắt khi chưa có token. Quyền chia sẻ theo từng phiên và lịch chạy định kỳ vẫn theo dõi ở #7 và #14. Nhật ký hai bên có mã lô, số mục lưu, trùng, còn chờ và thời gian xử lý. Terminal có màu, log dịch vụ dùng JSON và không ghi nội dung câu hay token.
+
+Kho nhận dùng tệp `received-conversations.sqlite` trong thư mục dữ liệu, tách khỏi database tài khoản và lịch sử thiết bị. Trên homelab, quản trị viên có thể đọc và xuất danh sách đã nhận. Việc đổi tên và xóa hội thoại đồng bộ xuất phát từ Pi.
+
 ### Thao tác và dữ liệu lưu
 
 | Nhãn thao tác | App hội thoại lưu trên Pi | Pi gửi về homelab |
