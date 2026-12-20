@@ -55,7 +55,7 @@ components:
 
 ## Overview
 
-Người vận hành cần kiểm tra máy nhận dạng có phản hồi, xem nhịp sử dụng và tìm hội thoại đã lưu. Người xem có Tổng quan, Thiết bị và Lịch sử & cảnh báo. Quản trị viên có thêm Hội thoại, Tài khoản và Nhật ký. Đường dẫn giữ tab hiện tại. Trên điện thoại, chọn trang từ danh sách cạnh biểu tượng P6. Bố cục ưu tiên màn hình laptop và vẫn dùng được ở 360 px.
+Người vận hành cần kiểm tra máy nhận dạng có phản hồi, xem nhịp sử dụng và tìm hội thoại đã lưu. Quản trị viên có Tổng quan, Thiết bị, Lịch sử & cảnh báo, Hội thoại, Tài khoản quản trị và Nhật ký. Trang Tài khoản quản trị hiển thị trạng thái và hỗ trợ mời quản trị viên qua email. Đường dẫn giữ tab hiện tại. Trên điện thoại, chọn trang từ danh sách cạnh biểu tượng P6. Bố cục ưu tiên màn hình laptop và vẫn dùng được ở 360 px.
 
 ## Colors
 
@@ -67,7 +67,7 @@ Dùng Segoe UI với phông hệ thống dự phòng. Chỉ số dùng chữ s�
 
 ## Layout & Spacing
 
-Ở màn rộng, giữ điều hướng bên trái. Đặt trạng thái Pi và Vision cạnh việc cần xử lý ở đầu trang Tổng quan. Đưa thống kê tin nhắn và hội thoại xuống dưới. Ở màn hẹp, chuyển điều hướng lên trên và xếp các khu vực thành một cột. Bảng có thể cuộn ngang.
+Ở màn rộng, giữ điều hướng bên trái. Đặt trạng thái Pi và Vision cạnh việc cần xử lý ở đầu trang Tổng quan. Đưa phân tích Business Intelligence (Bento KPI có sparkline và delta so với kỳ trước, xu hướng theo ngày, biểu đồ vành khuyên chủ đề giao tiếp, heatmap 24 giờ, phân bố độ sâu hội thoại, từ khóa nổi bật và nhận định tự động từ dữ liệu SQLite thực theo giờ `Asia/Ho_Chi_Minh`) xuống dưới. Ở màn hẹp, chuyển điều hướng lên trên và xếp các khu vực thành một cột. Bảng có thể cuộn ngang và hỗ trợ phân trang phía máy chủ; chi tiết hội thoại mở trong ngăn kéo trượt (slide-over drawer). Web Admin sử dụng duy nhất vai trò `admin`.
 
 ## Components
 

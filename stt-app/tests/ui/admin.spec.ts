@@ -127,19 +127,19 @@ test('generate and copy a password without submitting the account', async ({page
     writeText: async (value:string) => { document.body.dataset.copied = value; }
   }}));
   await page.goto('/admin');
-  await page.getByRole('button',{name:'Tài khoản',exact:true}).click();
+  await page.getByRole('button',{name:'Tài khoản quản trị',exact:true}).click();
   await page.reload();
-  await page.getByRole('button',{name:'Mời thành viên'}).click();
+  await page.getByRole('button',{name:'Mời quản trị viên'}).click();
   await page.getByLabel('Tên đăng nhập').fill(account.name);
   await expect(page.getByText(/Đây là tài khoản của bạn/)).toBeVisible();
   await expect(page.getByRole('button',{name:'Gửi lời mời'})).toBeDisabled();
-  await expect(page.getByLabel('Gmail thành viên')).toBeVisible();
+  await expect(page.getByLabel('Gmail người được mời')).toBeVisible();
   await expect(page.locator('form input[type=password]:visible')).toHaveCount(0);
   await page.getByRole('button',{name:'Hủy'}).click();
   await page.getByRole('button',{name:'Nhật ký',exact:true}).click();
-  await expect(page.getByText('Nhật ký · 100 thao tác gần nhất')).toBeVisible();
+  await expect(page.getByText(/Nhật ký · \d+ thao tác/)).toBeVisible();
   await page.goBack();
-  await expect(page.getByLabel('Tìm thành viên')).toBeVisible();
+  await expect(page.getByLabel('Tìm tài khoản')).toBeVisible();
   await page.goto('/admin#invite='+'a'.repeat(64));
   const field = page.getByLabel('Mật khẩu',{exact:true});
   const generate = page.getByRole('button',{name:'Tạo mật khẩu mạnh'});
@@ -158,16 +158,16 @@ test('mobile account list, recovery menu and navigation',async ({page})=>{
   await page.goto('/admin#accounts');
   for(const width of [360,390,1280]){
     await page.setViewportSize({width,height:800});
-    await expect(page.getByRole('heading',{name:/Thành viên ·/})).toBeVisible();
+    await expect(page.getByRole('heading',{name:/Tài khoản quản trị ·/})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if(width<500) expect(await page.locator('aside').evaluate(el=>el.getBoundingClientRect().height)).toBeLessThan(140);
   }
-  await page.getByLabel('Tìm thành viên').fill('does-not-exist');
-  await expect(page.getByText('Không tìm thấy thành viên phù hợp.')).toBeVisible();
-  await page.getByLabel('Tìm thành viên').clear();
-  await page.getByLabel('Lọc quyền').selectOption('viewer');
-  await expect(page.getByText('Không tìm thấy thành viên phù hợp.')).toBeVisible();
-  await page.getByLabel('Lọc quyền').selectOption('admin');
+  await page.getByLabel('Tìm tài khoản').fill('does-not-exist');
+  await expect(page.getByText('Không tìm thấy tài khoản phù hợp.')).toBeVisible();
+  await page.getByLabel('Tìm tài khoản').clear();
+  await expect(page.getByLabel('Lọc quyền')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Mời quản trị viên'})).toBeVisible();
+  await expect(page.getByText('Đang hoạt động',{exact:true})).toBeVisible();
   await page.locator('main').getByRole('button',{name:'Liên kết Gmail'}).click();
   await expect(page.getByLabel('Gmail của bạn')).toBeFocused();
   await page.keyboard.press('Escape');
@@ -185,12 +185,15 @@ test('mobile account list, recovery menu and navigation',async ({page})=>{
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
-test('roles, logout, audit, offline alert, recovery and persistent history', async ({ page, request }) => {
+test('Admin accounts, logout, audit, offline alert, recovery and persistent history', async ({ page, request }) => {
   const send = (data: object) => page.request.post('/api/admin', {headers,data});
   expect((await request.get('/api/admin/overview')).status()).toBe(401);
+  expect((await request.post('/api/admin', {headers,data:{action:'invite',name:'guest',email:'guest@gmail.com'}})).status()).toBe(401);
+  expect((await page.request.post('/api/admin', {headers:{origin:'https://other.example'},data:{action:'invite'}})).status()).toBe(403);
   expect((await send({action:'setup', ...account})).status()).toBe(409);
-  const viewer = {name:'reader',password:'ReadOnlyTest123!'};
-  expect((await send({action:'add',role:'viewer',...viewer})).ok()).toBeTruthy();
+  const member = {name:'member',password:'SeparateAdmin123!'};
+  expect((await send({action:'add',role:'viewer',...member})).status()).toBe(400);
+  expect((await send({action:'add',...member})).ok()).toBeTruthy();
   const device = 'http://127.0.0.1:18876';
   const details = async () => (await page.request.get('/api/admin?details=1&device=' + encodeURIComponent(device))).json();
   expect((await send({action:'sample',device,state:'idle'})).status()).toBe(400);
@@ -226,26 +229,15 @@ test('roles, logout, audit, offline alert, recovery and persistent history', asy
   await page.getByRole('button',{name:'Đăng xuất'}).click();
   await expect(page.getByLabel('Tên đăng nhập')).toBeVisible();
   expect((await page.request.get('/api/admin/overview')).status()).toBe(401);
-  await page.getByLabel('Tên đăng nhập').fill(viewer.name);
-  await page.getByLabel('Mật khẩu').fill(viewer.password);
+  await page.getByLabel('Tên đăng nhập').fill(member.name);
+  await page.getByLabel('Mật khẩu').fill(member.password);
   await page.getByRole('button',{name:'Đăng nhập'}).click();
   await expect(page.getByText('Tin nhắn theo ngày')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Tài khoản',exact:true})).toHaveCount(0);
-  expect((await send({action:'role',name:viewer.name,role:'admin'})).status()).toBe(403);
-  expect((await page.request.delete('/api/conversations/unknown',{headers})).status()).toBe(403);
-  expect((await details()).audit).toEqual([]);
-  expect((await details()).readings.length).toBeGreaterThanOrEqual(2);
-  expect((await request.post('/api/admin', {headers,data:{action:'login',...account}})).ok()).toBeTruthy();
-  const change = await request.post('/api/admin', {headers,data:{action:'role',name:viewer.name,role:'admin'}});
-  expect(change.ok()).toBeTruthy();
-  expect((await page.request.get('/api/admin/overview')).status()).toBe(401);
-  expect((await send({action:'login',...viewer})).ok()).toBeTruthy();
-  expect((await details()).users.some((person: {name:string; role:string}) =>
-    person.name === viewer.name && person.role === 'admin')).toBeTruthy();
+  await expect(page.getByRole('button',{name:'Tài khoản quản trị',exact:true})).toBeVisible();
+  expect((await send({action:'role',name:member.name,role:'viewer'})).status()).toBe(400);
 });
 
-for (const role of ['admin', 'viewer'] as const) {
-  test(`${role} sees waiting for Pi data, then real conversation statistics`, async ({ page }) => {
+  test('Admin sees waiting for Pi data, then real conversation statistics', async ({ page }) => {
     const saved = await page.request.post('/api/conversations', {
       headers, data: { text: 'Mẫu thống kê hội thoại', sources: ['sign'] },
     });
@@ -254,15 +246,6 @@ for (const role of ['admin', 'viewer'] as const) {
     const errors: Error[] = [];
     page.on('pageerror', error => errors.push(error));
     try {
-      if (role === 'viewer') {
-        const viewer = { name: 'stats-reader', password: 'TestReader1234!' };
-        expect((await page.request.post('/api/admin', {
-          headers, data: { action: 'add', role, ...viewer },
-        })).ok()).toBeTruthy();
-        expect((await page.request.post('/api/admin', {
-          headers, data: { action: 'login', ...viewer },
-        })).ok()).toBeTruthy();
-      }
       const unavailable = (route: import('@playwright/test').Route) => route.fulfill({
         json: { device: 'http://127.0.0.1:18876', conversationStatsAvailable: false },
       });
@@ -280,13 +263,9 @@ for (const role of ['admin', 'viewer'] as const) {
       await expect(stats).toHaveCount(0);
       await expect(chart).toHaveCount(0);
       const history = page.getByRole('button', { name: 'Hội thoại', exact: true });
-      if (role === 'admin') {
-        await history.click();
-        await expect(waiting).toBeVisible();
-        await page.getByRole('button', { name: 'Tổng quan', exact: true }).click();
-      } else {
-        await expect(history).toHaveCount(0);
-      }
+      await history.click();
+      await expect(waiting).toBeVisible();
+      await page.getByRole('button', { name: 'Tổng quan', exact: true }).click();
 
       await page.unroute('**/api/admin/overview', unavailable);
       await page.getByRole('button', { name: 'Làm mới' }).click();
@@ -300,4 +279,57 @@ for (const role of ['admin', 'viewer'] as const) {
       await page.request.delete('/api/conversations/' + conversation.id, { headers });
     }
   });
-}
+
+  test('BI command center cross-filters, drills down to paginated conversations, opens slide-over drawer, and has zero console/404 errors', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    const notFoundUrls: string[] = [];
+    page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    page.on('pageerror', err => pageErrors.push(err.message));
+    page.on('response', res => { if (res.status() === 404) notFoundUrls.push(res.url()); });
+
+    const c1 = await (await page.request.post('/api/conversations', {
+      headers, data: { text: 'Cho tôi hỏi đường ra bến xe buýt', sources: ['sign'] },
+    })).json();
+    const c2 = await (await page.request.post('/api/conversations', {
+      headers, data: { text: 'Cho một ly cà phê ít đá tính tiền', sources: ['keyboard'] },
+    })).json();
+
+    try {
+      await page.route('**/api/state', route => route.fulfill({
+        json: { running: false, draining: false, capture_fps: 0, vision_status: 'online', last_error: null },
+      }));
+      await page.goto('/admin');
+      await expect(page.getByRole('heading', { name: 'Chủ đề giao tiếp' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Nhịp hoạt động 24 giờ' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Độ sâu hội thoại' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Từ khóa & ý định nổi bật' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Nhận định tự động' })).toBeVisible();
+
+      // Cross-filter by topic and drill down to Conversations
+      await page.getByRole('button', { name: /Hỏi đường & di chuyển/ }).click();
+      await page.getByRole('button', { name: 'Mở danh sách hội thoại chủ đề này' }).click();
+      await expect(page).toHaveURL(/#history$/);
+      await expect(page.getByRole('button', { name: 'Cho tôi hỏi đường ra bến xe buýt', exact: true })).toBeVisible();
+
+      // Open slide-over drawer
+      await page.getByRole('button', { name: 'Cho tôi hỏi đường ra bến xe buýt', exact: true }).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await expect(page.getByRole('dialog').getByRole('heading', { name: 'Cho tôi hỏi đường ra bến xe buýt' })).toBeVisible();
+      await page.getByRole('dialog').getByRole('button', { name: 'Đóng' }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+
+      // Responsive check at 360px
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.getByLabel('Chuyển trang').selectOption('overview');
+      await expect(page.getByRole('heading', { name: 'Chủ đề giao tiếp' })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(notFoundUrls).toEqual([]);
+    } finally {
+      await page.request.delete('/api/conversations/' + c1.conversation.id, { headers });
+      await page.request.delete('/api/conversations/' + c2.conversation.id, { headers });
+    }
+  });

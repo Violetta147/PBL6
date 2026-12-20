@@ -4,11 +4,16 @@ import { createServer, request } from 'node:http';
 import { once } from 'node:events';
 import { teamServer } from '../src/server/teamGateway.mjs';
 
-test('team entry limits routes, mutations, origins and session cookies', async t => {
+test('Funnel forwards Admin operations with the HTTPS authority and keeps private endpoints blocked', async t => {
   const host = 'example.tail123.ts.net';
-  const upstream = createServer((req,res) => {
-    assert.equal(req.headers['x-pbl6-team'],'1');
-    res.setHeader('Set-Cookie','pbl6_admin=' + 'a'.repeat(64) + '; Path=/');
+  const token = 'a'.repeat(64);
+  const seen = [];
+  const cookie = '__Host-pbl6_admin=' + token + '; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800';
+  const upstream = createServer(async (req,res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    seen.push({ url:req.url, headers:req.headers, body:body ? JSON.parse(body) : null });
+    res.setHeader('Set-Cookie',cookie);
     res.end('{}');
   });
   upstream.listen(0,'127.0.0.1');
@@ -17,11 +22,12 @@ test('team entry limits routes, mutations, origins and session cookies', async t
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(() => { server.close(); upstream.close(); });
-  function send(path, action, origin = 'https://' + host) {
-    const body = action ? JSON.stringify({ action }) : '';
+  function send(path, data, origin = 'https://' + host) {
+    const body = data ? JSON.stringify(data) : '';
     return new Promise((resolve,reject) => {
-      const req = request({host:'127.0.0.1', port:server.address().port,path,method:action ? 'POST' : 'GET',
-        headers:{host,origin,'content-type':'application/json','content-length':Buffer.byteLength(body)}}, res => {
+      const req = request({host:'127.0.0.1', port:server.address().port,path,method:data ? 'POST' : 'GET',
+        headers:{host,origin,'content-type':'application/json','content-length':Buffer.byteLength(body),
+          cookie:'pbl6_admin=' + 'b'.repeat(64) + '; __Host-pbl6_admin=' + token}}, res => {
         res.resume();
         resolve(res);
       });
@@ -31,12 +37,22 @@ test('team entry limits routes, mutations, origins and session cookies', async t
   }
   for (const path of ['/api/conversations','/api/settings','/api/health','/live'])
     assert.equal((await send(path)).statusCode,404);
-  for (const action of ['setup','add','role','ack','invite','cancelInvite','email'])
-    assert.equal((await send('/api/admin',action)).statusCode,403);
-  for (const action of ['activate','startChange','resendChange','finishChange','reset','forgot'])
-    assert.equal((await send('/api/admin',action)).statusCode,200);
-  assert.equal((await send('/api/admin','login','https://other.example')).statusCode,403);
-  const response = await send('/api/admin','login');
+  assert.equal((await send('/api/admin/conversation-sync',{action:'sync'})).statusCode,403);
+  assert.equal((await send('/api/admin',{action:'login'},'https://other.example')).statusCode,403);
+  assert.equal((await send('/favicon.ico')).statusCode,200);
+  assert.equal(seen.at(-1).headers.cookie,undefined);
+  assert.equal((await send('/api/admin/conversation-sync?id=123')).statusCode,200);
+  assert.equal(seen.at(-1).url,'/api/admin/conversation-sync?id=123');
+  assert.equal((await send('/api/admin/conversation-sync?paginated=1&page=2&q=bus&topic=navigation')).statusCode,200);
+  assert.equal(seen.at(-1).url,'/api/admin/conversation-sync?paginated=1&page=2&q=bus&topic=navigation');
+  const reset = {action:'resetDatabase',confirmation:'RESET',code:'fixture',password:'fixture-password'};
+  const response = await send('/api/admin',reset);
   assert.equal(response.statusCode,200);
-  assert.match(response.headers['set-cookie'][0],/^__Host-pbl6_team=.+; Secure; HttpOnly; SameSite=Strict;/);
+  assert.equal(response.headers['set-cookie'][0],cookie);
+  assert.deepEqual(seen.at(-1).body,reset);
+  assert.equal(seen.at(-1).headers.host,host);
+  assert.equal(seen.at(-1).headers.origin,'https://' + host);
+  assert.equal(seen.at(-1).headers.cookie,'__Host-pbl6_admin=' + token);
+  assert.equal(seen.at(-1).headers['x-pbl6-funnel'],'1');
+  assert.equal(seen.at(-1).headers['x-pbl6-team'],undefined);
 });

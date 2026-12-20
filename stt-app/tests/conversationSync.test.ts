@@ -120,16 +120,23 @@ test('lost response after commit returns duplicate acknowledgement on retry', as
   assert.equal(stored?.conversations[0].messageCount, 1);
   assert.deepEqual(stored?.messages.map(item => item.text), [a.message.text]);
   try {
-    await credentials('test-admin', 'local-test-password', 'setup', 'admin');
+    await credentials('test-admin', 'local-test-password', 'setup');
     const headers = { host: '127.0.0.1:3310', cookie: sessionCookie('test-admin').split(';')[0] };
     const response = await overview(new Request('http://127.0.0.1:3310/api/admin/overview', { headers }));
     assert.equal(response.status, 200);
     const counts = await response.json();
     assert.equal(counts.messages, 1);
     assert.equal(counts.conversations, 1);
+    assert.equal(counts.bi.kpis.conversations.value, 1);
+    assert.equal(counts.bi.kpis.messages.value, 1);
     const path = 'http://127.0.0.1:3310/api/admin/conversation-sync';
     const list = await received(new Request(path, { headers }));
     const [record] = await list.json();
+    const paged = await received(new Request(`${path}?paginated=1&q=${encodeURIComponent('thư viện')}`, { headers }));
+    assert.equal(paged.status, 200);
+    const pagedBody = await paged.json();
+    assert.equal(pagedBody.total, 1);
+    assert.equal(pagedBody.items[0].topic, 'study_admin');
     const detail = await received(new Request(`${path}?id=${record.id}`, { headers }));
     assert.equal(detail.status, 200);
     assert.deepEqual((await detail.json()).messages.map((item: { text: string }) => item.text), [a.message.text]);
