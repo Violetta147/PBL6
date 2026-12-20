@@ -115,6 +115,27 @@ test('admin container accepts only the configured Tailscale host and matching or
     }
   }
 });
+
+test('Funnel accepts only its configured HTTPS origin in Admin mode', t => {
+  const variables = ['PBL6_FUNNEL_HOST', 'PBL6_ADMIN_ONLY'] as const;
+  const previous = variables.map(name => process.env[name]);
+  t.after(() => variables.forEach((name, index) => {
+    if (previous[index] === undefined) delete process.env[name];
+    else process.env[name] = previous[index];
+  }));
+  const host = 'example.tail123.ts.net';
+  process.env.PBL6_FUNNEL_HOST = host;
+  process.env.PBL6_ADMIN_ONLY = '1';
+  const incoming = (authority: string, origin: string) => new Request('http://admin:3100/api/admin', {
+    method: 'POST', headers: { host: authority, origin, 'x-pbl6-funnel': '1' },
+  });
+  requireLocalOrigin(incoming(host, 'https://' + host), true);
+  assert.throws(() => requireLocalOrigin(incoming(host, 'http://' + host), true), { code: 'origin_denied' });
+  assert.throws(() => requireLocalOrigin(incoming('different.tail123.ts.net', 'https://different.tail123.ts.net'), true),
+    { code: 'local_only' });
+  delete process.env.PBL6_ADMIN_ONLY;
+  assert.throws(() => requireLocalOrigin(incoming(host, 'https://' + host), true), { code: 'local_only' });
+});
 test('companion read guard allows private LAN / .local hosts but rejects public/invalid hosts and origin mismatch', () => {
   for (const host of ['192.168.1.50:3100', '10.0.0.12:3100', '172.16.5.2:3100', 'raspberrypi.local:3100']) {
     requireCompanionReadOrigin(new Request(`http://${host}/api/conversations`, { headers: { Host: host } }));

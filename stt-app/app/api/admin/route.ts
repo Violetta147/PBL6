@@ -1,6 +1,6 @@
 import { audit, configured, credentials, current, database, requireUser, sessionCookie, token } from '../../../src/server/admin';
 import { AppError, errorResponse, jsonResponse } from '../../../src/server/errors';
-import { boundedBody, requireLocalOrigin } from '../../../src/server/http';
+import { boundedBody, isFunnelRequest, requireLocalOrigin } from '../../../src/server/http';
 import { createHash } from 'node:crypto';
 import { clearConversationsWith } from '../../../src/server/storage';
 import { resendChange, activate, finishChange, invite, mailReady, requestReset, resetPassword, startChange } from '../../../src/server/passwordReset';
@@ -8,7 +8,8 @@ import { resendChange, activate, finishChange, invite, mailReady, requestReset, 
 export const runtime = 'nodejs';
 
 function canResetDatabase(request: Request) {
-  return process.env.PBL6_ADMIN_ONLY === '1' && /^127\.0\.0\.1:\d+$/.test(request.headers.get('host') ?? '');
+  return isFunnelRequest(request) ||
+    (process.env.PBL6_ADMIN_ONLY === '1' && /^127\.0\.0\.1:\d+$/.test(request.headers.get('host') ?? ''));
 }
 
 function requireSetupCode(value: unknown) {
@@ -21,12 +22,11 @@ function requireSetupCode(value: unknown) {
 export function GET(request: Request) {
   try {
     requireLocalOrigin(request);
-    const team = request.headers.get('x-pbl6-team') === '1';
     const account = current(request);
-    const user = account && { ...account, role: team ? 'viewer' : account.role,
+    const user = account && { ...account,
       hasEmail: Boolean(database().prepare('SELECT 1 FROM recovery WHERE name=?').get(account.name)) };
     const url = new URL(request.url);
-    if (!url.searchParams.has('details')) return jsonResponse({ setup: !team && !configured(), user, needsCode: !team && process.env.PBL6_ADMIN_ONLY === '1' });
+    if (!url.searchParams.has('details')) return jsonResponse({ setup: !configured(), user, needsCode: process.env.PBL6_ADMIN_ONLY === '1' });
     requireUser(request);
     const db = database();
     const device = url.searchParams.get('device') ?? '';
@@ -37,15 +37,104 @@ export function GET(request: Request) {
     const start = (Math.floor((Date.now()+offset)/day)-days+1)*day-offset;
     const view = url.searchParams.get('details');
     const events = view === 'events' || view === '1';
-    const accounts = user?.role === 'admin' && (view === 'accounts' || view === '1');
+    const accounts = view === 'accounts' || view === '1';
+    const auditView = view === 'audit' || view === '1';
+
+    const clampPage = (raw: string | null, totalPages: number) => {
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 1 ? Math.min(totalPages, Math.floor(n)) : 1;
+    };
+    const rawPageSize = Number(url.searchParams.get('pageSize'));
+    const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 5 ? Math.min(100, Math.floor(rawPageSize)) : 15;
+
+    let auditRows: unknown[] = [];
+    let auditPagination = { page: 1, pageSize, total: 0, totalPages: 1 };
+    if (auditView) {
+      if (!url.searchParams.has('auditPage') && !url.searchParams.has('q') && !url.searchParams.has('sort')) {
+        auditRows = db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 100').all();
+        const total = Number((db.prepare('SELECT COUNT(*) AS n FROM audit').get() as { n: number })?.n ?? 0);
+        auditPagination = { page: 1, pageSize: 100, total, totalPages: Math.max(1, Math.ceil(total / 100)) };
+      } else {
+        const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+        const whereSql = q ? 'WHERE lower(actor) LIKE ? OR lower(event) LIKE ? OR lower(target) LIKE ?' : '';
+        const params = q ? [`%${q}%`, `%${q}%`, `%${q}%`] : [];
+        const total = Number((db.prepare(`SELECT COUNT(*) AS n FROM audit ${whereSql}`).get(...params) as { n: number })?.n ?? 0);
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        const page = clampPage(url.searchParams.get('auditPage'), totalPages);
+        const order = url.searchParams.get('sort') === 'time_asc' ? 'ASC' : 'DESC';
+        auditRows = db.prepare(`SELECT * FROM audit ${whereSql} ORDER BY id ${order} LIMIT ? OFFSET ?`)
+          .all(...params, pageSize, (page - 1) * pageSize);
+        auditPagination = { page, pageSize, total, totalPages };
+      }
+    }
+
+    let alertRows: unknown[] = [];
+    let readingRows: unknown[] = [];
+    let alertsPagination = { page: 1, pageSize, total: 0, totalPages: 1 };
+    let readingsPagination = { page: 1, pageSize, total: 0, totalPages: 1 };
+    let openAlertCount = 0;
+    let resolvedAlertCount = 0;
+
+    if (events) {
+      const counts = db.prepare(`
+        SELECT
+          SUM(CASE WHEN resolved IS NULL THEN 1 ELSE 0 END) AS openCount,
+          SUM(CASE WHEN resolved IS NOT NULL AND resolved>=? THEN 1 ELSE 0 END) AS resolvedCount
+        FROM alerts WHERE device=? AND (resolved IS NULL OR resolved>=?)
+      `).get(start, device, start) as { openCount: number | null; resolvedCount: number | null } | undefined;
+      openAlertCount = Number(counts?.openCount ?? 0);
+      resolvedAlertCount = Number(counts?.resolvedCount ?? 0);
+
+      const alertStatus = url.searchParams.get('alertStatus') ?? 'all';
+      const alertSeverity = url.searchParams.get('alertSeverity') ?? 'all';
+      const clauses = ['device=?', '(resolved IS NULL OR resolved>=?)'];
+      const alertParams: (string | number)[] = [device, start];
+      if (alertStatus === 'open') clauses.push('resolved IS NULL');
+      else if (alertStatus === 'resolved') clauses.push('resolved IS NOT NULL');
+      if (['offline', 'vision_offline', 'error'].includes(alertSeverity)) {
+        clauses.push('state=?');
+        alertParams.push(alertSeverity);
+      }
+      const alertWhere = clauses.join(' AND ');
+      const totalAlerts = Number((db.prepare(`SELECT COUNT(*) AS n FROM alerts WHERE ${alertWhere}`).get(...alertParams) as { n: number })?.n ?? 0);
+
+      if (!url.searchParams.has('alertPage') && alertStatus === 'all' && alertSeverity === 'all') {
+        alertRows = db.prepare(`SELECT * FROM alerts WHERE ${alertWhere} ORDER BY id DESC LIMIT 100`).all(...alertParams);
+        alertsPagination = { page: 1, pageSize: 100, total: totalAlerts, totalPages: Math.max(1, Math.ceil(totalAlerts / 100)) };
+      } else {
+        const totalPages = Math.max(1, Math.ceil(totalAlerts / pageSize));
+        const page = clampPage(url.searchParams.get('alertPage'), totalPages);
+        alertRows = db.prepare(`SELECT * FROM alerts WHERE ${alertWhere} ORDER BY id DESC LIMIT ? OFFSET ?`)
+          .all(...alertParams, pageSize, (page - 1) * pageSize);
+        alertsPagination = { page, pageSize, total: totalAlerts, totalPages };
+      }
+
+      const totalReadings = Number((db.prepare('SELECT COUNT(*) AS n FROM readings WHERE device=? AND time>=?').get(device, start) as { n: number })?.n ?? 0);
+      if (!url.searchParams.has('readingPage')) {
+        readingRows = db.prepare('SELECT * FROM readings WHERE device=? AND time>=? ORDER BY id DESC LIMIT 100').all(device, start);
+        readingsPagination = { page: 1, pageSize: 100, total: totalReadings, totalPages: Math.max(1, Math.ceil(totalReadings / 100)) };
+      } else {
+        const totalPages = Math.max(1, Math.ceil(totalReadings / pageSize));
+        const page = clampPage(url.searchParams.get('readingPage'), totalPages);
+        readingRows = db.prepare('SELECT * FROM readings WHERE device=? AND time>=? ORDER BY id DESC LIMIT ? OFFSET ?')
+          .all(device, start, pageSize, (page - 1) * pageSize);
+        readingsPagination = { page, pageSize, total: totalReadings, totalPages };
+      }
+    }
+
     return jsonResponse({
-      users: accounts ? db.prepare('SELECT name,role,email FROM users LEFT JOIN recovery USING(name) ORDER BY name').all() : [],
+      users: accounts ? db.prepare("SELECT name,email FROM users LEFT JOIN recovery USING(name) WHERE role='admin' ORDER BY name").all() : [],
       mailReady: mailReady(),
       canResetDatabase: accounts && canResetDatabase(request),
       invites: accounts ? db.prepare('SELECT name,email,expires FROM invites ORDER BY expires DESC').all() : [],
-      audit: user?.role === 'admin' && (view === 'audit' || view === '1') ? db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 100').all() : [],
-      alerts: events ? db.prepare('SELECT * FROM alerts WHERE device=? AND (resolved IS NULL OR resolved>=?) ORDER BY id DESC LIMIT 100').all(device,start) : [],
-      readings: events ? db.prepare('SELECT * FROM readings WHERE device=? AND time>=? ORDER BY id DESC LIMIT 100').all(device,start) : [],
+      audit: auditRows,
+      auditPagination,
+      alerts: alertRows,
+      alertsPagination,
+      openAlertCount,
+      resolvedAlertCount,
+      readings: readingRows,
+      readingsPagination,
       daily: events ? db.prepare(`SELECT date(time/1000,'unixepoch','+7 hours') AS day, count(*) AS total,
         sum(state='offline') AS offline, round(avg(CASE WHEN state='running' THEN camera END),1) AS fps
         FROM readings WHERE device=? AND time>=? GROUP BY day ORDER BY day DESC`).all(device,start) : [],
@@ -58,16 +147,12 @@ export async function POST(request: Request) {
     requireLocalOrigin(request,true);
     const body = JSON.parse(new TextDecoder().decode(await boundedBody(request,4096)));
     const action = body.action;
-    const team = request.headers.get('x-pbl6-team') === '1';
-    if (team && !['login','logout','forgot','reset','activate','startChange','resendChange','finishChange'].includes(action))
-      throw new AppError('role', 'Cổng nhóm chỉ cho phép xem.', 403);
     const name = typeof body.name === 'string' ? body.name.trim().toLowerCase() : '';
     const db = database();
-    if (['invite','startChange','resendChange'].includes(action) && !mailReady()) throw new AppError('mail','Chưa bật gửi thư.',503);
+    if (['startChange','resendChange'].includes(action) && !mailReady()) throw new AppError('mail','Chưa bật gửi thư.',503);
     if (action === 'activate') return jsonResponse({name:await activate(body.code,body.password)});
     if (action === 'resendChange' || action === 'startChange' || action === 'finishChange') {
       const self=requireUser(request);
-      if (team && self.role!=='viewer') throw new AppError('role','Cần dùng đường quản trị riêng.',403);
       if (action==='startChange') await startChange(self.name,body.email,body.password);
       else if(action==='resendChange') await resendChange(self.name,body.email);
       else finishChange(self.name,body.code);
@@ -75,29 +160,29 @@ export async function POST(request: Request) {
     }
     if (action === 'forgot') {
       if (!mailReady()) throw new AppError('mail','Homelab chưa cấu hình gửi Gmail.',503);
-      if (/^[a-z0-9._-]{3,40}$/.test(name)) void requestReset(name,team).catch(() => {});
+      if (/^[a-z0-9._-]{3,40}$/.test(name)) void requestReset(name,undefined,isFunnelRequest(request)).catch(() => {});
       return jsonResponse({ok:true});
     }
     if (action === 'reset') {
-      await resetPassword(body.code,body.password,team);
+      await resetPassword(body.code,body.password);
       return jsonResponse({ok:true});
     }
     if (action === 'setup' || action === 'login') {
       if (action === 'setup') requireSetupCode(body.code);
-      await credentials(name, body.password, action, 'admin', team);
+      await credentials(name, body.password, action);
       const response = jsonResponse({ ok: true });
-      response.headers.set('Set-Cookie', sessionCookie(name));
+      response.headers.set('Set-Cookie', sessionCookie(name, request));
       audit(name, action === 'setup' ? 'Tạo quản trị viên đầu tiên' : 'Đăng nhập');
       return response;
     }
-    const user = requireUser(request, action !== 'logout');
+    const user = requireUser(request);
     if (action === 'resetDatabase') {
       if (!canResetDatabase(request)) throw new AppError('local_only', 'Mở Web Admin qua đường quản trị riêng.', 403);
       if (body.confirmation !== 'RESET') throw new AppError('confirmation', 'Nhập RESET để xác nhận.');
       requireSetupCode(body.code);
-      await credentials(user.name, body.password, 'login', 'admin');
+      await credentials(user.name, body.password, 'login');
       await clearConversationsWith(() => {
-        requireUser(request, true);
+        requireUser(request);
         db.exec('BEGIN IMMEDIATE');
         try {
           db.exec(`
@@ -110,6 +195,7 @@ export async function POST(request: Request) {
             DELETE FROM alerts;
             DELETE FROM audit;
           `);
+          audit(user.name, 'Đặt lại Web Admin');
           db.exec('COMMIT');
         } catch (error) {
           db.exec('ROLLBACK');
@@ -117,17 +203,18 @@ export async function POST(request: Request) {
         }
       });
       const response = jsonResponse({ ok: true });
-      response.headers.set('Set-Cookie', sessionCookie());
+      response.headers.set('Set-Cookie', sessionCookie(undefined, request));
       return response;
     }
     if (action === 'logout') {
       db.prepare('DELETE FROM sessions WHERE token=?').run(token(request));
       audit(user.name,'Đăng xuất');
       const response = jsonResponse({ ok: true });
-      response.headers.set('Set-Cookie', sessionCookie());
+      response.headers.set('Set-Cookie', sessionCookie(undefined, request));
       return response;
     }
     if (action === 'invite') {
+      if (!mailReady()) throw new AppError('mail','Chưa bật gửi thư.',503);
       await invite(user.name,name,body.email);
     } else if (action === 'cancelInvite') {
       db.prepare('DELETE FROM invites WHERE name=?').run(name);
@@ -136,18 +223,11 @@ export async function POST(request: Request) {
       if (!Number.isSafeInteger(body.id) || !db.prepare('UPDATE alerts SET acknowledged=? WHERE id=? AND acknowledged IS NULL').run(user.name,body.id).changes)
         throw new AppError('alert','Cảnh báo đã thay đổi. Hãy làm mới.');
       audit(user.name,'Xác nhận cảnh báo',String(body.id));
-    } else if (action === 'add' || action === 'role') {
-      if (!['admin','viewer'].includes(body.role)) throw new AppError('role','Quyền không hợp lệ.');
-      if (action === 'add' && process.env.PBL6_ADMIN_ONLY === '1') throw new AppError('invite','Hãy gửi lời mời.',403);
-      if (action === 'add') await credentials(name,body.password,'add',body.role);
-      else {
-        if (name === user.name || !db.prepare('UPDATE users SET role=? WHERE name=?').run(body.role,name).changes)
-          throw new AppError('role','Chỉ được đổi quyền tài khoản khác đang tồn tại.');
-        db.prepare('DELETE FROM sessions WHERE name=?').run(name);
-        db.prepare('UPDATE recovery SET digest=NULL WHERE name=?').run(name);
-        db.prepare('DELETE FROM email_checks WHERE name=?').run(name);
-      }
-      audit(user.name,action === 'add' ? 'Thêm tài khoản' : 'Đổi quyền',name + ' · ' + body.role);
+    } else if (action === 'add') {
+      if (process.env.PBL6_ADMIN_ONLY === '1') throw new AppError('invite','Hãy gửi lời mời.',403);
+      if (body.role !== undefined && body.role !== 'admin') throw new AppError('role','Quyền không hợp lệ.');
+      await credentials(name,body.password,'add');
+      audit(user.name,'Thêm tài khoản',name);
     } else throw new AppError('action','Thao tác không hợp lệ.');
     return jsonResponse({ ok: true });
   } catch (e) { return errorResponse(e); }

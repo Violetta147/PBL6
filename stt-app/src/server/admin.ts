@@ -5,9 +5,9 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { storageDirectory } from './storage';
 import { AppError } from './errors';
-import { requireLocalOrigin } from './http';
+import { isFunnelRequest, requireLocalOrigin } from './http';
 
-export type User = { name: string; role: 'admin' | 'viewer'; hasEmail?: boolean };
+export type User = { name: string; hasEmail?: boolean };
 const derive = promisify(scrypt);
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 let connection: DatabaseSync | undefined;
@@ -20,6 +20,7 @@ export function database() {
   db.exec(`
     PRAGMA busy_timeout=5000;
     PRAGMA journal_mode=WAL;
+    PRAGMA secure_delete=ON;
     CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, role TEXT, salt TEXT, secret BLOB);
     CREATE TABLE IF NOT EXISTS recovery(name TEXT PRIMARY KEY, email TEXT NOT NULL, digest TEXT UNIQUE, sent INTEGER);
     CREATE TABLE IF NOT EXISTS invites(name TEXT PRIMARY KEY,email TEXT,digest TEXT UNIQUE,expires INTEGER);
@@ -30,6 +31,24 @@ export function database() {
     CREATE INDEX IF NOT EXISTS device_time ON readings(device,time);
     CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, device TEXT, state TEXT, time INTEGER, resolved INTEGER, acknowledged TEXT);
   `);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (db.prepare('PRAGMA user_version').get()?.user_version === 0) {
+      db.exec(`
+        DELETE FROM sessions WHERE name IN (SELECT name FROM users WHERE role='viewer');
+        DELETE FROM recovery WHERE name IN (SELECT name FROM users WHERE role='viewer');
+        DELETE FROM email_checks WHERE name IN (SELECT name FROM users WHERE role='viewer');
+        DELETE FROM invites;
+        DELETE FROM users WHERE role='viewer';
+        PRAGMA user_version=1;
+      `);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    db.close();
+    throw error;
+  }
   connection = db;
   return db;
 }
@@ -38,30 +57,47 @@ export function audit(actor: string, event: string, target = '') {
   database().prepare('INSERT INTO audit(time,actor,event,target) VALUES(?,?,?,?)').run(Date.now(), actor, event, target);
 }
 
+export function adminLog(level: 'info' | 'warn' | 'error', event: string, fields: Record<string, unknown> = {}) {
+  const output = { timestamp: new Date().toISOString(), component: 'web-admin', level, event, ...fields };
+  const stream = level === 'info' ? process.stdout : process.stderr;
+  stream.write(JSON.stringify(output) + '\n');
+}
+
+function secureSession(request: Request) {
+  return isFunnelRequest(request) || new URL(request.url).protocol === 'https:';
+}
+
+function sessionValue(request: Request) {
+  const pattern = secureSession(request)
+    ? /(?:^|;\s*)__Host-pbl6_admin=([a-f0-9]{64})(?:;|$)/
+    : /(?:^|;\s*)pbl6_admin=([a-f0-9]{64})(?:;|$)/;
+  return request.headers.get('cookie')?.match(pattern)?.[1];
+}
+
 export function token(request: Request) {
-  return hash(request.headers.get('cookie')?.match(/(?:^|;\s*)pbl6_admin=([a-f0-9]{64})(?:;|$)/)?.[1] ?? '');
+  return hash(sessionValue(request) ?? '');
 }
 
 export function current(request: Request) {
-  if (!request.headers.get('cookie')?.includes('pbl6_admin=')) return undefined;
-  return database().prepare('SELECT u.name,u.role FROM users u JOIN sessions s ON s.name=u.name WHERE s.token=? AND s.expires>?')
-    .get(token(request), Date.now()) as User | undefined;
+  const session = sessionValue(request);
+  if (!session) return undefined;
+  return database().prepare("SELECT u.name FROM users u JOIN sessions s ON s.name=u.name WHERE u.role='admin' AND s.token=? AND s.expires>?")
+    .get(hash(session), Date.now()) as User | undefined;
 }
 
-export function requireUser(request: Request, adminOnly = false) {
+export function requireUser(request: Request) {
   requireLocalOrigin(request, request.method !== 'GET');
   const user = current(request);
   if (!user) throw new AppError('login', 'Vui lòng đăng nhập lại.', 401);
-  if (adminOnly && user.role !== 'admin') throw new AppError('role', 'Cần quyền quản trị viên.', 403);
   return user;
 }
 
 export function configured() {
   if (!existsSync(join(storageDirectory(), 'admin.sqlite'))) return false;
-  return Boolean(database().prepare('SELECT 1 FROM users LIMIT 1').get());
+  return Boolean(database().prepare("SELECT 1 FROM users WHERE role='admin' LIMIT 1").get());
 }
 
-export async function credentials(name: string, password: string, mode: 'setup' | 'add' | 'login', role: User['role'], viewerOnly = false) {
+export async function credentials(name: string, password: string, mode: 'setup' | 'add' | 'login') {
   const db = database();
   if (!/^[a-z0-9._-]{3,40}$/.test(name) || typeof password !== 'string' || password.length < 10 || password.length > 128)
     throw new AppError('invalid', 'Tên dùng 3–40 chữ cái Latin, số hoặc . _ -. Mật khẩu dài 10–128 ký tự.');
@@ -70,7 +106,7 @@ export async function credentials(name: string, password: string, mode: 'setup' 
     if (Number(attempts?.n) >= 5) throw new AppError('limit', 'Hãy đợi một phút rồi thử lại.', 429);
     const row = db.prepare('SELECT salt,secret,role FROM users WHERE name=?').get(name);
     const key = await derive(password, String(row?.salt ?? 'invalid'), 64) as Buffer;
-    if (!row || !timingSafeEqual(key, row.secret as Uint8Array) || (viewerOnly && row.role !== 'viewer') ||
+    if (!row || !timingSafeEqual(key, row.secret as Uint8Array) || row.role !== 'admin' ||
         !db.prepare('SELECT 1 FROM users WHERE name=? AND salt=? AND role=?').get(name,row.salt,row.role)) {
       audit(name, 'Sai đăng nhập');
       throw new AppError('invalid', 'Tên hoặc mật khẩu chưa đúng.', 401);
@@ -82,11 +118,11 @@ export async function credentials(name: string, password: string, mode: 'setup' 
   const insert = mode === 'setup'
     ? 'INSERT INTO users SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM users)'
     : 'INSERT OR IGNORE INTO users VALUES(?,?,?,?)';
-  if (!db.prepare(insert).run(name, role, salt, key).changes)
+  if (!db.prepare(insert).run(name, 'admin', salt, key).changes)
     throw new AppError('exists', 'Tài khoản đã tồn tại. Hãy đăng nhập hoặc chọn tên khác.', 409);
 }
 
-export function sessionCookie(name?: string) {
+export function sessionCookie(name?: string, request?: Request) {
   const raw = randomBytes(32).toString('hex');
   const seconds = name ? 28800 : 0;
   if (name) {
@@ -94,7 +130,10 @@ export function sessionCookie(name?: string) {
     db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
     db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(raw), name, Date.now()+seconds*1000);
   }
-  return 'pbl6_admin=' + (name ? raw : '') + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + seconds;
+  const secure = request !== undefined && secureSession(request);
+  const cookieName = secure ? '__Host-pbl6_admin' : 'pbl6_admin';
+  return cookieName + '=' + (name ? raw : '') + (secure ? '; Secure' : '') +
+    '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + seconds;
 }
 
 export function record(data: Record<string, unknown>) {

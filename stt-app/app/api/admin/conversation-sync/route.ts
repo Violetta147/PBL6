@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { requireUser } from '../../../../src/server/admin';
+import { classifyConversation, queryConversations, TOPIC_CATALOG } from '../../../../src/server/adminAnalytics';
 import { AppError, errorResponse, jsonResponse } from '../../../../src/server/errors';
 import { boundedBody } from '../../../../src/server/http';
 import { parseBatch, readReceivedConversations, receiveBatch } from '../../../../src/server/receivedConversations';
@@ -17,7 +18,7 @@ export async function POST(request: Request) {
       throw new AppError('sync_disabled', 'Chưa bật đầu nhận hội thoại.', 404);
     }
     const provided = request.headers.get('authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    if (request.headers.has('x-pbl6-team') || !provided ||
+    if (request.headers.has('x-pbl6-funnel') || !provided ||
         !timingSafeEqual(Buffer.from(provided, 'hex'), Buffer.from(token, 'hex'))) {
       throw new AppError('sync_unauthorized', 'Pi chưa được xác thực.', 401);
     }
@@ -54,16 +55,39 @@ export async function POST(request: Request) {
 
 export function GET(request: Request) {
   try {
-    if (process.env.PBL6_ADMIN_ONLY !== '1' || request.headers.has('x-pbl6-team')) {
+    if (process.env.PBL6_ADMIN_ONLY !== '1') {
       throw new AppError('not_found', 'Không tìm thấy đường dẫn.', 404);
     }
-    requireUser(request, true);
+    requireUser(request);
     const data = readReceivedConversations();
-    const id = new URL(request.url).searchParams.get('id');
-    if (!id) return jsonResponse(data?.conversations ?? []);
+    const url = new URL(request.url);
+    const id = url.searchParams.get('id');
+    if (!id) {
+      if (url.searchParams.get('paginated') === '1') {
+        return jsonResponse(queryConversations(data ?? { conversations: [], messages: [] }, {
+          q: url.searchParams.get('q'),
+          topic: url.searchParams.get('topic'),
+          source: url.searchParams.get('source'),
+          from: url.searchParams.get('from'),
+          to: url.searchParams.get('to'),
+          hour: url.searchParams.get('hour'),
+          depth: url.searchParams.get('depth'),
+          sort: url.searchParams.get('sort'),
+          page: url.searchParams.get('page'),
+          pageSize: url.searchParams.get('pageSize'),
+          maxPageSize: 1000,
+        }));
+      }
+      return jsonResponse(data?.conversations ?? []);
+    }
     const conversation = data?.conversations.find(item => item.id === id);
     if (!conversation) throw new AppError('not_found', 'Không tìm thấy hội thoại.', 404);
-    return jsonResponse({ conversation, messages: data?.messages.filter(item => item.conversationId === id) ?? [] });
+    const messages = data?.messages.filter(item => item.conversationId === id) ?? [];
+    const topic = classifyConversation(conversation, messages);
+    return jsonResponse({
+      conversation: { ...conversation, topic, topicLabel: TOPIC_CATALOG[topic].label },
+      messages,
+    });
   } catch (error) {
     return errorResponse(error);
   }

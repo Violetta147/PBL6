@@ -1,5 +1,4 @@
-import { createServer } from 'node:http';
-import { Readable } from 'node:stream';
+import { createServer, request } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 
 export function teamServer(host, upstream = 'http://admin:3100') {
@@ -35,35 +34,46 @@ export function teamServer(host, upstream = 'http://admin:3100') {
         return res.end();
       }
       const asset = /^\/_next\/static\/[a-zA-Z0-9_./-]+$/.test(path);
-      if (!asset && !['/admin','/api/admin','/api/admin/overview'].includes(path)) return reject(404);
-      const headers = {'x-pbl6-team':'1'};
-      const cookie = req.headers.cookie?.match(/(?:^|;\s*)__Host-pbl6_team=([a-f0-9]{64})(?:;|$)/);
-      if (cookie && !asset) headers.cookie = 'pbl6_admin=' + cookie[1];
+      const publicFile = asset || path === '/favicon.ico';
+      if (!publicFile && !['/admin','/api/admin','/api/admin/overview','/api/admin/conversation-sync'].includes(path)) return reject(404);
+      const headers = { host, 'x-pbl6-funnel':'1' };
+      const cookie = req.headers.cookie?.match(/(?:^|;\s*)__Host-pbl6_admin=([a-f0-9]{64})(?:;|$)/);
+      if (cookie && !publicFile) headers.cookie = '__Host-pbl6_admin=' + cookie[1];
       let body;
       if (req.method === 'POST') {
         if (path !== '/api/admin' || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') return reject(403);
-        if (!/^\d+$/.test(req.headers['content-length'] ?? '') || Number(req.headers['content-length']) > 2048) return reject(413);
+        if (!/^\d+$/.test(req.headers['content-length'] ?? '') || Number(req.headers['content-length']) > 4096) return reject(413);
         let raw = '';
         req.setEncoding('utf8');
         for await (const chunk of req) raw += chunk;
         const data = JSON.parse(raw);
-        if (!['login','logout','forgot','reset','activate','startChange','resendChange','finishChange'].includes(data?.action)) return reject(403);
-        if (data.action !== 'logout' && limited(attempts,30)) return reject(429);
-        body = JSON.stringify({action:data.action,name:data.name,password:data.password,code:data.code,email:data.email});
-        headers.origin = upstream;
+        if (typeof data?.action !== 'string') return reject(400);
+        if (['login','setup','forgot','reset','activate','startChange','resendChange','finishChange'].includes(data.action)
+            && limited(attempts,30)) return reject(429);
+        body = raw;
+        headers.origin = origin;
         headers['content-type'] = 'application/json';
+        headers['content-length'] = Buffer.byteLength(raw);
       } else if (req.method !== 'GET') return reject(405);
       const target = new URL(path,upstream);
-      for (const key of ['details','device','days','live']) {
+      for (const key of [
+        'details','device','days','live','id',
+        'paginated','page','pageSize','q','topic','source','from','to','hour','depth','sort',
+        'alertStatus','alertSeverity','alertPage','readingPage','auditPage',
+      ]) {
         if (url.searchParams.has(key)) target.searchParams.set(key,url.searchParams.get(key));
       }
-      const response = await fetch(target,{method:req.method,headers,body,redirect:'error',signal:AbortSignal.timeout(10000)});
-      const token = response.headers.get('set-cookie')?.match(/^pbl6_admin=([a-f0-9]{64}|);/);
-      if (token) res.setHeader('Set-Cookie','__Host-pbl6_team=' + token[1] + '; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + (token[1] ? 28800 : 0));
-      res.setHeader('Content-Type',response.headers.get('content-type') || 'application/octet-stream');
-      res.statusCode = response.status;
-      if (response.body) await pipeline(Readable.fromWeb(response.body),res);
-      else res.end();
+      const response = await new Promise((resolve, rejectUpstream) => {
+        // Preserve the validated Funnel authority. Fetch supplies the upstream host instead.
+        const upstreamRequest = request(target,{method:req.method,headers,signal:AbortSignal.timeout(10000)},resolve);
+        upstreamRequest.on('error',rejectUpstream);
+        upstreamRequest.end(body);
+      });
+      const session = response.headers['set-cookie']?.find(value => value.startsWith('__Host-pbl6_admin='));
+      if (session) res.setHeader('Set-Cookie',session);
+      res.setHeader('Content-Type',response.headers['content-type'] || 'application/octet-stream');
+      res.statusCode = response.statusCode;
+      await pipeline(response,res);
     } catch (error) {
       if (!res.headersSent && !res.destroyed) reject(error instanceof SyntaxError ? 400 : 502);
       else res.destroy();

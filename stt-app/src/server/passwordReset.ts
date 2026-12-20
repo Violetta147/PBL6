@@ -33,16 +33,17 @@ async function mail(to:string,link:string) {
       '\n\nNếu bạn không yêu cầu, hãy bỏ qua thư này. Không chuyển tiếp liên kết.');
 }
 
-export async function requestReset(name:string, team:boolean, send=mail) {
+export async function requestReset(name:string, send=mail, viaFunnel=false) {
   const db = database();
   const now = Date.now();
   const row = db.prepare('SELECT email,role FROM recovery JOIN users USING(name) WHERE name=?').get(name);
-  if (!row || (team && row.role !== 'viewer')) return;
+  if (!row || row.role !== 'admin') return;
   const code = randomBytes(32).toString('hex');
   const key = digest(code);
   if (!db.prepare('UPDATE recovery SET digest=?,sent=? WHERE name=? AND (sent IS NULL OR sent<=?)')
     .run(key,now,name,now-60000).changes) return;
-  const origin = row.role === 'admin' ? 'http://127.0.0.1:3310' : 'https://' + process.env.PBL6_FUNNEL_HOST;
+  const origin = !viaFunnel
+    ? 'http://127.0.0.1:3310' : 'https://' + process.env.PBL6_FUNNEL_HOST;
   try {
     await send(String(row.email),origin+'/admin#reset='+code);
     audit(name,'Đã gửi liên kết đặt lại mật khẩu');
@@ -52,7 +53,7 @@ export async function requestReset(name:string, team:boolean, send=mail) {
   }
 }
 
-export async function resetPassword(code:unknown,password:unknown,team:boolean) {
+export async function resetPassword(code:unknown,password:unknown) {
   const invalid = new AppError('link','Liên kết không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.');
   if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code)) throw invalid;
   if (typeof password !== 'string' || password.length<10 || password.length>128)
@@ -61,7 +62,7 @@ export async function resetPassword(code:unknown,password:unknown,team:boolean) 
   const lookup = db.prepare('SELECT name,role FROM recovery JOIN users USING(name) WHERE digest=? AND sent>?');
   const check = () => {
     const row = lookup.get(digest(code),Date.now()-ttl);
-    if (!row || (team && row.role !== 'viewer')) throw invalid;
+    if (!row || row.role !== 'admin') throw invalid;
     return String(row.name);
   };
   check();
@@ -95,7 +96,7 @@ export async function invite(actor:string,name:string,address:unknown,send=deliv
   const link='https://'+process.env.PBL6_FUNNEL_HOST+'/admin#invite='+code;
   db.prepare('INSERT OR REPLACE INTO invites VALUES(?,?,?,?)').run(name,email,digest(code),Date.now()+86400000);
   try {
-    await send(email,'Mời tham gia Web Admin','Tên đăng nhập của bạn là '+name+'. Mở liên kết để tự đặt mật khẩu trong 24 giờ.\n\n'+link+'\n\nKhông chuyển tiếp thư này.');
+    await send(email,'Mời quản trị viên Web Admin','Tên đăng nhập của bạn là '+name+'. Mở liên kết để tự đặt mật khẩu trong 24 giờ. Tài khoản này có đầy đủ quyền quản trị.\n\n'+link+'\n\nKhông chuyển tiếp thư này.');
   } catch {
     db.prepare('DELETE FROM invites WHERE digest=?').run(digest(code));
     throw new AppError('send','Gửi lời mời thất bại. Hãy thử lại.',502);
@@ -116,7 +117,7 @@ export async function activate(code:unknown,password:unknown) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const row=query.get(digest(code),Date.now());
-    if (!row || !db.prepare("INSERT OR IGNORE INTO users VALUES(?,'viewer',?,?)").run(row.name,salt,key).changes) throw invalid;
+    if (!row || !db.prepare("INSERT OR IGNORE INTO users VALUES(?,'admin',?,?)").run(row.name,salt,key).changes) throw invalid;
     db.prepare('INSERT INTO recovery(name,email) VALUES(?,?)').run(row.name,row.email);
     db.prepare('DELETE FROM invites WHERE name=?').run(row.name);
     audit(String(row.name),'Kích hoạt tài khoản');
@@ -127,7 +128,7 @@ export async function activate(code:unknown,password:unknown) {
 
 export async function startChange(name:string,address:unknown,password:string,send=deliver) {
   const email=addressOf(address);
-  await credentials(name,password,'login','viewer');
+  await credentials(name,password,'login');
   await sendCode(name,email,send);
 }
 
