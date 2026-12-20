@@ -16,5 +16,9 @@
   "model_id": "VietAI/vit5-base",
   "model_revision": "8cc2067586655840c5c3cc4800abae88c390c6fa",
   "prefix": "gloss_to_vi: ",
-  "run": "07b-vit5-base-v7-20261220T092353574070Z"
+  "run": "07b-vit5-base-v7-20261220T092353574070Z",
+  "onnx_fp32_sha256": {
+    "encoder.onnx": "9e560195adcb8d1d2dc94c5d1103c5464967472027ba1c71ff6d3c1a359d6153",
+    "decoder.onnx": "de43299be1010087a28cbbb8802492c152f957fb5dc1e6447e6bbf60e45e0000"
+  }
 }

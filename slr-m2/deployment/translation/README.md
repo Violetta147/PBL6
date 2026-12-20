@@ -30,16 +30,21 @@ The [checkpoint run](https://drive.google.com/drive/folders/1GDlfYOONViSAWW0L4EG
 
 ## Start the worker on the Vision host
 
-From the deployment repository root, with Python 3.11 or later:
+From the deployment repository root, use Python 3.11 on the laptop. Export once to a new directory outside Git. The exporter checks the frozen checkpoint and prints SHA-256 digests. The worker checks both graphs against the committed manifest before it starts. Different exporter versions may produce different bytes. Use the pinned stack and investigate any mismatch before serving.
 
 ```sh
+dir=slr-m2/deployment/translation
+run="$HOME/.local/share/pbl6/translation/07b-vit5-base-v7-20261220T092353574070Z"
 python3 -m venv "$HOME/.venvs/pbl6-translation"
-"$HOME/.venvs/pbl6-translation/bin/pip" install -r slr-m2/deployment/translation/requirements.txt
-"$HOME/.venvs/pbl6-translation/bin/python" slr-m2/deployment/translation/serve.py \
-  --checkpoint "$HOME/pbl6-models/selected_checkpoint" --port 8770
+py="$HOME/.venvs/pbl6-translation/bin/python"
+"$py" -m pip install -r "$dir/requirements.txt"
+"$py" "$dir/export_fp32.py" --checkpoint "$run/selected_checkpoint" --output "$run/onnx-fp32"
+"$py" "$dir/serve.py" --checkpoint "$run/selected_checkpoint" --onnx-dir "$run/onnx-fp32" --port 8770
 ```
 
-The worker listens on `127.0.0.1:8770` and loads the checkpoint once. For a local kiosk on the same host, launch the STT app with `PBL6_TRANSLATION_PORT=8770`. Check readiness with `curl --fail http://127.0.0.1:8770/health`.
+The ONNX CPU worker uses four intra-op threads, one inter-op thread, greedy cached decoding and up to 96 new tokens. It requires the verified checkpoint directory but loads only the tokenizer and FP32 graphs for inference. A serving-only installation can use `requirements-onnx.txt`. Omit `--onnx-dir` and any thread override to restore the two-thread PyTorch worker with the full dependencies.
+
+Check `curl --fail http://127.0.0.1:8770/health` for `onnx-fp32`, four threads and a 96-token limit. The kiosk still uses `PBL6_TRANSLATION_PORT=8770`. For a side-by-side check keep the original PyTorch service on 8770 and start the ONNX command on 8771. Run `"$py" "$dir/verify_workers.py" /path/to/latency/base.csv --output /tmp/worker_parity.csv`. This uses the validation and diagnostic benchmark CSV with group, id, ids and output columns. The comparison alternates request order and checks the full draft responses. Run `python -m unittest test_worker` from the translation directory for tests without model files.
 
 ## Connect the Pi kiosk in split mode
 
