@@ -20,8 +20,8 @@ test('local draft API validates IDs, preserves order, and accepts only the froze
   const request = (ids: unknown, source = origin) => new Request(origin + '/api/sign-translation', {
     method: 'POST', headers: { origin: source }, body: JSON.stringify({ ids }),
   });
-  const ids = [201, 348, 69];
-  let reply: unknown = { status: 'translated', model: VIT5_DRAFT_MODEL, text: 'Mẹ uống cà phê.' };
+  const ids = [201, 87, 348, 69];
+  let reply: unknown = { status: 'translated', model: VIT5_DRAFT_MODEL, text: 'Mẹ cần uống cà phê.' };
   const upstream = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(url, 'http://127.0.0.1:8770/draft');
     assert.deepEqual(JSON.parse(String(init.body)), { ids });
@@ -32,16 +32,16 @@ test('local draft API validates IDs, preserves order, and accepts only the froze
   assert.deepEqual(await (await POST(request(ids))).json(), { status: 'disabled' });
   process.env.PBL6_TRANSLATION_PORT = '8770';
   assert.equal((await POST(request([400]))).status, 400);
-  for (const short of [ids.slice(0, 1), ids.slice(0, 2)]) {
+  for (const short of [ids.slice(0, 1), ids.slice(0, 2), ids.slice(0, 3)]) {
     assert.deepEqual(await (await POST(request(short))).json(), { status: 'skipped' });
   }
   assert.equal((await POST(request(ids, 'http://unrelated.example'))).status, 403);
   assert.equal(upstream.mock.calls.length, 0);
   assert.deepEqual(await (await POST(request(ids))).json(),
-    { status: 'translated', text: 'Mẹ uống cà phê.', warnings: [] });
+    { status: 'translated', text: 'Mẹ cần uống cà phê.', warnings: [] });
   reply = { status: 'abstain', model: VIT5_DRAFT_MODEL };
   assert.deepEqual(await (await POST(request(ids))).json(), { status: 'abstain' });
-  reply = { status: 'translated', model: 'wrong-checkpoint', text: 'Mẹ uống cà phê.' };
+  reply = { status: 'translated', model: 'wrong-checkpoint', text: 'Mẹ cần uống cà phê.' };
   assert.deepEqual(await (await POST(request(ids))).json(), { status: 'unavailable' });
   reply = null;
   assert.deepEqual(await (await POST(request(ids))).json(), { status: 'unavailable' });
