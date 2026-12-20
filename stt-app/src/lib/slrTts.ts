@@ -21,8 +21,30 @@ let activeAudio: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
 let isPlaying = false;
 let isSpeakingSentence = false;
+let lastNotifiedSpeaking = false;
+const speakingListeners = new Set<(speaking: boolean) => void>();
 let activeStatusCb: ((status: string) => void) | undefined;
 let audioUnlocked = false;
+
+function emitSpeakingState(): void {
+  const active = isPlaying || isSpeakingSentence;
+  if (active === lastNotifiedSpeaking) return;
+  lastNotifiedSpeaking = active;
+  for (const listener of speakingListeners) {
+    try {
+      listener(active);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+export function subscribeSpeaking(listener: (speaking: boolean) => void): () => void {
+  speakingListeners.add(listener);
+  return () => {
+    speakingListeners.delete(listener);
+  };
+}
 
 export function unlockAudio(): void {
   if (audioUnlocked || typeof window === 'undefined') return;
@@ -73,10 +95,12 @@ function playNext(): void {
     isPlaying = false;
     activeAudio = null;
     notify('');
+    emitSpeakingState();
     return;
   }
 
   isPlaying = true;
+  emitSpeakingState();
   notify(`Đang phát loa: "${next.label}"`);
 
   const audio = new Audio(next.url);
@@ -134,14 +158,17 @@ async function playNextSentence(): Promise<void> {
   if (typeof window === 'undefined') {
     sentenceQueue.length = 0;
     isSpeakingSentence = false;
+    emitSpeakingState();
     return;
   }
   const next = sentenceQueue.shift();
   if (!next) {
     isSpeakingSentence = false;
+    emitSpeakingState();
     return;
   }
   isSpeakingSentence = true;
+  emitSpeakingState();
 
   try {
     const response = await fetch('/api/tts', {
@@ -199,6 +226,7 @@ export function stopSpeech(): void {
   isPlaying = false;
   isSpeakingSentence = false;
   notify('');
+  emitSpeakingState();
 }
 
 /** Queue a finalized Vietnamese sentence for sequential speech output via /api/tts (with browser fallback). */
