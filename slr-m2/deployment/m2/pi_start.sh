@@ -214,6 +214,7 @@ if systemctl --user is-active default.target >/dev/null 2>&1 && command -v syste
     --property=StandardError=append:/tmp/pbl6-ui.log \
     --setenv=HOSTNAME=0.0.0.0 --setenv=PORT=3100 \
     --setenv=PBL6_STT_RUNTIME_OS=linux \
+    --setenv="PBL6_TRANSLATION_PORT=${PBL6_TRANSLATION_PORT:-}" \
     --setenv="PBL6_STT_CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/pbl6-stt" \
     --setenv="PBL6_STT_DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/pbl6-stt" \
     --setenv="XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" \
@@ -223,6 +224,7 @@ if systemctl --user is-active default.target >/dev/null 2>&1 && command -v syste
   UI_PID="$(systemctl --user show pbl6-ui.service --property=MainPID --value)"
 else
 PBL6_STT_RUNTIME_OS=linux \
+PBL6_TRANSLATION_PORT="${PBL6_TRANSLATION_PORT:-}" \
 PBL6_STT_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/pbl6-stt" \
 PBL6_STT_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/pbl6-stt" \
 HOSTNAME=0.0.0.0 PORT=3100 nohup "$NODE_BIN" "$UI_DIR/server.js" \

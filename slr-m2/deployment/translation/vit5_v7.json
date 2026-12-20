@@ -1,0 +1,20 @@
+{
+  "class_map_sha256": "301e8752befa0272716a4f823ed13fdc7a880dcce1a30827a968c91a1080d9f1",
+  "dataset_manifest_sha256": "0ddb3e7534767c7fc1aad6f12345b00399ee6627586b0232aadadc6e569b0397",
+  "files_sha256": {
+    "config.json": "116a486b6fe7cb40b2b8944e005e45f1072a3551b51abb4f789e2e231f15a72c",
+    "generation_config.json": "845873f3fc5fffaa03e5a9188a5a98f4d01d3b13fe9e11ab971b0b9260157341",
+    "model.safetensors": "098c8a7e24da548e73b3d438c4bc07ff420c57d7b66d05dc57a434fe49d8dc1d",
+    "special_tokens_map.json": "1bf246679a41f9204ef9085d6ebe314cb3ec1c916db54e2a3be6e49c9c839453",
+    "spiece.model": "59986b62f9f0b90edafb9b073ea7b93d21114a5841219a1ea2399ade73f729c6",
+    "tokenizer.json": "c631bac7146a7709603fb3f08495de235eb41a5ed23980f64fbff989cd935117",
+    "tokenizer_config.json": "10fe5aebb65886903db4ddb439d2192e28fc44db7cd87f988377a5d3f913cb97"
+  },
+  "id": "local-vit5-base-v7",
+  "max_input_tokens": 128,
+  "max_new_tokens": 96,
+  "model_id": "VietAI/vit5-base",
+  "model_revision": "8cc2067586655840c5c3cc4800abae88c390c6fa",
+  "prefix": "gloss_to_vi: ",
+  "run": "07b-vit5-base-v7-20261220T092353574070Z"
+}
