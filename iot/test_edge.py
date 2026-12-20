@@ -5,7 +5,7 @@ import pytest
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from iot.edge import DeviceAPI, Edge, Measures, can_read_status, gateway, monitor_snapshot, vision_available
+from iot.edge import DeviceAPI, Edge, Measures, can_read_status, fetch_kiosk_m2_state, gateway, monitor_snapshot, vision_available
 from iot.model_update import BUNDLE, FACTORY, Releases, digest, header
 
 
@@ -128,3 +128,47 @@ def test_vision_status_distinguishes_service_from_edge(tmp_path):
     for vision, label in [(None, "Đang kiểm tra Vision"), (False, "Mất kết nối Vision"), (True, "Sẵn sàng")]:
         values, _ = measures.collect(state, vision)
         assert values["online"] and values["edge_status"] == label
+
+
+def test_fetch_kiosk_m2_state_falls_back_when_offline():
+    from unittest.mock import MagicMock
+    import requests
+
+    http = MagicMock()
+    response = http.get.return_value.__enter__.return_value
+    response.status_code = 200
+    response.json.return_value = {"running": True, "draining": False, "capture_fps": 24.5, "pose_fps": 22.0, "queue_depth": 1, "last_error": None}
+    assert fetch_kiosk_m2_state(http, "http://127.0.0.1:8765", lambda: {"running": False})["capture_fps"] == 24.5
+    http.get.side_effect = requests.Timeout()
+    assert fetch_kiosk_m2_state(http, "http://127.0.0.1:8765", lambda: {"running": False}) == {"running": False}
+
+
+def test_apply_sync_interval_writes_dropin_and_confirms_on_reconnect(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+    import subprocess
+
+    dropin = tmp_path / "pbl6-conversation-sync.timer.d" / "20-thingsboard-interval.conf"
+    reloads = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: reloads.append(cmd))
+    published = []
+    edge = SimpleNamespace(
+        api=SimpleNamespace(assigned_sync_interval=lambda: {"sec": 120, "change_id": "chg-1"}),
+        sync_timer_dropin=dropin,
+        sync_timer_unit="pbl6-conversation-sync.timer",
+        sync_state_path=tmp_path / "sync-interval.json",
+        sync_state=None,
+        sync_confirm=True,
+        send_attributes=lambda payload: published.append(payload) or True,
+    )
+    Edge.apply_sync_interval(edge)
+    assert "OnUnitInactiveSec=120s" in dropin.read_text(encoding="utf-8")
+    assert len(reloads) == 1
+    assert published[-1]["sync_interval_applied_sec"] == 120
+    assert published[-1]["sync_interval_applied_change_id"] == "chg-1"
+    assert edge.sync_confirm is False
+
+    # Reconnect re-confirms without rewriting drop-in or reloading systemd.
+    edge.sync_confirm = True
+    Edge.apply_sync_interval(edge)
+    assert len(reloads) == 1
+    assert len(published) == 2

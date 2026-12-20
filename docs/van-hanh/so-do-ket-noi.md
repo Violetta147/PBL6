@@ -13,17 +13,15 @@ flowchart LR
     subgraph Home["Cùng một máy · homelab"]
         Admin["Web Admin"]
         TB["ThingsBoard"]
-        Store["Dịch vụ nhận và lưu hội thoại · đề xuất"]
+        Store["Dịch vụ nhận và lưu hội thoại"]
     end
 
     Pi <-->|Kết nối riêng| VPN
-    VPN <-->|Số liệu thiết bị và OTA mô hình| TB
-    VPN <-->|Web Admin hỏi, Pi trả trạng thái M2 và Vision| Admin
-    Admin -.->|Gửi yêu cầu đổi chu kỳ| TB
-    TB -.->|Web Admin đọc trạng thái áp dụng| Admin
-    VPN -.->|Pi gửi hội thoại đã được phép chia sẻ| Store
-    Store -.->|Xác nhận đã lưu cho Pi| VPN
-    Admin -.->|Đọc hội thoại đã nhận| Store
+    VPN <-->|Số liệu thiết bị, OTA và chu kỳ đồng bộ| TB
+    VPN <-->|Web Admin hỏi 18766 -> đọc 8765/8767| Admin
+    Admin <-->|Đổi & đọc trạng thái chu kỳ đồng bộ| TB
+    VPN <-->|Pi gửi hội thoại đã chia sẻ & nhận biên nhận| Store
+    Admin <-->|Đọc danh sách & lịch sử thay đổi| Store
 ```
 
 **Hình 1. Kiosk ở mạng người dùng kết nối qua Tailscale với các dịch vụ trên homelab.**
@@ -176,6 +174,6 @@ services:
 EOF
 ```
 
-## Đối chiếu trạng thái Vision
+## Đối chiếu trạng thái Vision và M2
 
-Homelab đang dùng monitor Pi ở cổng `18766`. `stt-app/app/api/admin/overview/route.ts` và bộ theo dõi thiết bị nhận `vision_status` từ `/api/state`. Nếu monitor trả HTTP 200 nhưng thiếu trường này, Admin hiển thị trạng thái chưa biết. Giữ địa chỉ monitor và kiểm tra lại sau khi người phụ trách Pi cho phép cập nhật tiến trình `iot/edge.py`.
+Homelab đọc trạng thái Pi qua monitor `pi-lab.service` ở cổng `18766`. `iot/edge.py` đọc chỉ-đọc (read-only) trạng thái nhận dạng từ `http://127.0.0.1:8765/api/state` (dịch vụ Kiosk SLR) và kiểm tra sức khỏe Vision từ `http://127.0.0.1:8767/api/vision/health`, sau đó trả về trường `vision_status` cùng thông số M2 cho `stt-app/app/api/admin/overview/route.ts`. Cách tách cổng này giúp theo dõi chính xác trên Web Admin mà không can thiệp vào dịch vụ nhận dạng đang chạy ở cổng `8765`.

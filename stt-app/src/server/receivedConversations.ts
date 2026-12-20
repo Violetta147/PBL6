@@ -106,6 +106,21 @@ function openForWrite() {
         source_id TEXT, text TEXT NOT NULL, created_at TEXT NOT NULL, sources TEXT NOT NULL,
         PRIMARY KEY(conversation, source_id)
       );
+      CREATE TABLE IF NOT EXISTS change_events(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        conversation_source_id TEXT NOT NULL,
+        conversation_row_id INTEGER,
+        title TEXT NOT NULL,
+        sources TEXT NOT NULL,
+        changed_at TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        UNIQUE(device, stream, sequence)
+      );
+      CREATE INDEX IF NOT EXISTS idx_change_events_time ON change_events(changed_at DESC, id DESC);
     `);
     return db;
   } catch (error) {
@@ -136,6 +151,9 @@ function applyChange(db: DatabaseSync, batch: Batch, change: Change): Status {
       db.exec('ROLLBACK');
       return 'missing_conversation';
     }
+    let rowId: number | null = current ? Number(current.row_id) : null;
+    let eventTitle = '';
+    let eventSources: MessageSource[] = [];
     if (change.kind === 'delete') {
       if (current) {
         db.prepare('DELETE FROM messages WHERE conversation=?').run(Number(current.row_id));
@@ -143,10 +161,11 @@ function applyChange(db: DatabaseSync, batch: Batch, change: Change): Status {
           .run(change.time, Number(current.row_id));
       } else {
         // Remember a deletion even if the Pi pruned the original create before sending it.
-        db.prepare("INSERT INTO conversations(device,stream,source_id,title,created_at,updated_at,deleted) VALUES(?,?,?,'',?,?,1)")
-          .run(...key, change.time, change.time);
+        rowId = Number(db.prepare("INSERT INTO conversations(device,stream,source_id,title,created_at,updated_at,deleted) VALUES(?,?,?,'',?,?,1)")
+          .run(...key, change.time, change.time).lastInsertRowid);
       }
     } else if (change.kind === 'rename') {
+      eventTitle = change.title;
       db.prepare('UPDATE conversations SET title=?,updated_at=? WHERE row_id=?')
         .run(change.title, change.time, Number(current?.row_id));
     } else {
@@ -154,6 +173,7 @@ function applyChange(db: DatabaseSync, batch: Batch, change: Change): Status {
         ? db.prepare('INSERT INTO conversations(device,stream,source_id,title,created_at,updated_at) VALUES(?,?,?,?,?,?)')
           .run(...key, change.title, change.createdAt, change.time).lastInsertRowid
         : Number(current?.row_id);
+      rowId = Number(id);
       const message = change.message;
       if (db.prepare('SELECT 1 FROM messages WHERE conversation=? AND source_id=?').get(id, message.id)) {
         db.exec('ROLLBACK');
@@ -162,8 +182,28 @@ function applyChange(db: DatabaseSync, batch: Batch, change: Change): Status {
       db.prepare('INSERT INTO messages(conversation,source_id,text,created_at,sources) VALUES(?,?,?,?,?)')
         .run(id, message.id, message.text, message.createdAt, JSON.stringify(message.sources));
       db.prepare('UPDATE conversations SET updated_at=? WHERE row_id=?').run(change.time, id);
+      eventSources = message.sources;
+      eventTitle = change.kind === 'create'
+        ? change.title
+        : String((db.prepare('SELECT title FROM conversations WHERE row_id=?').get(id) as { title?: string } | undefined)?.title ?? '');
     }
     db.prepare('INSERT INTO receipts VALUES(?,?,?,?)').run(device, stream, change.sequence, digest);
+    db.prepare(`
+      INSERT OR IGNORE INTO change_events(
+        device, stream, sequence, kind, conversation_source_id, conversation_row_id, title, sources, changed_at, received_at
+      ) VALUES(?,?,?,?,?,?,?,?,?,?)
+    `).run(
+      device,
+      stream,
+      change.sequence,
+      change.kind,
+      change.id,
+      rowId,
+      eventTitle,
+      JSON.stringify(eventSources),
+      change.time,
+      new Date().toISOString()
+    );
     db.exec('COMMIT');
     return 'saved';
   } catch (error) {
@@ -208,6 +248,191 @@ export function readReceivedConversations() {
       createdAt: String(row.created_at), sources: JSON.parse(String(row.sources)),
     }));
     return { conversations, messages };
+  } finally {
+    db.close();
+  }
+}
+
+export type SyncChangeKind = 'create' | 'message' | 'rename' | 'delete';
+export type ReceivedChangeItem = {
+  id: string;
+  sequence: number;
+  kind: SyncChangeKind;
+  conversationId: string | null;
+  title: string;
+  deleted: boolean;
+  sources: MessageSource[];
+  time: string;
+  receivedAt: string;
+};
+export type SyncStatusSummary = {
+  lastReceivedAt: string | null;
+  totalReceipts: number;
+  activeConversations: number;
+  deletedConversations: number;
+};
+
+export function readSyncStatus(): SyncStatusSummary {
+  const path = databasePath();
+  if (!existsSync(path)) {
+    return { lastReceivedAt: null, totalReceipts: 0, activeConversations: 0, deletedConversations: 0 };
+  }
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const receiptRow = db.prepare('SELECT COUNT(*) AS total FROM receipts').get() as { total?: number } | undefined;
+    const convRow = db.prepare(`
+      SELECT
+        SUM(CASE WHEN deleted=0 THEN 1 ELSE 0 END) AS active,
+        SUM(CASE WHEN deleted=1 THEN 1 ELSE 0 END) AS deleted
+      FROM conversations
+    `).get() as { active?: number | null; deleted?: number | null } | undefined;
+    let lastReceivedAt: string | null = null;
+    const hasChangesTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='change_events'").get()
+    );
+    if (hasChangesTable) {
+      const row = db.prepare('SELECT MAX(received_at) AS latest FROM change_events').get() as { latest?: string | null } | undefined;
+      lastReceivedAt = row?.latest ?? null;
+    }
+    if (!lastReceivedAt) {
+      const fallback = db.prepare('SELECT MAX(updated_at) AS latest FROM conversations').get() as { latest?: string | null } | undefined;
+      lastReceivedAt = fallback?.latest ?? null;
+    }
+    return {
+      lastReceivedAt,
+      totalReceipts: Number(receiptRow?.total ?? 0),
+      activeConversations: Number(convRow?.active ?? 0),
+      deletedConversations: Number(convRow?.deleted ?? 0),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+export function readReceivedChanges(options?: {
+  kind?: string | null;
+  source?: string | null;
+  from?: string | null;
+  to?: string | null;
+  page?: string | number | null;
+  pageSize?: string | number | null;
+}) {
+  const rawPageSize = Number(options?.pageSize ?? 12);
+  const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(100, Math.floor(rawPageSize)) : 12;
+  const rawPage = Number(options?.page ?? 1);
+  const requestedPage = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+
+  const path = databasePath();
+  if (!existsSync(path)) {
+    return { items: [] as ReceivedChangeItem[], total: 0, page: 1, pageSize, totalPages: 1 };
+  }
+
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const hasChangesTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='change_events'").get()
+    );
+    let rows: ReceivedChangeItem[] = [];
+    if (hasChangesTable) {
+      rows = db.prepare(`
+        SELECT e.id, e.sequence, e.kind, e.conversation_row_id, e.title, e.sources, e.changed_at, e.received_at,
+               c.title AS current_title, c.deleted AS conv_deleted
+        FROM change_events e
+        LEFT JOIN conversations c ON c.row_id = e.conversation_row_id
+        ORDER BY e.changed_at DESC, e.id DESC
+      `).all().map(row => {
+        const deleted = Number(row.conv_deleted ?? 0) === 1 || row.kind === 'delete';
+        const openable = !deleted && row.conversation_row_id !== null;
+        return {
+          id: `chg-${row.id}`,
+          sequence: Number(row.sequence),
+          kind: String(row.kind) as SyncChangeKind,
+          conversationId: openable ? String(row.conversation_row_id) : null,
+          title: deleted ? '' : String(row.current_title || row.title || ''),
+          deleted,
+          sources: JSON.parse(String(row.sources || '[]')) as MessageSource[],
+          time: String(row.changed_at),
+          receivedAt: String(row.received_at),
+        };
+      });
+    }
+
+    if (!rows.length) {
+      // Legacy fallback for conversations synced before change_events table existed.
+      const legacy = db.prepare(`
+        SELECT c.row_id, c.title, c.updated_at, c.deleted,
+               m.rowid AS msg_row, m.created_at AS msg_time, m.sources AS msg_sources
+        FROM conversations c
+        LEFT JOIN messages m ON m.conversation = c.row_id
+        ORDER BY c.row_id ASC, m.created_at ASC, m.rowid ASC
+      `).all();
+      const seenConv = new Set<number>();
+      let seq = 0;
+      for (const r of legacy) {
+        const convId = Number(r.row_id);
+        const deleted = Number(r.deleted ?? 0) === 1;
+        if (deleted) {
+          rows.push({
+            id: `legacy-del-${convId}`,
+            sequence: ++seq,
+            kind: 'delete',
+            conversationId: null,
+            title: '',
+            deleted: true,
+            sources: [],
+            time: String(r.updated_at),
+            receivedAt: String(r.updated_at),
+          });
+          continue;
+        }
+        if (r.msg_row == null) continue;
+        const isFirst = !seenConv.has(convId);
+        seenConv.add(convId);
+        rows.push({
+          id: `legacy-${convId}-${r.msg_row}`,
+          sequence: ++seq,
+          kind: isFirst ? 'create' : 'message',
+          conversationId: String(convId),
+          title: String(r.title || ''),
+          deleted: false,
+          sources: JSON.parse(String(r.msg_sources || '[]')) as MessageSource[],
+          time: String(r.msg_time),
+          receivedAt: String(r.msg_time),
+        });
+      }
+      rows.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+    }
+
+    const kindFilter = options?.kind && ['create', 'message', 'rename', 'delete'].includes(options.kind)
+      ? options.kind
+      : '';
+    const sourceFilter = options?.source && (MESSAGE_SOURCES as readonly string[]).includes(options.source)
+      ? (options.source as MessageSource)
+      : '';
+    const fromMs = options?.from && /^\d{4}-\d{2}-\d{2}$/.test(options.from)
+      ? Date.parse(`${options.from}T00:00:00+07:00`)
+      : null;
+    const toMs = options?.to && /^\d{4}-\d{2}-\d{2}$/.test(options.to)
+      ? Date.parse(`${options.to}T23:59:59.999+07:00`)
+      : null;
+
+    const filtered = rows.filter(item => {
+      if (kindFilter && item.kind !== kindFilter) return false;
+      if (sourceFilter) {
+        if (item.kind === 'rename' || item.kind === 'delete') return false;
+        if (!item.sources.includes(sourceFilter)) return false;
+      }
+      const ms = Date.parse(item.time);
+      if (fromMs !== null && Number.isFinite(ms) && ms < fromMs) return false;
+      if (toMs !== null && Number.isFinite(ms) && ms > toMs) return false;
+      return true;
+    });
+
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const items = filtered.slice((page - 1) * pageSize, page * pageSize);
+    return { items, total, page, pageSize, totalPages };
   } finally {
     db.close();
   }

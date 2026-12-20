@@ -11,6 +11,36 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13310:127.0.0.1:3310 violetta-ts
 
 Giữ cửa sổ PowerShell mở và vào [Web Admin nội bộ](http://127.0.0.1:13310/admin). **13310 là cổng trên laptop, 3310 là cổng Web Admin trên homelab.** SSH nối hai cổng này. Cửa sổ lệnh đứng yên là bình thường. Nhấn `Ctrl+C` khi dùng xong.
 
+## Vào ThingsBoard từ laptop
+
+- Kết nối Tailscale, sau đó chạy file [iot/connect.cmd](../../iot/connect.cmd) (hoặc chạy lệnh bên dưới trong PowerShell):
+
+```powershell
+ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:127.0.0.1:18080 -L 127.0.0.1:11883:127.0.0.1:11883 violetta-ts
+```
+
+- Giữ cửa sổ mở và truy cập [ThingsBoard nội bộ](http://127.0.0.1:18080/home) (hoặc mở thẳng [Dashboard của Raspberry Pi](http://127.0.0.1:18080/dashboards/a1552990-f7aa-11f1-95a1-dbe4667af1df)).
+
+## Theo dõi đồng bộ hội thoại và đổi chu kỳ từ xa
+
+- Trên Web Admin, mục **Hội thoại** có 2 chế độ: **Danh sách** (tìm kiếm, lọc chủ đề/nguồn/ngày, mở chi tiết, xuất CSV) và **Thay đổi** (dòng sự kiện Tạo hội thoại / Thêm câu / Đổi tên / Xóa hội thoại từ Pi).
+- Trên Pi, worker chạy tự động qua `pbl6-conversation-sync.timer` (mặc định **5 phút** sau lượt trước) qua tunnel `pbl6-sync-tunnel.service`. Kiểm tra nhanh trên Pi:
+
+```bash
+systemctl --user status pbl6-conversation-sync.timer pbl6-sync-tunnel.service --no-pager
+```
+
+- Để đổi chu kỳ đồng bộ từ xa (#16), mở Web Admin → **Thiết bị** → **Chu kỳ đồng bộ hội thoại**, chọn mốc thời gian và bấm **Lưu chu kỳ**. Khi Pi kết nối ThingsBoard, `pi-lab.service` áp dụng vào timer và báo trạng thái **Đã áp dụng**.
+
+## Xem log trực tiếp khi demo cho giảng viên
+
+- **Mở nhanh 1 lần bấm từ laptop:** chạy file [iot/demo-logs.cmd](../../iot/demo-logs.cmd) để xem ngay danh sách container Docker và log trực tiếp của Web Admin (`admin` + `team`) trên Homelab.
+- **Hoặc chạy thủ công qua SSH:**
+  - Log Web Admin & Funnel trên Homelab: `ssh violetta-ts "docker compose -p pbl6-admin logs -f --tail=40 admin team"`
+  - Log ThingsBoard trên Homelab: `ssh violetta-ts "docker logs -f --tail=40 pbl6-thingsboard-thingsboard-1"`
+  - Log đồng bộ hội thoại trên Pi: `ssh pi@100.77.246.124 "journalctl --user -u pbl6-conversation-sync.service -f -n 30"`
+  - Log IoT / ThingsBoard trên Pi: `ssh pi@100.77.246.124 "journalctl --user -u pi-lab.service -f -n 30"`
+
 ## Mở Kiosk trên màn hình Pi
 
 1. Bật Pi, đăng nhập desktop và mở [Kiosk](http://127.0.0.1:3100/) bằng trình duyệt **trên Pi**.

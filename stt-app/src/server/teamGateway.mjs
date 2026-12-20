@@ -57,7 +57,7 @@ export function teamServer(host, upstream = 'http://admin:3100') {
       } else if (req.method !== 'GET') return reject(405);
       const target = new URL(path,upstream);
       for (const key of [
-        'details','device','days','live','id',
+        'details','device','days','live','id','view','kind','syncConfig',
         'paginated','page','pageSize','q','topic','source','from','to','hour','depth','sort',
         'alertStatus','alertSeverity','alertPage','readingPage','auditPage',
       ]) {

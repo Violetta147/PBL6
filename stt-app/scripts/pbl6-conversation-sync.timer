@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule PBL6 conversation sync
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=5min
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

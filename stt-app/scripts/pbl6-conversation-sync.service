@@ -1,0 +1,11 @@
+[Unit]
+Description=Send shared PBL6 conversations
+Requires=pbl6-sync-tunnel.service
+After=pbl6-sync-tunnel.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/pbl6-sync/worker.env
+ExecStart=%h/.local/node/bin/node %h/.config/pbl6-sync/sender/scripts/conversation-sync.mjs
+TimeoutStartSec=25s
+UMask=0077

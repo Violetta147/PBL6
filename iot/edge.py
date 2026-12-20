@@ -22,6 +22,8 @@ from .model_update import HOME, MAX_BYTES, TITLE, Releases, write_atomic
 TELEMETRY = "v1/devices/me/telemetry"
 ATTRIBUTES = "v1/devices/me/attributes"
 SW_KEYS = "sw_title,sw_version,sw_checksum,sw_checksum_algorithm,sw_size"
+SYNC_INTERVAL_KEYS = "sync_interval_sec,sync_interval_change_id"
+ALLOWED_SYNC_INTERVALS = (30, 60, 120, 300, 600, 900, 1800)
 LOG = logging.getLogger("pbl6.edge")
 
 
@@ -71,6 +73,18 @@ def vision_available(http, base):
                     and health.get("role") == "vision_backend" and health.get("schema_version") == "m2.v1")
     except (requests.RequestException, ValueError):
         return False
+
+
+def fetch_kiosk_m2_state(http, base, fallback):
+    try:
+        with http.get(base.rstrip("/") + "/api/state", allow_redirects=False, timeout=(1, 1.5)) as response:
+            if response.status_code == 200:
+                data = response.json()
+                if isinstance(data, dict) and "running" in data:
+                    return data
+    except (requests.RequestException, ValueError):
+        pass
+    return fallback()
 
 
 class Measures:
@@ -180,13 +194,43 @@ class DeviceAPI:
             raise ConnectionError("Incomplete download")
         return bytes(data)
 
+    def assigned_sync_interval(self):
+        with self.http.get(self.base + "attributes", params={"sharedKeys": SYNC_INTERVAL_KEYS},
+                           timeout=(3, 8), allow_redirects=False) as r:
+            if r.status_code != 200:
+                raise ConnectionError("Cannot read sync interval")
+            attrs = r.json().get("shared", {})
+        raw_sec = attrs.get("sync_interval_sec")
+        change_id = attrs.get("sync_interval_change_id")
+        if raw_sec is None or not isinstance(change_id, str) or not change_id.strip():
+            return None
+        try:
+            sec = int(raw_sec)
+        except (TypeError, ValueError):
+            return None
+        if sec not in ALLOWED_SYNC_INTERVALS:
+            return None
+        return {"sec": sec, "change_id": change_id.strip()}
+
 
 class Edge:
-    def __init__(self, folder, config):
+    def __init__(self, folder, config, kiosk_m2_url=None, sync_timer_dropin=None, sync_timer_unit="pbl6-conversation-sync.timer"):
         self.store = Releases(folder / "models", bytes.fromhex(config["public_key"]))
         self.measures = Measures(folder / "counts.json")
         self.host = gateway(config.get("tailscale_ip"))
         self.api = DeviceAPI(config["token"], self.host)
+        self.kiosk_m2_url = kiosk_m2_url
+        self.m2_http = requests.Session()
+        self.m2_http.trust_env = False
+        self.sync_timer_dropin = Path(sync_timer_dropin) if sync_timer_dropin else None
+        self.sync_timer_unit = sync_timer_unit
+        self.sync_state_path = folder / "sync-interval.json"
+        self.sync_state = None
+        if self.sync_state_path.exists():
+            try:
+                self.sync_state = json.loads(self.sync_state_path.read_bytes())
+            except (OSError, ValueError):
+                self.sync_state = None
         self.stop = threading.Event()
         self.check = threading.Event()
         self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=config["id"])
@@ -198,9 +242,15 @@ class Edge:
         self.mqtt.on_message = lambda *_: self.check.set()
         self.status = "Chưa cập nhật"
         self.confirm = True
+        self.sync_confirm = True
         self.threads = []
         self.vision = None
         self.monitor_server = None
+
+    def current_m2_state(self):
+        if self.kiosk_m2_url:
+            return fetch_kiosk_m2_state(self.m2_http, self.kiosk_m2_url, self.manager.snapshot)
+        return self.manager.snapshot()
 
     def connected(self, client, userdata, flags, code, properties):
         if code.is_failure:
@@ -208,8 +258,18 @@ class Edge:
             return
         client.subscribe(ATTRIBUTES, qos=1)
         self.confirm = True
+        self.sync_confirm = True
         self.measures.changed.set()
         self.check.set()
+
+    def send_attributes(self, values):
+        if not self.mqtt.is_connected():
+            return False
+        receipt = self.mqtt.publish(ATTRIBUTES, json.dumps(values, allow_nan=False), qos=1)
+        if receipt.rc != mqtt.MQTT_ERR_SUCCESS:
+            return False
+        receipt.wait_for_publish(timeout=4)
+        return receipt.is_published()
 
     def send(self, values):
         if not self.mqtt.is_connected():
@@ -243,7 +303,7 @@ class Edge:
     def telemetry(self):
         while not self.stop.is_set():
             self.measures.changed.clear()
-            state = self.manager.snapshot()
+            state = self.current_m2_state()
             try:
                 values, samples = self.measures.collect(state, self.vision)
                 if self.mqtt.is_connected():
@@ -295,8 +355,44 @@ class Edge:
         self.store.prune()
 
     def busy(self):
-        state = self.manager.snapshot()
+        state = self.current_m2_state()
         return state["running"] or state["draining"] or state["queue_depth"]
+
+    def apply_sync_interval(self):
+        desired = self.api.assigned_sync_interval()
+        if not desired:
+            return
+        already = (
+            isinstance(self.sync_state, dict)
+            and self.sync_state.get("change_id") == desired["change_id"]
+            and self.sync_state.get("sec") == desired["sec"]
+        )
+        if already:
+            if self.sync_confirm and self.send_attributes({
+                "sync_interval_applied_sec": self.sync_state["sec"],
+                "sync_interval_applied_change_id": self.sync_state["change_id"],
+                "sync_interval_applied_at": self.sync_state["applied_at"],
+            }):
+                self.sync_confirm = False
+            return
+        if self.sync_timer_dropin is not None:
+            content = f"[Timer]\nOnUnitInactiveSec=\nOnUnitInactiveSec={desired['sec']}s\n"
+            write_atomic(self.sync_timer_dropin, content.encode("utf-8"))
+            subprocess.run(["systemctl", "--user", "daemon-reload"], timeout=8, check=True)
+        applied = {
+            "sec": desired["sec"],
+            "change_id": desired["change_id"],
+            "applied_at": datetime.now().astimezone().isoformat(),
+        }
+        write_atomic(self.sync_state_path, json.dumps(applied).encode("utf-8"))
+        self.sync_state = applied
+        LOG.info("Sync interval applied: %ss", desired["sec"])
+        if self.send_attributes({
+            "sync_interval_applied_sec": applied["sec"],
+            "sync_interval_applied_change_id": applied["change_id"],
+            "sync_interval_applied_at": applied["applied_at"],
+        }):
+            self.sync_confirm = False
 
     def updates(self):
         while not self.stop.is_set():
@@ -310,6 +406,7 @@ class Edge:
                     self.store.recovered = False
                 if not (self.status == "Chờ hết phiên" and self.busy()):
                     self.update()
+                self.apply_sync_interval()
             except (requests.RequestException, ConnectionError) as exc:
                 LOG.warning("Cannot reach ThingsBoard (%s)", type(exc).__name__)
                 self.status = "Chờ kết nối"
@@ -343,7 +440,7 @@ class Edge:
                     elif self.path != "/api/state":
                         self.send_json(404, {"error": "not found"})
                     else:
-                        self.send_json(200, monitor_snapshot(edge.manager.snapshot(), edge.vision))
+                        self.send_json(200, monitor_snapshot(edge.current_m2_state(), edge.vision))
 
                 def do_POST(self):
                     self.send_json(405, {"error": "method not allowed"})
@@ -386,17 +483,31 @@ class Edge:
                 self.mqtt.disconnect()
                 self.mqtt.loop_stop()
                 self.api.http.close()
+                self.m2_http.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", type=Path, default=HOME / "iot-laptop")
     parser.add_argument("--vision", default="http://127.0.0.1:18767")
+    parser.add_argument("--kiosk-m2", default=None)
+    parser.add_argument(
+        "--sync-timer-dropin",
+        type=Path,
+        default=Path.home() / ".config/systemd/user/pbl6-conversation-sync.timer.d/20-thingsboard-interval.conf",
+    )
+    parser.add_argument("--sync-timer-unit", default="pbl6-conversation-sync.timer")
     parser.add_argument("--port", type=int, default=18765)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     config = json.loads((args.folder / "device.json").read_bytes())
-    edge = Edge(args.folder, config)
+    edge = Edge(
+        args.folder,
+        config,
+        kiosk_m2_url=args.kiosk_m2,
+        sync_timer_dropin=args.sync_timer_dropin,
+        sync_timer_unit=args.sync_timer_unit,
+    )
     model = edge.store.boot()
     from deployment.m2.remote_clients import SplitClassifierClient
     from deployment.m2.server import create_app

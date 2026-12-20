@@ -13,7 +13,7 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 let connection: DatabaseSync | undefined;
 
 export function database() {
-  if (connection) return connection;
+  if (connection?.isOpen) return connection;
   const path = storageDirectory();
   mkdirSync(path, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(path, 'admin.sqlite'));

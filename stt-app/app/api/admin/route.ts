@@ -4,6 +4,7 @@ import { boundedBody, isFunnelRequest, requireLocalOrigin } from '../../../src/s
 import { createHash } from 'node:crypto';
 import { clearConversationsWith } from '../../../src/server/storage';
 import { resendChange, activate, finishChange, invite, mailReady, requestReset, resetPassword, startChange } from '../../../src/server/passwordReset';
+import { getSyncIntervalStatus, setSyncInterval } from '../../../src/server/thingsboardSync';
 
 export const runtime = 'nodejs';
 
@@ -19,13 +20,17 @@ function requireSetupCode(value: unknown) {
     throw new AppError('setup_code', 'Cần mã khởi tạo của chủ homelab.', 403);
 }
 
-export function GET(request: Request) {
+export async function GET(request: Request) {
   try {
     requireLocalOrigin(request);
     const account = current(request);
     const user = account && { ...account,
       hasEmail: Boolean(database().prepare('SELECT 1 FROM recovery WHERE name=?').get(account.name)) };
     const url = new URL(request.url);
+    if (url.searchParams.get('syncConfig') === '1') {
+      requireUser(request);
+      return jsonResponse({ syncConfig: await getSyncIntervalStatus() });
+    }
     if (!url.searchParams.has('details')) return jsonResponse({ setup: !configured(), user, needsCode: process.env.PBL6_ADMIN_ONLY === '1' });
     requireUser(request);
     const db = database();
@@ -223,6 +228,10 @@ export async function POST(request: Request) {
       if (!Number.isSafeInteger(body.id) || !db.prepare('UPDATE alerts SET acknowledged=? WHERE id=? AND acknowledged IS NULL').run(user.name,body.id).changes)
         throw new AppError('alert','Cảnh báo đã thay đổi. Hãy làm mới.');
       audit(user.name,'Xác nhận cảnh báo',String(body.id));
+    } else if (action === 'setSyncInterval') {
+      const syncConfig = await setSyncInterval(body.intervalSec);
+      audit(user.name, 'Đổi chu kỳ đồng bộ', `${body.intervalSec}s`);
+      return jsonResponse({ ok: true, syncConfig });
     } else if (action === 'add') {
       if (process.env.PBL6_ADMIN_ONLY === '1') throw new AppError('invite','Hãy gửi lời mời.',403);
       if (body.role !== undefined && body.role !== 'admin') throw new AppError('role','Quyền không hợp lệ.');
