@@ -21,6 +21,7 @@ interface SlrDockProps {
   errorMessage?: string | null;
   busy?: boolean;
   compact?: boolean;
+  modelInfo?: { signingModel: string | null; otaVersion: string | null } | null;
   onStop: () => void;
 }
 
@@ -39,6 +40,7 @@ export function SlrDock({
   errorMessage,
   busy = false,
   compact = false,
+  modelInfo,
   onStop,
 }: SlrDockProps) {
   const status = signingIndicator(running, draining, segmenterState, arms, wsConnected);
@@ -93,6 +95,15 @@ export function SlrDock({
         <span className={`text-[14px] leading-snug ${compact ? 'hidden' : ''}`}>{remaining != null && wsConnected ? 'Ký tiếp để nối câu' : status.detail}</span>
       </section>
       </div>
+
+      {modelInfo && (modelInfo.signingModel || modelInfo.otaVersion) && (
+        <div
+          data-testid="slr-dock-model"
+          className="rounded-lg border border-[#DCE3EA] bg-[#F5F7F9] px-2.5 py-1 text-center font-mono text-[12px] text-[#4F5D6B]"
+        >
+          Model: {modelInfo.signingModel ?? '—'}{modelInfo.otaVersion ? ` · OTA: ${modelInfo.otaVersion}` : ''}
+        </div>
+      )}
 
       {errorMessage && (
         <p

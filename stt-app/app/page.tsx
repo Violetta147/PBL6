@@ -75,6 +75,8 @@ export default function Home() {
     inference_seconds?: number;
   } | null>(null);
   const [slrError, setSlrError] = useState<string | null>(null);
+  const [modelInfo, setModelInfo] = useState<{ signingModel: string | null; otaVersion: string | null } | null>(null);
+  const sendKeyRef = useRef<{ fp: string; id: string } | null>(null);
 
   conversationRef.current = conversation;
   const { ready, session: activeSessionIdRef, live: liveGlosses, start, recognize, close, snapshot,
@@ -90,10 +92,21 @@ export default function Home() {
   useEffect(() => {
     setHasMounted(true);
     setSlrSettings(loadSlrSettings());
+    let disposed = false;
+    const readModel = () => {
+      void fetch('/api/model-info', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => { if (!disposed && d) setModelInfo(d); })
+        .catch(() => {});
+    };
+    readModel();
+    const timer = setInterval(readModel, 15000);
     const onGesture = () => unlockAudio();
     window.addEventListener('pointerdown', onGesture, { once: true, passive: true });
     window.addEventListener('keydown', onGesture, { once: true, passive: true });
     return () => {
+      disposed = true;
+      clearInterval(timer);
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('keydown', onGesture);
     };
@@ -221,12 +234,18 @@ export default function Home() {
       if (phone.connecting) return false;
       if (phone.token) return phone.send({ text, sources, signGlosses, signSentence });
       const currentConv = conversationRef.current;
+      const fp = `${currentConv?.id ?? 'new'}:${text}`;
+      if (!sendKeyRef.current || sendKeyRef.current.fp !== fp) {
+        sendKeyRef.current = { fp, id: crypto.randomUUID().replace(/-/g, '') };
+      }
+      const clientRequestId = sendKeyRef.current.id;
       if (!currentConv) {
         // First message of conversation
         const response = await fetch('/api/conversations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, sources, signGlosses, signSentence }),
+          body: JSON.stringify({ text, sources, signGlosses, signSentence, clientRequestId }),
+          signal: AbortSignal.timeout(15000),
         });
 
         if (!response.ok) {
@@ -235,6 +254,7 @@ export default function Home() {
 
         const data: { conversation: Conversation; message: Message } =
           await response.json();
+        sendKeyRef.current = null;
         conversationRef.current = data.conversation;
         setConversation(data.conversation);
         setMessages([data.message]);
@@ -250,7 +270,8 @@ export default function Home() {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, sources, signGlosses, signSentence }),
+            body: JSON.stringify({ text, sources, signGlosses, signSentence, clientRequestId }),
+            signal: AbortSignal.timeout(15000),
           }
         );
 
@@ -259,7 +280,8 @@ export default function Home() {
         }
 
         const newMessage: Message = await response.json();
-        setMessages((prev) => [...prev, newMessage]);
+        sendKeyRef.current = null;
+        setMessages((prev) => (prev.some((m) => m.id === newMessage.id) ? prev : [...prev, newMessage]));
         return true;
       }
     } catch {
@@ -553,6 +575,7 @@ export default function Home() {
             errorMessage={slrError}
             busy={slrBusy}
             compact={isOskOpen}
+            modelInfo={modelInfo}
             onStop={() => void handleToggleSigning()}
           />
         )}
@@ -597,6 +620,7 @@ export default function Home() {
         onActiveConversationDeleted={handleActiveConversationDeleted}
         slrSettings={slrSettings}
         onSlrSettingsChange={handleSlrSettingsChange}
+        modelInfo={modelInfo}
       />
     </main>
   );

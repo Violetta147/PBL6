@@ -109,13 +109,22 @@ function speakWithBrowserSynthesis(item: SentenceItem, done: () => void): void {
   const voice = window.speechSynthesis.getVoices().find(v => v.lang.toLowerCase().startsWith('vi'));
   if (voice) utterance.voice = voice;
   let finished = false;
+  let started = false;
   const finish = (status = '') => {
     if (finished) return;
     finished = true;
+    clearTimeout(guard);
     item.onStatus?.(status);
     done();
   };
-  utterance.onstart = () => item.onStatus?.('Đang đọc câu…');
+  // Never let a silent/unvoiced browser speechSynthesis stall the sequential queue.
+  const guard = setTimeout(() => {
+    if (!started) finish('Không đọc được câu trên thiết bị này.');
+  }, 1500);
+  utterance.onstart = () => {
+    started = true;
+    item.onStatus?.('Đang đọc câu…');
+  };
   utterance.onend = () => finish('');
   utterance.onerror = () => finish('Không đọc được câu trên thiết bị này.');
   window.speechSynthesis.speak(utterance);

@@ -6,7 +6,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from iot.edge import DeviceAPI, Edge, Measures, can_read_status, fetch_kiosk_m2_state, gateway, monitor_snapshot, vision_available
-from iot.model_update import BUNDLE, FACTORY, Releases, digest, header
+from iot.model_update import BUNDLE, FACTORY, Releases, digest, extract_c1_pair_bundle, header
 
 
 def test_private_gateway():
@@ -172,3 +172,25 @@ def test_apply_sync_interval_writes_dropin_and_confirms_on_reconnect(tmp_path, m
     Edge.apply_sync_interval(edge)
     assert len(reloads) == 1
     assert len(published) == 2
+
+
+def test_extract_c1_pair_bundle_rejects_traversal_and_accepts_valid_pair(tmp_path):
+    import io, tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in [("c1_joint.onnx", b"j"), ("c1_joint_motion.onnx", b"jm")]:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    out = extract_c1_pair_bundle(buf.getvalue(), tmp_path)
+    assert out["c1_joint.onnx"].read_bytes() == b"j"
+    assert out["c1_joint_motion.onnx"].read_bytes() == b"jm"
+
+    bad = io.BytesIO()
+    with tarfile.open(fileobj=bad, mode="w:gz") as tf:
+        info = tarfile.TarInfo("../evil.onnx")
+        info.size = 1
+        tf.addfile(info, io.BytesIO(b"x"))
+    with pytest.raises(ValueError, match="Unsupported"):
+        extract_c1_pair_bundle(bad.getvalue(), tmp_path)

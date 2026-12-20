@@ -282,13 +282,19 @@ class Edge:
 
     def identity(self):
         model = self.controller.bone_classifier.identity
-        return {"current_sw_title": TITLE, "current_sw_version": model["sw_version"],
-                "model_sha256": model["onnx_sha256"], "ota_status": self.status}
+        return {
+            "current_sw_title": TITLE,
+            "current_sw_version": model.get("sw_version", "unknown"),
+            "model_id": model.get("model_id", TITLE),
+            "model_sha256": model.get("onnx_sha256", ""),
+            "ota_status": self.status,
+        }
 
     def report(self, stage, label):
         self.status = label
-        LOG.info("OTA %s · %s", stage, label)
-        self.send({**self.identity(), "sw_state": stage})
+        ident = self.identity()
+        LOG.info("OTA %s · %s (version=%s, model=%s)", stage, label, ident["current_sw_version"], ident["model_id"])
+        self.send({**ident, "sw_state": stage})
 
     def monitor_vision(self):
         with requests.Session() as http:

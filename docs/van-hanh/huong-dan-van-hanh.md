@@ -35,6 +35,7 @@ systemctl --user status pbl6-conversation-sync.timer pbl6-sync-tunnel.service --
 ## Xem log trực tiếp khi demo cho giảng viên
 
 - **Xem log Docker trên trình duyệt (Dozzle, chỉ-đọc):** nhấp đúp [iot/open-dozzle.cmd](../../iot/open-dozzle.cmd) (hoặc [iot/connect.cmd](../../iot/connect.cmd)) để mở [Dozzle](http://127.0.0.1:18081).
+- **Xem log trực tiếp trên Pi (OTA + Kiosk/TTS + Sync):** nhấp đúp [iot/pi-logs.cmd](../../iot/pi-logs.cmd).
 - **Mở nhanh 1 lần bấm từ terminal laptop:** chạy file [iot/demo-logs.cmd](../../iot/demo-logs.cmd) để xem ngay danh sách container Docker và log trực tiếp của Web Admin (`admin` + `team`) trên Homelab.
 - **Hoặc chạy thủ công qua SSH:**
   - Log Web Admin & Funnel trên Homelab: `ssh violetta-ts "docker compose -p pbl6-admin logs -f --tail=40 admin team"`
