@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +11,18 @@ export type StorageData = {
   schemaVersion: 1;
   conversations: Conversation[];
   messages: Message[];
+  sync?: ConversationOutbox;
 };
+
+type PendingChange = {
+  sequence: number;
+  kind: 'create' | 'message' | 'rename' | 'delete';
+  id: string;
+  time: string;
+  messageId?: string;
+  title?: string;
+};
+type ConversationOutbox = { stream: string; sequence: number; pending: PendingChange[] };
 
 const defaults: StorageData = {
   schemaVersion: 1,
@@ -80,6 +92,7 @@ export async function readStorage(): Promise<StorageData> {
       schemaVersion: 1,
       conversations: data.conversations,
       messages: data.messages,
+      sync: data.sync,
     };
   } catch {
     throw new AppError('storage_invalid', 'File dữ liệu hội thoại không hợp lệ.', 500);
@@ -106,6 +119,74 @@ function serializeWrite<T>(op: () => Promise<T>): Promise<T> {
   const result = writes.then(op);
   writes = result.catch(() => {});
   return result;
+}
+
+function queue(outbox: ConversationOutbox, change: Omit<PendingChange, 'sequence'>) {
+  outbox.pending.push({ ...change, sequence: ++outbox.sequence });
+}
+
+function enableSync(data: StorageData) {
+  if (data.sync || process.env.PBL6_QUEUE_CONVERSATIONS !== '1' || process.env.PBL6_ADMIN_ONLY === '1') return false;
+  const outbox = data.sync = { stream: randomUUID(), sequence: 0, pending: [] };
+  const titles = new Map(data.conversations.map(conversation => [conversation.id, conversation.title]));
+  const created = new Set<string>();
+  for (const message of data.messages) {
+    const id = message.conversationId;
+    const title = titles.get(id);
+    if (title === undefined) continue;
+    queue(outbox, { kind: created.has(id) ? 'message' : 'create', id, time: message.createdAt, messageId: message.id, title });
+    created.add(id);
+  }
+  return true;
+}
+
+export function initializeConversationQueue() {
+  return serializeWrite(async () => {
+    const data = await readStorage();
+    if (enableSync(data)) await writeStorageAtomic(data);
+  });
+}
+
+async function recordChange(data: StorageData, change: Omit<PendingChange, 'sequence'>) {
+  const outbox = data.sync;
+  if (!outbox || process.env.PBL6_ADMIN_ONLY === '1') return;
+  const ack = await readFile(join(storageDirectory(), 'conversation-sync-ack.json'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '{}';
+  });
+  // The app owns the conversation file. The worker owns the acknowledgement file.
+  const receipt = JSON.parse(ack);
+  if (receipt.stream === outbox.stream && Number.isSafeInteger(receipt.sequence) && receipt.sequence <= outbox.sequence) {
+    const first = outbox.pending.findIndex(entry => entry.sequence > receipt.sequence);
+    outbox.pending = first < 0 ? [] : outbox.pending.slice(first);
+  }
+  if (change.kind === 'delete') outbox.pending = outbox.pending.filter(entry => entry.id !== change.id);
+  queue(outbox, change);
+}
+
+export function clearConversationsWith(clearAdmin: () => void): Promise<void> {
+  return serializeWrite(async () => {
+    const dir = storageDirectory();
+    const source = join(dir, 'conversations.json');
+    const staged = join(dir, `.reset-${randomUUID()}.json`);
+    let moved = false;
+    try {
+      renameSync(source, staged);
+      moved = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    try {
+      clearAdmin();
+    } catch (error) {
+      if (moved) renameSync(staged, source);
+      throw error;
+    }
+    if (moved) {
+      try { rmSync(staged); }
+      catch (error) { console.error('Could not remove staged conversation data after admin reset', error); }
+    }
+  });
 }
 
 function sanitizeSources(sources: unknown): MessageSource[] {
@@ -211,6 +292,7 @@ export function createConversationWithFirstMessage(
     const cleanSources: MessageSource[] = sanitizeSources(sources);
 
     const data = await readStorage();
+    enableSync(data);
     const now = new Date().toISOString();
     const conversationId = randomUUID();
     const messageId = randomUUID();
@@ -236,6 +318,7 @@ export function createConversationWithFirstMessage(
     data.conversations.push(conversation);
     data.messages.push(message);
 
+    await recordChange(data, { kind: 'create', id: conversationId, time: now, title, messageId });
     await writeStorageAtomic(data);
     return { conversation, message };
   });
@@ -260,6 +343,7 @@ export function appendMessage(
     if (!conv) {
       throw new AppError('conversation_not_found', 'Không tìm thấy hội thoại.', 404);
     }
+    enableSync(data);
 
     const now = new Date().toISOString();
     const messageId = randomUUID();
@@ -277,6 +361,7 @@ export function appendMessage(
     conv.messageCount += 1;
     data.messages.push(message);
 
+    await recordChange(data, { kind: 'message', id: conversationId, time: now, messageId });
     await writeStorageAtomic(data);
     return message;
   });
@@ -291,8 +376,10 @@ export function renameConversation(id: string, newTitle: string): Promise<Conver
     }
 
     const normalized = normalizeTitle(newTitle || '');
-    if (normalized) {
+    if (normalized && normalized !== conv.title) {
+      enableSync(data);
       conv.title = normalized;
+      await recordChange(data, { kind: 'rename', id, time: new Date().toISOString(), title: normalized });
     }
     // Note: updatedAt is deliberately preserved unchanged
 
@@ -311,6 +398,7 @@ export function deleteConversations(
 
     const targetSet = new Set(ids);
     const data = await readStorage();
+    enableSync(data);
 
     const deletedIds: string[] = [];
     data.conversations = data.conversations.filter(c => {
@@ -324,6 +412,8 @@ export function deleteConversations(
     const deletedSet = new Set(deletedIds);
     data.messages = data.messages.filter(m => !deletedSet.has(m.conversationId));
 
+    const time = new Date().toISOString();
+    for (const id of deletedIds) await recordChange(data, { kind: 'delete', id, time });
     await writeStorageAtomic(data);
     return { deletedIds, deletedCount: deletedIds.length };
   });

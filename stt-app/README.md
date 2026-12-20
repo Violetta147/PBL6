@@ -69,13 +69,7 @@ Sau khi duyệt luồng giao diện, hoàn thiện thu và dừng trên Pi cùng
 
 Web Admin trên homelab giúp nhóm quản lý và theo dõi Sign to Speech.
 
-```mermaid
-flowchart LR
-    M["Thành viên"] --> W["Web Admin"]
-    W --> D["Dữ liệu nhóm"]
-    P["Pi / M2"] --> W
-    W --> T["Lịch sử và cảnh báo thiết bị"]
-```
+Xem [sơ đồ luồng dữ liệu Pi và homelab](../README.md#luồng-dữ-liệu-pi-và-homelab).
 
 - **Quản lý hội thoại:** xem, tạo, đổi tên, xóa và xuất danh sách.
 - **Quản lý thành viên:** phân quyền, mời người dùng và tự đặt lại mật khẩu qua Gmail.

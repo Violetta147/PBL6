@@ -2,9 +2,21 @@ import { audit, configured, credentials, current, database, requireUser, session
 import { AppError, errorResponse, jsonResponse } from '../../../src/server/errors';
 import { boundedBody, requireLocalOrigin } from '../../../src/server/http';
 import { createHash } from 'node:crypto';
+import { clearConversationsWith } from '../../../src/server/storage';
 import { resendChange, activate, finishChange, invite, mailReady, requestReset, resetPassword, startChange } from '../../../src/server/passwordReset';
 
 export const runtime = 'nodejs';
+
+function canResetDatabase(request: Request) {
+  return process.env.PBL6_ADMIN_ONLY === '1' && /^127\.0\.0\.1:\d+$/.test(request.headers.get('host') ?? '');
+}
+
+function requireSetupCode(value: unknown) {
+  if (process.env.PBL6_ADMIN_ONLY !== '1') return;
+  const code = typeof value === 'string' ? value.trim() : '';
+  if (!code || createHash('sha256').update(code).digest('hex') !== process.env.PBL6_SETUP_HASH)
+    throw new AppError('setup_code', 'Cần mã khởi tạo của chủ homelab.', 403);
+}
 
 export function GET(request: Request) {
   try {
@@ -29,6 +41,7 @@ export function GET(request: Request) {
     return jsonResponse({
       users: accounts ? db.prepare('SELECT name,role,email FROM users LEFT JOIN recovery USING(name) ORDER BY name').all() : [],
       mailReady: mailReady(),
+      canResetDatabase: accounts && canResetDatabase(request),
       invites: accounts ? db.prepare('SELECT name,email,expires FROM invites ORDER BY expires DESC').all() : [],
       audit: user?.role === 'admin' && (view === 'audit' || view === '1') ? db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 100').all() : [],
       alerts: events ? db.prepare('SELECT * FROM alerts WHERE device=? AND (resolved IS NULL OR resolved>=?) ORDER BY id DESC LIMIT 100').all(device,start) : [],
@@ -70,11 +83,7 @@ export async function POST(request: Request) {
       return jsonResponse({ok:true});
     }
     if (action === 'setup' || action === 'login') {
-      if (action === 'setup' && process.env.PBL6_ADMIN_ONLY === '1') {
-        const code = typeof body.code === 'string' ? body.code.trim() : '';
-        if (!code || createHash('sha256').update(code).digest('hex') !== process.env.PBL6_SETUP_HASH)
-          throw new AppError('setup_code', 'Cần mã khởi tạo của chủ homelab.', 403);
-      }
+      if (action === 'setup') requireSetupCode(body.code);
       await credentials(name, body.password, action, 'admin', team);
       const response = jsonResponse({ ok: true });
       response.headers.set('Set-Cookie', sessionCookie(name));
@@ -82,6 +91,35 @@ export async function POST(request: Request) {
       return response;
     }
     const user = requireUser(request, action !== 'logout');
+    if (action === 'resetDatabase') {
+      if (!canResetDatabase(request)) throw new AppError('local_only', 'Mở Web Admin qua đường quản trị riêng.', 403);
+      if (body.confirmation !== 'RESET') throw new AppError('confirmation', 'Nhập RESET để xác nhận.');
+      requireSetupCode(body.code);
+      await credentials(user.name, body.password, 'login', 'admin');
+      await clearConversationsWith(() => {
+        requireUser(request, true);
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.exec(`
+            DELETE FROM sessions;
+            DELETE FROM email_checks;
+            DELETE FROM recovery;
+            DELETE FROM invites;
+            DELETE FROM users;
+            DELETE FROM readings;
+            DELETE FROM alerts;
+            DELETE FROM audit;
+          `);
+          db.exec('COMMIT');
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+      });
+      const response = jsonResponse({ ok: true });
+      response.headers.set('Set-Cookie', sessionCookie());
+      return response;
+    }
     if (action === 'logout') {
       db.prepare('DELETE FROM sessions WHERE token=?').run(token(request));
       audit(user.name,'Đăng xuất');
