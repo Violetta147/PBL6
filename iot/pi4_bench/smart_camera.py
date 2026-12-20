@@ -45,7 +45,7 @@ def target(data):
     height = hips - shoulders
     if height < 0.12:
         return "MOVE_CLOSER", None
-    if height > 0.38:
+    if height > 0.40:
         return "STEP_BACK", None
     # Approximate crown and knee line from upright torso. Verify actual hands separately.
     top, bottom = shoulders - 0.65 * height, hips + 0.85 * height

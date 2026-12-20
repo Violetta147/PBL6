@@ -20,6 +20,7 @@ class TestFraming(unittest.TestCase):
         self.assertEqual(camera.target(data), ("NO_POSE", None))
         self.assertEqual(camera.target(pose(float("nan")))[0], "NO_POSE")
         self.assertEqual(camera.target(pose(hips=0.8))[0], "STEP_BACK")
+        self.assertEqual(camera.target(pose(shoulders=0.26, hips=0.647))[0], "TRACK")
         self.assertEqual(camera.target(pose(hips=0.4))[0], "MOVE_CLOSER")
 
     def test_center_and_outlier(self):
