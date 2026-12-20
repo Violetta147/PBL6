@@ -148,15 +148,7 @@ test('camera uses full portrait width with compact status and server rest timer'
   await expect(page.getByTestId('slr-dock-stop')).toBeInViewport();
 });
 
-test('conversation Read button speaks the displayed message in Vietnamese', async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, 'speechSynthesis', { value: {
-      cancel() {}, getVoices: () => [],
-      speak(u: SpeechSynthesisUtterance) {
-        (window as unknown as { spoken: unknown }).spoken = { text: u.text, lang: u.lang };
-      },
-    } });
-  });
+test('kiosk hides manual Read button in conversation view while preserving message display', async ({ page }) => {
   const now = new Date().toISOString();
   const conversation = { id: 'read-test', title: 'Tin nhắn', createdAt: now, updatedAt: now, messageCount: 1 };
   await page.route('**/api/conversations', route => route.fulfill({ json: [conversation] }));
@@ -166,9 +158,8 @@ test('conversation Read button speaks the displayed message in Vietnamese', asyn
   await page.goto('/');
   await page.getByTestId('history-button').click();
   await page.getByTestId('history-item-read-test').click();
-  await page.getByTestId('message-read-button').click();
-  expect(await page.evaluate(() => (window as unknown as { spoken: unknown }).spoken))
-    .toEqual({ text: 'Tôi cần hỗ trợ.', lang: 'vi-VN' });
+  await expect(page.getByTestId('message-text')).toHaveText(['Tôi cần hỗ trợ.']);
+  await expect(page.getByTestId('message-read-button')).toHaveCount(0);
 });
 
 test('portrait settings tabs and signing camera use the full width', async ({ page }) => {

@@ -8,7 +8,7 @@ import { AppError } from './errors';
 import { MIN_GLOSSES_FOR_TRANSLATION, VIT5_DRAFT_MODEL, type NeuralDraft } from '../lib/signTranslation';
 import { translateGlosses } from '../lib/glossTranslation';
 import { runtimePlatform } from './settings';
-import { acknowledgedSequences } from './conversation-sync-log.mjs';
+import { acknowledgedSequences, readAckReceipt } from './conversation-sync-log.mjs';
 
 export type StorageData = {
   schemaVersion: 1;
@@ -136,14 +136,10 @@ function queue(outbox: ConversationOutbox, change: Omit<PendingChange, 'sequence
 async function queueConversation(data: StorageData, conversation: Conversation) {
   if (conversation.sharingEnabled !== true || process.env.PBL6_ADMIN_ONLY === '1') return;
   const outbox = data.sync ??= { stream: randomUUID(), sequence: 0, pending: [], queued: {} };
-  const ack = await readFile(join(storageDirectory(), 'conversation-sync-ack.json'), 'utf8').catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-    return '{}';
-  });
   // The app owns the conversation file. The worker owns the acknowledgement file.
-  const receipt = JSON.parse(ack);
+  const receipt = await readAckReceipt(join(storageDirectory(), 'conversation-sync-ack.json'));
   const device = process.env.PBL6_CONVERSATION_SYNC_DEVICE ?? 'pi';
-  const acknowledged = acknowledgedSequences(receipt?.device === device ? receipt : null, outbox.stream);
+  const acknowledged = acknowledgedSequences(receipt?.device === device ? receipt : null, outbox.stream, outbox.sequence);
   outbox.pending = outbox.pending.filter(entry => !acknowledged.has(entry.sequence));
 
   const { id, title } = conversation;

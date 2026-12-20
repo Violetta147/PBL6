@@ -538,3 +538,58 @@ test('closed turns persist once, survive delayed ViT5, and sync a single update 
   assert.equal(stored?.messages[2].signSentence?.model, 'local-gloss-rules');
   await call('disconnect', {}, invite.token);
 });
+
+test('#13: retry with same clientRequestId keeps one message; new clientRequestId appends a second', async () => {
+  const { POST: postConv } = await import('../app/api/conversations/route');
+  const { GET: getConv } = await import('../app/api/conversations/[id]/route');
+  const { POST: postReply } = await import('../app/api/conversations/[id]/messages/route');
+  const reqId1 = 'retry_' + 'a'.repeat(16);
+  const r1 = await postConv(req('/api/conversations', {
+    method: 'POST',
+    body: JSON.stringify({ text: 'Xin chào', sources: ['keyboard'], clientRequestId: reqId1 }),
+  }));
+  assert.equal(r1.status, 201);
+  const created = await r1.json();
+
+  // Retry with same clientRequestId
+  const r1Retry = await postConv(req('/api/conversations', {
+    method: 'POST',
+    body: JSON.stringify({ text: 'Xin chào', sources: ['keyboard'], clientRequestId: reqId1 }),
+  }));
+  assert.equal(r1Retry.status, 201);
+  assert.equal((await r1Retry.json()).conversation.id, created.conversation.id);
+
+  // Append message with same clientRequestId twice, then intentionally send again with new clientRequestId
+  const reqId2 = 'msg_' + 'b'.repeat(16);
+  const reqId3 = 'msg_' + 'c'.repeat(16);
+  const m1 = await postReply(
+    req(`/api/conversations/${created.conversation.id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text: 'Cảm ơn', sources: ['keyboard'], clientRequestId: reqId2 }),
+    }),
+    { params: Promise.resolve({ id: created.conversation.id }) }
+  );
+  const m1Retry = await postReply(
+    req(`/api/conversations/${created.conversation.id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text: 'Cảm ơn', sources: ['keyboard'], clientRequestId: reqId2 }),
+    }),
+    { params: Promise.resolve({ id: created.conversation.id }) }
+  );
+  const m2 = await postReply(
+    req(`/api/conversations/${created.conversation.id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text: 'Cảm ơn', sources: ['keyboard'], clientRequestId: reqId3 }),
+    }),
+    { params: Promise.resolve({ id: created.conversation.id }) }
+  );
+  assert.equal((await m1.json()).id, (await m1Retry.json()).id);
+  assert.notEqual((await m2.json()).id, undefined);
+
+  const detail = await getConv(
+    req(`/api/conversations/${created.conversation.id}`),
+    { params: Promise.resolve({ id: created.conversation.id }) }
+  );
+  const detailData = await detail.json();
+  assert.equal(detailData.messages.length, 3);
+});

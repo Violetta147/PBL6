@@ -76,6 +76,22 @@ async function resolveParams<T>(context: RouteContext<T>): Promise<T> {
   return Promise.resolve(context.params);
 }
 
+const idempotentWrites = new Map<string, { fingerprint: string; status: number; payload: unknown }>();
+function readIdempotent(key: unknown, fingerprint: string) {
+  if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(key)) return null;
+  const hit = idempotentWrites.get(key);
+  if (!hit || hit.fingerprint !== fingerprint) return null;
+  return hit;
+}
+function saveIdempotent(key: unknown, fingerprint: string, status: number, payload: unknown) {
+  if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(key)) return;
+  if (idempotentWrites.size >= 64) {
+    const oldest = idempotentWrites.keys().next().value;
+    if (oldest !== undefined) idempotentWrites.delete(oldest);
+  }
+  idempotentWrites.set(key, { fingerprint, status, payload });
+}
+
 // Conversation Handlers
 export async function getConversationsHandler(request: Request): Promise<Response> {
   try {
@@ -128,7 +144,11 @@ export async function postConversationHandler(request: Request): Promise<Respons
     if (!body || typeof body !== 'object' || typeof body.text !== 'string') {
       throw new AppError('text_missing', 'Nội dung tin nhắn không hợp lệ.', 400);
     }
+    const fp = `create:${body.text}`;
+    const cached = readIdempotent(body.clientRequestId, fp);
+    if (cached) return jsonResponse(cached.payload, cached.status);
     const result = await createConversationWithFirstMessage(body.text, body.sources, body.signGlosses, body.signSentence);
+    saveIdempotent(body.clientRequestId, fp, 201, result);
     const actor = current(request);
     if (actor) audit(actor.name, 'Tạo hội thoại', result.conversation.id);
     return jsonResponse(result, 201);
@@ -230,7 +250,11 @@ export async function postMessageHandler(
     if (!body || typeof body !== 'object' || typeof body.text !== 'string') {
       throw new AppError('text_missing', 'Nội dung tin nhắn không hợp lệ.', 400);
     }
+    const fp = `msg:${id}:${body.text}`;
+    const cached = readIdempotent(body.clientRequestId, fp);
+    if (cached) return jsonResponse(cached.payload, cached.status);
     const message = await appendMessage(id, body.text, body.sources, body.signGlosses, body.signSentence);
+    saveIdempotent(body.clientRequestId, fp, 201, message);
     return jsonResponse(message, 201);
   } catch (error) {
     return errorResponse(error);

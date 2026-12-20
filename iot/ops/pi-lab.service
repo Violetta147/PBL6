@@ -5,7 +5,7 @@ Description=PBL6 ThingsBoard M2 lab
 WorkingDirectory=%h/pbl6-iot-lab
 Environment=PYTHONPATH=%h/pbl6-iot-lab/deps
 ExecStartPre=/bin/sh -c 'ip route get 100.109.58.58 | grep -qw tailscale0'
-ExecStart=%h/pbl6-venv/bin/python -u -m iot.edge --folder device
+ExecStart=%h/pbl6-venv/bin/python -u -m iot.edge --folder device --vision http://127.0.0.1:8767 --kiosk-m2 http://127.0.0.1:8765
 Restart=on-failure
 RestartSec=20
 TimeoutStopSec=60

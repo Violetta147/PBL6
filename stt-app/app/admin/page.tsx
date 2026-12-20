@@ -37,6 +37,44 @@ type PaginatedConversations = {
   pageSize: number;
   totalPages: number;
   generatedAt: string;
+  syncStatus?: SyncStatusSummary;
+};
+type SyncChangeKind = 'create' | 'message' | 'rename' | 'delete';
+type ReceivedChangeItem = {
+  id: string;
+  sequence: number;
+  kind: SyncChangeKind;
+  conversationId: string | null;
+  title: string;
+  deleted: boolean;
+  sources: MessageSource[];
+  time: string;
+  receivedAt: string;
+};
+type SyncStatusSummary = {
+  lastReceivedAt: string | null;
+  totalReceipts: number;
+  activeConversations: number;
+  deletedConversations: number;
+};
+type PaginatedChanges = {
+  items: ReceivedChangeItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  syncStatus: SyncStatusSummary;
+};
+type SyncIntervalStatus = {
+  configured: boolean;
+  reachable: boolean;
+  status: 'applied' | 'pending' | 'unconfigured' | 'unreachable';
+  desiredSec: number | null;
+  desiredChangeId: string | null;
+  requestedAt: string | null;
+  appliedSec: number | null;
+  appliedChangeId: string | null;
+  appliedAt: string | null;
 };
 type Device = SlrSnapshot & {
   pose_fps?: number;
@@ -54,6 +92,23 @@ const sources: Record<MessageSource, string> = {
   keyboard: 'Bàn phím',
   external: 'Nguồn ngoài',
 };
+
+const changeKinds: Record<SyncChangeKind, string> = {
+  create: 'Tạo hội thoại',
+  message: 'Thêm câu',
+  rename: 'Đổi tên',
+  delete: 'Xóa hội thoại',
+};
+
+const syncIntervalOptions = [
+  { value: 30, label: '30 giây' },
+  { value: 60, label: '1 phút' },
+  { value: 120, label: '2 phút' },
+  { value: 300, label: '5 phút (mặc định)' },
+  { value: 600, label: '10 phút' },
+  { value: 900, label: '15 phút' },
+  { value: 1800, label: '30 phút' },
+];
 
 const tabs: Record<Tab, string> = {
   overview: 'Tổng quan',
@@ -198,8 +253,16 @@ function Dashboard({ user }: { user: User }) {
   const [biHour, setBiHour] = useState<number | null>(null);
 
   // Conversations server-side pagination & filters
+  const [historyView, setHistoryView] = useState<'list' | 'changes'>('list');
   const [convData, setConvData] = useState<PaginatedConversations>();
   const [convLoading, setConvLoading] = useState(false);
+  const [changesData, setChangesData] = useState<PaginatedChanges>();
+  const [changesLoading, setChangesLoading] = useState(false);
+  const [changeKind, setChangeKind] = useState<'' | SyncChangeKind>('');
+  const [changeSource, setChangeSource] = useState<'' | MessageSource>('');
+  const [changeFrom, setChangeFrom] = useState('');
+  const [changeTo, setChangeTo] = useState('');
+  const [changesPage, setChangesPage] = useState(1);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [convTopic, setConvTopic] = useState<'' | TopicId>('');
@@ -218,7 +281,7 @@ function Dashboard({ user }: { user: User }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Device telemetry
+  // Device telemetry & remote sync interval
   const [base, setBase] = useState('');
   const [monitoring, setMonitoring] = useState(true);
   const [device, setDevice] = useState<Device>();
@@ -226,6 +289,8 @@ function Dashboard({ user }: { user: User }) {
   const [lastSeen, setLastSeen] = useState<number>();
   const [samples, setSamples] = useState<Sample[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [syncConfig, setSyncConfig] = useState<SyncIntervalStatus>();
+  const [selectedIntervalSec, setSelectedIntervalSec] = useState<number>(300);
   const ready = Boolean(overview);
 
   useEffect(() => {
@@ -297,6 +362,38 @@ function Dashboard({ user }: { user: User }) {
     }
   }, [overview?.conversationStatsAvailable, buildConversationParams]);
 
+  const refreshChanges = useCallback(async () => {
+    if (!receivedOnly || overview?.conversationStatsAvailable === false) {
+      setChangesData(undefined);
+      return;
+    }
+    setChangesLoading(true);
+    try {
+      const params = new URLSearchParams({
+        view: 'changes',
+        page: String(changesPage),
+        pageSize: String(pageSize),
+      });
+      if (changeKind) params.set('kind', changeKind);
+      if (changeSource) params.set('source', changeSource);
+      if (changeFrom) params.set('from', changeFrom);
+      if (changeTo) params.set('to', changeTo);
+      const data = await api<PaginatedChanges>('/api/admin/conversation-sync?' + params.toString());
+      setChangesData(data);
+    } finally {
+      setChangesLoading(false);
+    }
+  }, [overview?.conversationStatsAvailable, changesPage, changeKind, changeSource, changeFrom, changeTo]);
+
+  const refreshSyncConfig = useCallback(async () => {
+    const res = await api<{ syncConfig: SyncIntervalStatus }>('/api/admin?syncConfig=1');
+    setSyncConfig(res.syncConfig);
+    const activeSec = res.syncConfig.desiredSec ?? res.syncConfig.appliedSec;
+    if (activeSec && syncIntervalOptions.some(opt => opt.value === activeSec)) {
+      setSelectedIntervalSec(activeSec);
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     await refreshOverview();
   }, [refreshOverview]);
@@ -309,8 +406,25 @@ function Dashboard({ user }: { user: User }) {
 
   useEffect(() => {
     if (tab !== 'history' || !ready || overview?.conversationStatsAvailable === false) return;
-    void refreshConversations().catch(e => setError(messageOf(e)));
-  }, [tab, ready, overview?.conversationStatsAvailable, refreshConversations, revision]);
+    if (receivedOnly && historyView === 'changes') {
+      void refreshChanges().catch(e => setError(messageOf(e)));
+    } else {
+      void refreshConversations().catch(e => setError(messageOf(e)));
+    }
+  }, [tab, ready, historyView, overview?.conversationStatsAvailable, refreshConversations, refreshChanges, revision]);
+
+  useEffect(() => {
+    if (tab !== 'device' || !ready) return;
+    void refreshSyncConfig().catch(() => {});
+  }, [tab, ready, revision, refreshSyncConfig]);
+
+  useEffect(() => {
+    if (tab !== 'device' || syncConfig?.status !== 'pending') return;
+    const timer = setInterval(() => {
+      void refreshSyncConfig().catch(() => {});
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [tab, syncConfig?.status, refreshSyncConfig]);
 
   // Sync non-modal slide-over drawer open/close with detail state
   useEffect(() => {
@@ -514,6 +628,8 @@ function Dashboard({ user }: { user: User }) {
   const hasHistoryFilters = Boolean(
     debouncedQuery || convTopic || convSource || convFrom || convTo || convHour !== '' || convDepth
   );
+  const hasChangeFilters = Boolean(changeKind || changeSource || changeFrom || changeTo);
+  const activeSyncStatus = historyView === 'changes' ? changesData?.syncStatus : convData?.syncStatus;
 
   return (
     <div className={s.shell}>
@@ -1134,6 +1250,194 @@ function Dashboard({ user }: { user: User }) {
 
         {stats && tab === 'history' && (
           <section className={s.panel}>
+            {receivedOnly && (
+              <div className={s.sectionHead}>
+                <div className={s.viewToggle} role="group" aria-label="Chế độ xem hội thoại">
+                  <button
+                    type="button"
+                    className={s.viewTab}
+                    aria-pressed={historyView === 'list'}
+                    onClick={() => setHistoryView('list')}
+                  >
+                    Danh sách
+                  </button>
+                  <button
+                    type="button"
+                    className={s.viewTab}
+                    aria-pressed={historyView === 'changes'}
+                    onClick={() => setHistoryView('changes')}
+                  >
+                    Thay đổi
+                  </button>
+                </div>
+                {activeSyncStatus && (
+                  <span className={s.muted}>
+                    {activeSyncStatus.lastReceivedAt
+                      ? `Đồng bộ gần nhất · ${timestamp(activeSyncStatus.lastReceivedAt)} · ${count(activeSyncStatus.totalReceipts)} biên nhận`
+                      : 'Chưa có biên nhận đồng bộ'}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {historyView === 'changes' && receivedOnly ? (
+              <>
+                <div className={s.filterGrid}>
+                  <select
+                    aria-label="Lọc thao tác"
+                    value={changeKind}
+                    onChange={e => {
+                      setChangeKind(e.target.value as '' | SyncChangeKind);
+                      setChangesPage(1);
+                    }}
+                  >
+                    <option value="">Tất cả thao tác</option>
+                    {Object.entries(changeKinds).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Lọc nguồn câu thay đổi"
+                    value={changeSource}
+                    onChange={e => {
+                      setChangeSource(e.target.value as '' | MessageSource);
+                      setChangesPage(1);
+                    }}
+                  >
+                    <option value="">Tất cả nguồn</option>
+                    {Object.entries(sources).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    aria-label="Thay đổi từ ngày"
+                    value={changeFrom}
+                    onChange={e => {
+                      setChangeFrom(e.target.value);
+                      setChangesPage(1);
+                    }}
+                  />
+                  <input
+                    type="date"
+                    aria-label="Thay đổi đến ngày"
+                    value={changeTo}
+                    onChange={e => {
+                      setChangeTo(e.target.value);
+                      setChangesPage(1);
+                    }}
+                  />
+                  {hasChangeFilters && (
+                    <button
+                      type="button"
+                      className={s.button}
+                      onClick={() => {
+                        setChangeKind('');
+                        setChangeSource('');
+                        setChangeFrom('');
+                        setChangeTo('');
+                        setChangesPage(1);
+                      }}
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  )}
+                </div>
+
+                {changesLoading && !changesData && (
+                  <div className={s.skeletonGrid} role="status" aria-label="Đang tải lịch sử thay đổi…">
+                    <div className={`${s.skeleton} ${s.skeletonRow}`} />
+                    <div className={`${s.skeleton} ${s.skeletonRow}`} />
+                    <div className={`${s.skeleton} ${s.skeletonRow}`} />
+                  </div>
+                )}
+
+                <div className={s.tableScroll} tabIndex={0} role="region" aria-label="Thay đổi hội thoại từ Pi">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Giờ</th>
+                        <th scope="col">Thao tác</th>
+                        <th scope="col">Hội thoại</th>
+                        <th scope="col">Nguồn câu</th>
+                        <th scope="col">Chi tiết</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(changesData?.items ?? []).map(row => (
+                        <tr key={row.id}>
+                          <td>{timestamp(row.time)}</td>
+                          <td>
+                            <span className={s.badge}>{changeKinds[row.kind]}</span>
+                          </td>
+                          <td>
+                            {row.deleted ? (
+                              <span className={s.muted}>Hội thoại đã xóa</span>
+                            ) : (
+                              row.title || 'Hội thoại'
+                            )}
+                          </td>
+                          <td>
+                            {row.kind === 'rename' || row.kind === 'delete' || !row.sources.length
+                              ? '—'
+                              : row.sources.map(src => sources[src]).join(' · ')}
+                          </td>
+                          <td>
+                            {row.conversationId ? (
+                              <button
+                                type="button"
+                                className={s.textButton}
+                                disabled={busy}
+                                onClick={() => {
+                                  if (!canLeaveEditor()) return;
+                                  void run(() => open(row.conversationId!));
+                                }}
+                              >
+                                Mở hội thoại
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {!changesLoading && !(changesData?.items.length ?? 0) && (
+                  <p className={s.muted}>
+                    {hasChangeFilters ? 'Không tìm thấy thay đổi phù hợp.' : 'Chưa có thay đổi nào được đồng bộ.'}
+                  </p>
+                )}
+
+                <div className={s.pagination}>
+                  <span>
+                    {count(changesData?.total ?? 0)} thay đổi · Trang {changesData?.page ?? 1}/
+                    {changesData?.totalPages ?? 1}
+                  </span>
+                  <button
+                    className={s.button}
+                    disabled={(changesData?.page ?? 1) <= 1}
+                    onClick={() => setChangesPage(p => Math.max(1, p - 1))}
+                  >
+                    Trước
+                  </button>
+                  <button
+                    className={s.button}
+                    disabled={(changesData?.page ?? 1) >= (changesData?.totalPages ?? 1)}
+                    onClick={() => setChangesPage(p => p + 1)}
+                  >
+                    Sau
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
             <div className={s.filterGrid}>
               <input
                 type="search"
@@ -1212,109 +1516,6 @@ function Dashboard({ user }: { user: User }) {
                 Xuất CSV
               </button>
             </div>
-
-            <dialog
-              ref={drawer}
-              className={s.drawer}
-              aria-labelledby="drawer-title"
-              onCancel={event => {
-                if (!canLeaveEditor()) {
-                  event.preventDefault();
-                  return;
-                }
-                setDetail(undefined);
-              }}
-            >
-              {detail && (
-                <>
-                  <div className={s.drawerHead}>
-                    <div>
-                      <h2 id="drawer-title">{detail.conversation.title}</h2>
-                      <p className={s.muted}>
-                        {detail.conversation.topicLabel ?? 'Hội thoại'} · {count(detail.messages.length)} tin nhắn · Cập nhật{' '}
-                        {timestamp(detail.conversation.updatedAt)}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      className={s.button}
-                      disabled={busy}
-                      onClick={() => {
-                        if (canLeaveEditor()) setDetail(undefined);
-                      }}
-                    >
-                      Đóng
-                    </button>
-                  </div>
-                  <div className={s.drawerBody}>
-                    {!receivedOnly && (
-                      <form
-                        className={s.toolbar}
-                        onSubmit={event => {
-                          event.preventDefault();
-                          void run(async () => {
-                            await api(
-                              '/api/conversations/' + encodeURIComponent(detail.conversation.id),
-                              json('PATCH', { title: title.trim() })
-                            );
-                            await open(detail.conversation.id);
-                            await refreshOverview();
-                            await refreshConversations();
-                            setNotice('Đã đổi tên hội thoại.');
-                            notify('Đã đổi tên hội thoại.');
-                          });
-                        }}
-                      >
-                        <input
-                          aria-label="Tên hội thoại"
-                          required
-                          maxLength={80}
-                          value={title}
-                          onChange={event => setTitle(event.target.value)}
-                        />
-                        <button className={s.primary} disabled={busy || !title.trim()}>
-                          Lưu tên
-                        </button>
-                      </form>
-                    )}
-                    <ol className={s.messages}>
-                      {detail.messages.map(message => (
-                        <li key={message.id}>
-                          <p>{message.text}</p>
-                          <small>
-                            {timestamp(message.createdAt)} · {message.sources.map(source => sources[source]).join(', ')}
-                          </small>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                  <div className={s.drawerFoot}>
-                    <span className={s.muted}>Tạo lúc {timestamp(detail.conversation.createdAt)}</span>
-                    {!receivedOnly && (
-                      <button
-                        className={s.danger}
-                        disabled={busy}
-                        onClick={() => {
-                          if (!window.confirm('Xóa hội thoại này và toàn bộ tin nhắn bên trong?')) return;
-                          void run(async () => {
-                            await api('/api/conversations/' + encodeURIComponent(detail.conversation.id), {
-                              method: 'DELETE',
-                            });
-                            setDetail(undefined);
-                            await refreshOverview();
-                            await refreshConversations();
-                            setNotice('Đã xóa hội thoại.');
-                            notify('Đã xóa hội thoại.');
-                          });
-                        }}
-                      >
-                        Xóa hội thoại
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-            </dialog>
 
             {convLoading && !convData && (
               <div className={s.skeletonGrid} role="status" aria-label="Đang tải danh sách hội thoại…">
@@ -1442,6 +1643,111 @@ function Dashboard({ user }: { user: User }) {
                 Sau
               </button>
             </div>
+              </>
+            )}
+
+            <dialog
+              ref={drawer}
+              className={s.drawer}
+              aria-labelledby="drawer-title"
+              onCancel={event => {
+                if (!canLeaveEditor()) {
+                  event.preventDefault();
+                  return;
+                }
+                setDetail(undefined);
+              }}
+            >
+              {detail && (
+                <>
+                  <div className={s.drawerHead}>
+                    <div>
+                      <h2 id="drawer-title">{detail.conversation.title}</h2>
+                      <p className={s.muted}>
+                        {detail.conversation.topicLabel ?? 'Hội thoại'} · {count(detail.messages.length)} tin nhắn · Cập nhật{' '}
+                        {timestamp(detail.conversation.updatedAt)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className={s.button}
+                      disabled={busy}
+                      onClick={() => {
+                        if (canLeaveEditor()) setDetail(undefined);
+                      }}
+                    >
+                      Đóng
+                    </button>
+                  </div>
+                  <div className={s.drawerBody}>
+                    {!receivedOnly && (
+                      <form
+                        className={s.toolbar}
+                        onSubmit={event => {
+                          event.preventDefault();
+                          void run(async () => {
+                            await api(
+                              '/api/conversations/' + encodeURIComponent(detail.conversation.id),
+                              json('PATCH', { title: title.trim() })
+                            );
+                            await open(detail.conversation.id);
+                            await refreshOverview();
+                            await refreshConversations();
+                            setNotice('Đã đổi tên hội thoại.');
+                            notify('Đã đổi tên hội thoại.');
+                          });
+                        }}
+                      >
+                        <input
+                          aria-label="Tên hội thoại"
+                          required
+                          maxLength={80}
+                          value={title}
+                          onChange={event => setTitle(event.target.value)}
+                        />
+                        <button className={s.primary} disabled={busy || !title.trim()}>
+                          Lưu tên
+                        </button>
+                      </form>
+                    )}
+                    <ol className={s.messages}>
+                      {detail.messages.map(message => (
+                        <li key={message.id}>
+                          <p>{message.text}</p>
+                          <small>
+                            {timestamp(message.createdAt)} · {message.sources.map(source => sources[source]).join(', ')}
+                          </small>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                  <div className={s.drawerFoot}>
+                    <span className={s.muted}>Tạo lúc {timestamp(detail.conversation.createdAt)}</span>
+                    {!receivedOnly && (
+                      <button
+                        className={s.danger}
+                        disabled={busy}
+                        onClick={() => {
+                          if (!window.confirm('Xóa hội thoại này và toàn bộ tin nhắn bên trong?')) return;
+                          void run(async () => {
+                            await api('/api/conversations/' + encodeURIComponent(detail.conversation.id), {
+                              method: 'DELETE',
+                            });
+                            setDetail(undefined);
+                            await refreshOverview();
+                            await refreshConversations();
+                            setNotice('Đã xóa hội thoại.');
+                            notify('Đã xóa hội thoại.');
+                          });
+                        }}
+                      >
+                        Xóa hội thoại
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </dialog>
           </section>
         )}
 
@@ -1524,8 +1830,77 @@ function Dashboard({ user }: { user: User }) {
                   </details>
                 </>
               ) : (
-                <p className={s.muted}>Chưa có mẫu FPS. Mở Sign to Speech và bắt đầu ký để ghi nhận tốc độ.</p>
+                <p className={s.muted}>Chưa có mẫu FPS. Khi Kiosk bắt đầu nhận dạng ký hiệu, tốc độ xử lý sẽ tự động hiển thị tại đây.</p>
               )}
+            </section>
+            <section className={s.panel}>
+              <div className={s.sectionHead}>
+                <div>
+                  <h2>Chu kỳ đồng bộ hội thoại</h2>
+                  <p className={s.muted}>Điều khiển lịch gửi hội thoại từ Pi qua ThingsBoard.</p>
+                </div>
+                {syncConfig && (
+                  <span className={s.syncPill} data-status={syncConfig.status}>
+                    {syncConfig.status === 'applied'
+                      ? 'Đã áp dụng'
+                      : syncConfig.status === 'pending'
+                        ? 'Chờ Pi áp dụng'
+                        : syncConfig.status === 'unconfigured'
+                          ? 'Chưa cấu hình ThingsBoard'
+                          : 'Không kết nối được ThingsBoard'}
+                  </span>
+                )}
+              </div>
+              <div className={s.metrics}>
+                <Metric
+                  label="Chu kỳ đang chạy trên Pi"
+                  value={
+                    syncConfig?.appliedSec
+                      ? syncIntervalOptions.find(o => o.value === syncConfig.appliedSec)?.label ?? `${syncConfig.appliedSec}s`
+                      : '—'
+                  }
+                  note={syncConfig?.appliedAt ? `Áp dụng lúc ${timestamp(syncConfig.appliedAt)}` : 'Chưa có phản hồi từ Pi'}
+                />
+                <Metric
+                  label="Chu kỳ yêu cầu"
+                  value={
+                    syncConfig?.desiredSec
+                      ? syncIntervalOptions.find(o => o.value === syncConfig.desiredSec)?.label ?? `${syncConfig.desiredSec}s`
+                      : '—'
+                  }
+                  note={syncConfig?.requestedAt ? `Lưu lúc ${timestamp(syncConfig.requestedAt)}` : 'Dùng lịch mặc định'}
+                />
+              </div>
+              <form
+                className={s.toolbar}
+                onSubmit={event => {
+                  event.preventDefault();
+                  void run(async () => {
+                    const res = await api<{ ok: boolean; syncConfig: SyncIntervalStatus }>(
+                      '/api/admin',
+                      json('POST', { action: 'setSyncInterval', intervalSec: selectedIntervalSec })
+                    );
+                    setSyncConfig(res.syncConfig);
+                    notify('Đã gửi yêu cầu đổi chu kỳ đồng bộ qua ThingsBoard.');
+                  });
+                }}
+              >
+                <select
+                  aria-label="Chọn chu kỳ đồng bộ"
+                  value={selectedIntervalSec}
+                  disabled={busy || !syncConfig?.configured}
+                  onChange={e => setSelectedIntervalSec(Number(e.target.value))}
+                >
+                  {syncIntervalOptions.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <button className={s.primary} disabled={busy || !syncConfig?.configured}>
+                  {busy ? 'Đang lưu…' : 'Lưu chu kỳ'}
+                </button>
+              </form>
             </section>
           </>
         )}

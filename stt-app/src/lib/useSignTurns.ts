@@ -126,7 +126,7 @@ export function useSignTurns(options: Options) {
         conversationRef.current = thread;
         setConversation(thread);
         setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
-        if (created && current.current.autoSpeak) speaking.current.add(message.id);
+        if (current.current.autoSpeak) speaking.current.add(message.id);
         if (!id && !phone.token && created) current.current.onFirstMessage(thread.id);
       }
       setOutbox(prev => prev.filter(q => q !== head));

@@ -1,0 +1,10 @@
+[Unit]
+Description=Private SSH tunnel for PBL6 conversation sync
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -i %h/.config/pbl6-sync/tunnel_ed25519 -L 127.0.0.1:13311:127.0.0.1:3310 HOMELAB_USER@HOMELAB_TAILSCALE_IP
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

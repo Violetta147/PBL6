@@ -45,6 +45,10 @@ test('Funnel forwards Admin operations with the HTTPS authority and keeps privat
   assert.equal(seen.at(-1).url,'/api/admin/conversation-sync?id=123');
   assert.equal((await send('/api/admin/conversation-sync?paginated=1&page=2&q=bus&topic=navigation')).statusCode,200);
   assert.equal(seen.at(-1).url,'/api/admin/conversation-sync?paginated=1&page=2&q=bus&topic=navigation');
+  assert.equal((await send('/api/admin/conversation-sync?view=changes&kind=message&source=sign&page=1')).statusCode,200);
+  assert.equal(seen.at(-1).url,'/api/admin/conversation-sync?view=changes&kind=message&page=1&source=sign');
+  assert.equal((await send('/api/admin?syncConfig=1')).statusCode,200);
+  assert.equal(seen.at(-1).url,'/api/admin?syncConfig=1');
   const reset = {action:'resetDatabase',confirmation:'RESET',code:'fixture',password:'fixture-password'};
   const response = await send('/api/admin',reset);
   assert.equal(response.statusCode,200);

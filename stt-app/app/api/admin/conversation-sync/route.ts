@@ -3,7 +3,7 @@ import { requireUser } from '../../../../src/server/admin';
 import { classifyConversation, queryConversations, TOPIC_CATALOG } from '../../../../src/server/adminAnalytics';
 import { AppError, errorResponse, jsonResponse } from '../../../../src/server/errors';
 import { boundedBody } from '../../../../src/server/http';
-import { parseBatch, readReceivedConversations, receiveBatch } from '../../../../src/server/receivedConversations';
+import { parseBatch, readReceivedChanges, readReceivedConversations, readSyncStatus, receiveBatch } from '../../../../src/server/receivedConversations';
 import { syncLog } from '../../../../src/server/conversation-sync-log.mjs';
 
 export const runtime = 'nodejs';
@@ -63,20 +63,36 @@ export function GET(request: Request) {
     const url = new URL(request.url);
     const id = url.searchParams.get('id');
     if (!id) {
+      if (url.searchParams.get('view') === 'changes') {
+        return jsonResponse({
+          ...readReceivedChanges({
+            kind: url.searchParams.get('kind'),
+            source: url.searchParams.get('source'),
+            from: url.searchParams.get('from'),
+            to: url.searchParams.get('to'),
+            page: url.searchParams.get('page'),
+            pageSize: url.searchParams.get('pageSize'),
+          }),
+          syncStatus: readSyncStatus(),
+        });
+      }
       if (url.searchParams.get('paginated') === '1') {
-        return jsonResponse(queryConversations(data ?? { conversations: [], messages: [] }, {
-          q: url.searchParams.get('q'),
-          topic: url.searchParams.get('topic'),
-          source: url.searchParams.get('source'),
-          from: url.searchParams.get('from'),
-          to: url.searchParams.get('to'),
-          hour: url.searchParams.get('hour'),
-          depth: url.searchParams.get('depth'),
-          sort: url.searchParams.get('sort'),
-          page: url.searchParams.get('page'),
-          pageSize: url.searchParams.get('pageSize'),
-          maxPageSize: 1000,
-        }));
+        return jsonResponse({
+          ...queryConversations(data ?? { conversations: [], messages: [] }, {
+            q: url.searchParams.get('q'),
+            topic: url.searchParams.get('topic'),
+            source: url.searchParams.get('source'),
+            from: url.searchParams.get('from'),
+            to: url.searchParams.get('to'),
+            hour: url.searchParams.get('hour'),
+            depth: url.searchParams.get('depth'),
+            sort: url.searchParams.get('sort'),
+            page: url.searchParams.get('page'),
+            pageSize: url.searchParams.get('pageSize'),
+            maxPageSize: 1000,
+          }),
+          syncStatus: readSyncStatus(),
+        });
       }
       return jsonResponse(data?.conversations ?? []);
     }
