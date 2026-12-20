@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { Conversation, Message, MessageSource, SignGloss, SignSentence } from '../src/contracts';
-import { Header } from '../src/components/Header';
+import { Header, type SystemStatusBadge } from '../src/components/Header';
 import { ConversationArea } from '../src/components/ConversationArea';
 import { Composer } from '../src/components/Composer';
 import { HistoryDrawer } from '../src/components/HistoryDrawer';
@@ -27,7 +27,7 @@ import { SentenceSigningCard } from '../src/components/SentenceSigningCard';
 
 import { PairDialog } from '../src/components/PairDialog';
 import { useCompanion } from '../src/lib/companion';
-import { unlockAudio } from '../src/lib/slrTts';
+import { subscribeSpeaking, unlockAudio } from '../src/lib/slrTts';
 
 type KeyboardBridge = {
   onScreenKeyboardChange?: (listener: (visible: boolean) => void) => () => void;
@@ -76,6 +76,9 @@ export default function Home() {
   } | null>(null);
   const [slrError, setSlrError] = useState<string | null>(null);
   const [modelInfo, setModelInfo] = useState<{ signingModel: string | null; otaVersion: string | null } | null>(null);
+  const [systemStatus, setSystemStatus] = useState<SystemStatusBadge | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+  const lastActivityRef = useRef<string>('');
   const sendKeyRef = useRef<{ fp: string; id: string } | null>(null);
 
   conversationRef.current = conversation;
@@ -101,12 +104,37 @@ export default function Home() {
     };
     readModel();
     const timer = setInterval(readModel, 15000);
+    const readSystemStatus = () => {
+      void fetch('/api/system-status', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => {
+          if (disposed || !d || typeof d !== 'object') return;
+          if (d.available === true && typeof d.state === 'string' && typeof d.label === 'string') {
+            setSystemStatus({
+              state: d.state,
+              ledColor: typeof d.ledColor === 'string' ? d.ledColor : 'off',
+              label: d.label,
+              detail: typeof d.detail === 'string' ? d.detail : undefined,
+            });
+          } else {
+            setSystemStatus(null);
+          }
+        })
+        .catch(() => {});
+    };
+    readSystemStatus();
+    const statusTimer = setInterval(readSystemStatus, 1500);
+    const unsubSpeak = subscribeSpeaking((speaking) => {
+      if (!disposed) setIsSpeaking(speaking);
+    });
     const onGesture = () => unlockAudio();
     window.addEventListener('pointerdown', onGesture, { once: true, passive: true });
     window.addEventListener('keydown', onGesture, { once: true, passive: true });
     return () => {
       disposed = true;
       clearInterval(timer);
+      clearInterval(statusTimer);
+      unsubSpeak();
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('keydown', onGesture);
     };
@@ -465,6 +493,32 @@ export default function Home() {
     live: { session: activeSessionIdRef.current, connected: slrWsConnected, running: slrRunning,
       draining: slrDraining, state: segmenterState, glosses: liveGlosses.slice(-40) },
   };
+  const isTranslating = displayed.some(m => m.signTurn?.status === 'pending');
+
+  useEffect(() => {
+    const payload = {
+      recording: false,
+      translating: isTranslating,
+      speaking: isSpeaking,
+      wsConnected: slrWsConnected,
+    };
+    const serialized = JSON.stringify(payload);
+    const sendActivity = () => {
+      void fetch('/api/system-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: serialized,
+      }).catch(() => {});
+    };
+    if (serialized !== lastActivityRef.current) {
+      lastActivityRef.current = serialized;
+      sendActivity();
+    }
+    if (!isTranslating && !isSpeaking) return;
+    const keepalive = setInterval(sendActivity, 4000);
+    return () => clearInterval(keepalive);
+  }, [isTranslating, isSpeaking, slrWsConnected]);
+
   const showSlrDock = slrRunning || slrDraining;
   const showLiveCard = showSlrDock || liveGlosses.length > 0;
 
@@ -509,6 +563,7 @@ export default function Home() {
       <Header
         onOpenHistory={handleOpenHistory}
         onOpenSettings={handleOpenSettings}
+        systemStatus={systemStatus}
         phone={<button type="button" data-testid="phone-link" className="min-h-11 rounded-xl px-2 font-semibold text-teal-800 hover:bg-teal-50"
           disabled={phone.connecting}
           onClick={() => {

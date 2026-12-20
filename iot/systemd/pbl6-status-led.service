@@ -1,0 +1,13 @@
+[Unit]
+Description=PBL6 Unified System Status & RGB LED Service (CONNECT +)
+After=network-online.target pbl6-split-slr.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/PBL6
+ExecStart=/usr/bin/python3 -u -m iot.system_status
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager, ExitStack
 import json
+import os
 from pathlib import Path
 import signal
 import statistics
@@ -16,6 +17,27 @@ CENTER = 1500
 LIMIT = 70  # Loaded range verified on this rig, microseconds from center
 STEP = 15
 TOLERANCE = (0.055, 0.055)
+
+
+def _framing_path() -> Path:
+    return Path(os.environ.get("PBL6_FRAMING_STATE_PATH", "/run/user/1000/pbl6-framing.json"))
+
+
+def write_framing_state(state: str) -> None:
+    try:
+        target = _framing_path()
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"state": state, "ts": time.time()}), encoding="utf-8")
+        tmp.replace(target)
+    except OSError:
+        pass
+
+
+def clear_framing_state() -> None:
+    try:
+        _framing_path().unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def api(url, body=None, timeout=2):
@@ -140,6 +162,7 @@ def calibrate(camera, channels):
 def hold_for_signing():
     # The operator starts a normal kiosk session. Never take over or stop a session.
     print("LOCKED: start signing in the kiosk within 12s", flush=True)
+    write_framing_state("LOCKED")
     deadline = time.monotonic() + 12
     session = None
     while time.monotonic() < deadline:
@@ -147,9 +170,11 @@ def hold_for_signing():
         if session is None and state["running"]:
             session = state["session_id"]
             print("SIGNING: fixed angle", flush=True)
+            write_framing_state("SIGNING")
             deadline = time.monotonic() + 30
         if session and (not state["running"] or state["session_id"] != session):
             print("SIGNING_ENDED", flush=True)
+            write_framing_state("SIGNING_ENDED")
             return
         time.sleep(0.25)
     print("HOLD_TIMEOUT: releasing PWM", flush=True)
@@ -177,6 +202,7 @@ def align(camera, url, signs, stack, seconds):
             status, error = "STALE", None
         if status != last_status:
             print(status, flush=True)
+            write_framing_state(status)
             last_status = status
         if error is None:
             samples.clear()
@@ -190,6 +216,7 @@ def align(camera, url, signs, stack, seconds):
         samples = []
         if any(max(values) - min(values) > 0.045 for values in zip(*batch)):
             print("STAND_STILL", flush=True)
+            write_framing_state("STAND_STILL")
             continue
         if time.monotonic() >= deadline:
             break
@@ -210,6 +237,7 @@ def align(camera, url, signs, stack, seconds):
         action = correction(batch, signs or (1, 1), offsets)
         if action is None:
             print("CENTERED", offsets, flush=True)
+            write_framing_state("CENTERED")
             if channels:
                 camera.release()
                 hold_for_signing()
@@ -243,6 +271,7 @@ def main():
         if health.get("role") != "vision_backend" or health.get("status") != "ok":
             raise RuntimeError("Vision unavailable")
     with ExitStack() as stack:
+        stack.callback(clear_framing_state)
         camera = cv2.VideoCapture(0, cv2.CAP_V4L2)
         stack.callback(camera.release)
         camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
