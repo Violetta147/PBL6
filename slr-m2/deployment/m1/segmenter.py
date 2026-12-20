@@ -2,6 +2,8 @@
 from dataclasses import dataclass, asdict
 import math
 
+ONSET_RECOVERY_SECONDS = .15
+
 @dataclass(frozen=True)
 class Config:
     onset: float = .35
@@ -47,7 +49,8 @@ class Segmenter:
         self.config = config or Config()
         self.state = 'UNKNOWN'
         self.last = None
-        self.rest_since = self.onset_since = self.start = self.unknown_since = None
+        self.rest_since = self.start = self.unknown_since = None
+        self._reset_onset()
         self.segment_id = 0
         self.utterance_id = 0
         self.has_segments = False
@@ -59,30 +62,66 @@ class Segmenter:
                       movement_end=self.rest_since if status == 'complete' else timestamp,
                       end=min(timestamp, self.rest_since+self.config.trailing) if status == 'complete' else timestamp,
                       finalized_at=timestamp, status=status, reason=reason)
-        self.start = self.onset_since = None
+        self.start = None
+        self._reset_onset()
         self.has_segments |= status == 'complete'
         return result
+
+    def _reset_onset(self):
+        self.onset_since = None
+        self._onset_arms = ()
+        self._onset_dropout = None
+        self._onset_unobserved = 0.
+
+    def _hold_onset(self, previous, timestamp, arms):
+        if (self.state != 'READY' or self.start is not None or self.onset_since is None
+                or previous is None or self._onset_unobserved > 0.
+                or arms.count(None) != 1 or 'active' not in arms):
+            return False
+        active_side = arms.index('active')
+        if self._onset_arms[active_side] != 'active':
+            return False
+        # Bound the whole interval between complete observations, not the missing-frame count.
+        last_observed, side = self._onset_dropout or (previous, active_side)
+        if side != active_side or timestamp-last_observed > ONSET_RECOVERY_SECONDS + 1e-9:
+            return False
+        self._onset_dropout = (last_observed, side)
+        return True
 
     def feed(self, timestamp, arms):
         if not math.isfinite(timestamp) or timestamp < 0 or (self.last is not None and timestamp <= self.last):
             raise ValueError('Timestamps must be finite and strictly increasing')
         events = []
-        gap = self.last is not None and timestamp-self.last > self.config.gap
+        previous = self.last
+        gap = previous is not None and timestamp-previous > self.config.gap
         self.last = timestamp
         if gap:
             if self.start is not None:
                 events.append(self.close(timestamp, 'incomplete', 'timestamp_gap'))
             self.state = 'UNKNOWN'
-            self.rest_since = self.onset_since = None
+            self.rest_since = None
+            self._reset_onset()
         if None in arms:
+            if self._hold_onset(previous, timestamp, arms):
+                return events
             if self.unknown_since is None:
                 self.unknown_since = timestamp
-            self.rest_since = self.onset_since = None
+            self.rest_since = None
+            self._reset_onset()
             if self.start is not None and timestamp-self.unknown_since >= self.config.gap:
                 events.append(self.close(timestamp, 'incomplete', 'tracking_loss'))
             self.state = 'UNKNOWN'
             return events
         self.unknown_since = None
+        if self._onset_dropout is not None:
+            last_observed, active_side = self._onset_dropout
+            self._onset_dropout = None
+            unobserved = timestamp-last_observed
+            if unobserved > ONSET_RECOVERY_SECONDS + 1e-9 or arms[active_side] != 'active':
+                self.state = 'UNKNOWN'
+                self._reset_onset()
+            else:
+                self._onset_unobserved = unobserved
         resting = all(arm == 'rest' for arm in arms)
         if self.start is not None and timestamp-self.start >= self.config.max_duration:
             events.append(self.close(timestamp, 'incomplete', 'duration_limit'))
@@ -99,7 +138,7 @@ class Segmenter:
                     self.state = 'READY'
             elif elapsed + 1e-9 >= self.config.rest:
                 self.state = 'READY'
-            self.onset_since = None
+            self._reset_onset()
             if self.has_segments and elapsed >= self.config.utterance_rest:
                 events.append(dict(type='utterance_end', utterance_id=str(self.utterance_id), timestamp=timestamp))
                 self.utterance_id += 1
@@ -111,7 +150,9 @@ class Segmenter:
             elif self.state == 'READY':
                 if self.onset_since is None:
                     self.onset_since = timestamp
-                if timestamp-self.onset_since + 1e-9 >= self.config.onset:
+                self._onset_arms = tuple(arms)
+                observed = timestamp-self.onset_since-self._onset_unobserved
+                if observed + 1e-9 >= self.config.onset:
                     self.start = self.onset_since
                     self.state = 'CAPTURING'
         return events
