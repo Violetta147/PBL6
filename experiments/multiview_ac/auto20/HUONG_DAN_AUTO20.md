@@ -22,3 +22,11 @@ Tải nguyên thư mục **AUTO20_release** vào [PBL6_MULTIVIEW_AC](https://dri
 - initial.json và history.json cho biết Top-1 chung và từng góc. Xem thêm lr, next_lr, stale, best_epoch và manifest.json. Ưu tiên xem Front cho demo một webcam. Giữ 07b trên Pi trong khi kiểm tra.
 - last.pt lưu cuối epoch cho train. Phần epoch đang dở sẽ chạy lại. Không mở hai phiên ghi cùng một lượt. Nếu 02 hoặc 04 ngắt giữa chừng, kiểm tra đầu ra dở dang trước khi chạy lại vì hai bước này không hỗ trợ resume như train.
 - Bộ này chưa tự chạy C0, Test hay xuất ONNX. Đã kiểm tra cấu hình, gói mã và luồng huấn luyện bằng dữ liệu giả trên CPU. Chưa huấn luyện bản AUTO20 trên Colab GPU.
+
+## 05 • Chọn ứng viên chạy trên Pi
+
+Dùng 05_Compare_Khoa_AUTO20.ipynb sau 04 với cùng thư mục Drive. Mặc định chỉ Validation. Chọn CHAM_TEST để kiểm chứng sau khi khóa ứng viên. Chỉ chạy một phiên. Dùng lại điểm từng luồng có biên nhận và checksum hợp lệ. Không sửa điểm tham chiếu hay xóa lock.json để bỏ qua lỗi.
+
+Nếu số đúng lệch 04, cần các file logits.npy và predictions.jsonl gốc của 04. Ô 5 so từng clip, thử tái hiện Top-1 trên các batch thay đổi bằng hai cấu hình cuDNN và dừng nếu không tái hiện được hoặc đổi ứng viên. Khi có đối chiếu, notebook ghi audit_04_05.json và thêm vào ZIP. Nếu đã có ZIP từ lần chạy cũ, giữ nguyên bản gốc và kiểm tra khóa, báo cáo trước khi so sánh. Không cần chạy Test lại chỉ để cập nhật notebook.
+
+Đọc RESULTS_KHOA/reports/05_strong-auto20-v1/05_val_test.zip. Điểm trên Test chưa đo được độ trễ trên Pi. Chưa thay model demo.
