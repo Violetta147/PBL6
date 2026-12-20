@@ -1,0 +1,145 @@
+Mã quy trình	Phiên bản bộ ca	Mã cấu hình	Người ký	Test case	Vòng	Chỉ số	Số kết quả hoặc cặp đã chấm	Số đạt	Số sai	Số đổi đúng/sai giữa hai vòng	Tỷ lệ đạt (%)	Ghi chú
+PBL6-RT-01	80g-01		Quân	C1	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C1	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C1	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C1	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C1	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C1	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C2	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C2	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C2	1	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Quân	C2	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C2	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C2	2	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Quân	C2	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C2	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C2	Đối chiếu 1–2	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Quân	C3	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C3	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C3	1	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Quân	C3	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C3	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C3	2	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Quân	C3	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C3	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C3	Đối chiếu 1–2	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Quân	C4	1	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Quân	C4	2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Quân	C4	Đối chiếu 1–2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Quân	C5	1	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Quân	C5	2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Quân	C5	Đối chiếu 1–2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Quân	C6	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C6	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C6	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C6	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Quân	C6	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Quân	C6	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C1	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C1	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C1	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C1	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C1	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C1	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C2	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C2	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C2	1	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Minh	C2	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C2	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C2	2	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Minh	C2	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C2	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C2	Đối chiếu 1–2	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Minh	C3	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C3	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C3	1	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Minh	C3	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C3	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C3	2	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Minh	C3	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C3	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C3	Đối chiếu 1–2	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Minh	C4	1	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Minh	C4	2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Minh	C4	Đối chiếu 1–2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Minh	C5	1	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Minh	C5	2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Minh	C5	Đối chiếu 1–2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Minh	C6	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C6	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C6	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C6	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Minh	C6	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Minh	C6	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C1	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C1	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C1	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C1	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C1	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C1	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C2	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C2	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C2	1	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Khoa	C2	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C2	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C2	2	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Khoa	C2	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C2	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C2	Đối chiếu 1–2	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Khoa	C3	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C3	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C3	1	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Khoa	C3	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C3	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C3	2	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Khoa	C3	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C3	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C3	Đối chiếu 1–2	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Khoa	C4	1	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Khoa	C4	2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Khoa	C4	Đối chiếu 1–2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Khoa	C5	1	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Khoa	C5	2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Khoa	C5	Đối chiếu 1–2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Khoa	C6	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C6	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C6	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C6	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Khoa	C6	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Khoa	C6	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C1	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C1	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C1	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C1	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C1	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C1	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C2	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C2	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C2	1	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Cả nhóm	C2	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C2	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C2	2	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Cả nhóm	C2	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C2	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C2	Đối chiếu 1–2	Chốt sau khi ký hết câu						
+PBL6-RT-01	80g-01		Cả nhóm	C3	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C3	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C3	1	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Cả nhóm	C3	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C3	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C3	2	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Cả nhóm	C3	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C3	Đối chiếu 1–2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C3	Đối chiếu 1–2	Chuyển câu đúng (theo cặp)						
+PBL6-RT-01	80g-01		Cả nhóm	C4	1	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Cả nhóm	C4	2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Cả nhóm	C4	Đối chiếu 1–2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Cả nhóm	C5	1	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Cả nhóm	C5	2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Cả nhóm	C5	Đối chiếu 1–2	Không tự ra kết quả						
+PBL6-RT-01	80g-01		Cả nhóm	C6	1	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C6	1	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C6	2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C6	2	Câu giữ đúng nghĩa						
+PBL6-RT-01	80g-01		Cả nhóm	C6	Đối chiếu 1–2	Chuỗi gloss đúng						
+PBL6-RT-01	80g-01		Cả nhóm	C6	Đối chiếu 1–2	Câu giữ đúng nghĩa						

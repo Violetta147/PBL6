@@ -1,0 +1,58 @@
+Phiên bản bộ ca	Test case	Mã mẫu	Thứ tự câu trong ca	Người ký	Mẫu đối chiếu	Chuỗi gloss cần ký	Ý câu cần giữ hoặc kết quả mong đợi	Cách chạy
+80g-01	C1	C1-CH-01	1	Cả nhóm		Mẹ | Cần | Uống | Nước	Mẹ cần uống nước.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-CH-02	1	Cả nhóm		Bố | Muốn | Uống | Trà	Bố muốn uống trà.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-CH-03	1	Cả nhóm		Em | Đi | Trường học | Sớm	Em đi học sớm.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-CH-04	1	Cả nhóm		Chị | Cần | Gọi | Bác sĩ	Chị cần gọi bác sĩ.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-CH-05	1	Cả nhóm		Anh | Đọc | Sách	Anh đọc sách.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-CH-06	1	Cả nhóm		Em | Không cần | Bút chì	Em không cần bút chì.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-01	1	Quân		Cà phê | Đắng	Cà phê đắng.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-02	1	Quân		Bún | Cay	Bún cay.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-03	1	Quân		Kẹo | Ngọt	Kẹo ngọt.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-04	1	Quân		Sữa | Lạnh	Sữa lạnh.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-05	1	Quân		Ăn | Phở | Nóng	Ăn phở nóng.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-06	1	Quân		Bánh bao | Ngon miệng	Bánh bao ngon.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-07	1	Quân		Bánh xèo | Mặn	Bánh xèo mặn.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-08	1	Quân		Quả dứa | Chua	Quả dứa chua.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-09	1	Quân		Nướng | Trứng	Nướng trứng.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-QU-10	1	Quân		Đầu bếp | Nấu | Mì gói	Đầu bếp nấu mì gói.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-01	1	Minh		Mẹ | Đi | Bệnh viện	Mẹ đi bệnh viện.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-02	1	Minh		Y tá | Giúp đỡ | Bố	Y tá giúp bố.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-03	1	Minh		Anh | Mệt | Cần | Nghỉ ngơi	Anh mệt và cần nghỉ ngơi.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-04	1	Minh		Em | Đau | Muốn | Khám bệnh	Em đau và muốn đi khám.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-05	1	Minh		Bố | Đi | Taxi | Trễ	Bố đi taxi muộn.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-06	1	Minh		Chị | Đi | Xe buýt	Chị đi xe buýt.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-07	1	Minh		Anh | Đi | Xe đạp	Anh đi xe đạp.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-08	1	Minh		Buổi chiều | Mẹ | Đi | Siêu thị	Buổi chiều mẹ đi siêu thị.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-09	1	Minh		Buổi tối | Bố | Đi | Nhà hàng	Buổi tối bố đi nhà hàng.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-MI-10	1	Minh		Buổi sáng | Chị | Đi | Ngân hàng	Buổi sáng chị đi ngân hàng.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-01	1	Khoa		Học sinh | Viết | Bảng	Học sinh viết lên bảng.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-02	1	Khoa		Sinh viên | Làm bài tập	Sinh viên làm bài tập.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-03	1	Khoa		Hiệu trưởng | Bận	Hiệu trưởng bận.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-04	1	Khoa		Anh | Cần | Laptop	Anh cần laptop.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-05	1	Khoa		Chị | Viết | Báo cáo	Chị viết báo cáo.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-06	1	Khoa		Em | Tìm | Cục tẩy	Em tìm cục tẩy.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-07	1	Khoa		Em | Cần | Thước kẻ	Em cần thước kẻ.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-08	1	Khoa		Máy chiếu | Hư	Máy chiếu bị hư.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-09	1	Khoa		Dụng cụ học tập | Cũ	Dụng cụ học tập đã cũ.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C1	C1-KH-10	1	Khoa		Ba lô | Màu xanh lá cây | Mới	Ba lô màu xanh lá cây, loại mới.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C2	C2-CH-01	1	Cả nhóm	C1-CH-01	Mẹ | Cần | Uống | Nước	Mẹ cần uống nước.	Dừng khoảng 2 giây sau “Cần”, giữ tay ở tư thế nghỉ, rồi ký tiếp cùng câu.
+80g-01	C2	C2-CH-02	1	Cả nhóm	C1-CH-02	Bố | Muốn | Uống | Trà	Bố muốn uống trà.	Dừng khoảng 2 giây sau “Muốn”, giữ tay ở tư thế nghỉ, rồi ký tiếp cùng câu.
+80g-01	C2	C2-CH-03	1	Cả nhóm	C1-CH-03	Em | Đi | Trường học | Sớm	Em đi học sớm.	Dừng khoảng 2 giây sau “Đi”, giữ tay ở tư thế nghỉ, rồi ký tiếp cùng câu.
+80g-01	C2	C2-CH-04	1	Cả nhóm	C1-CH-04	Chị | Cần | Gọi | Bác sĩ	Chị cần gọi bác sĩ.	Dừng khoảng 2 giây sau “Cần”, giữ tay ở tư thế nghỉ, rồi ký tiếp cùng câu.
+80g-01	C3	C3-CH-01	1	Cả nhóm	C1-CH-01	Mẹ | Cần | Uống | Nước	Mẹ cần uống nước.	Ký câu 1. Chờ kiosk chốt rồi ký câu 2 trong cùng cuộc hội thoại.
+80g-01	C3	C3-CH-01	2	Cả nhóm	C1-CH-06	Em | Không cần | Bút chì	Em không cần bút chì.	Ký câu 2 trong cùng cuộc hội thoại, tiếp sau câu 1.
+80g-01	C3	C3-CH-02	1	Cả nhóm	C1-CH-02	Bố | Muốn | Uống | Trà	Bố muốn uống trà.	Ký câu 1. Chờ kiosk chốt rồi ký câu 2 trong cùng cuộc hội thoại.
+80g-01	C3	C3-CH-02	2	Cả nhóm	C1-CH-03	Em | Đi | Trường học | Sớm	Em đi học sớm.	Ký câu 2 trong cùng cuộc hội thoại, tiếp sau câu 1.
+80g-01	C3	C3-CH-03	1	Cả nhóm	C1-CH-04	Chị | Cần | Gọi | Bác sĩ	Chị cần gọi bác sĩ.	Ký câu 1. Chờ kiosk chốt rồi ký câu 2 trong cùng cuộc hội thoại.
+80g-01	C3	C3-CH-03	2	Cả nhóm	C1-CH-05	Anh | Đọc | Sách	Anh đọc sách.	Ký câu 2 trong cùng cuộc hội thoại, tiếp sau câu 1.
+80g-01	C4	C4-CH-01	1	Cả nhóm			Không tự hiện gloss mới, tạo nháp hoặc phát tiếng.	Khi kiosk sẵn sàng, đứng yên trước camera trong 10 giây. Không ký.
+80g-01	C4	C4-CH-02	1	Cả nhóm			Không tự hiện gloss mới, tạo nháp hoặc phát tiếng.	Khi kiosk sẵn sàng, đứng yên trước camera trong 10 giây. Không ký.
+80g-01	C4	C4-CH-03	1	Cả nhóm			Không tự hiện gloss mới, tạo nháp hoặc phát tiếng.	Khi kiosk sẵn sàng, đứng yên trước camera trong 10 giây. Không ký.
+80g-01	C5	C5-CH-01	1	Cả nhóm	C4		Không tự hiện gloss mới, tạo nháp hoặc phát tiếng.	Khi kiosk sẵn sàng, quan sát trong 10 giây. Dùng một tay chạm vào một bên thái dương rồi hạ tay. Thực hiện ở đầu khoảng quan sát, sau đó đứng yên. Không ký.
+80g-01	C5	C5-CH-02	1	Cả nhóm	C4		Không tự hiện gloss mới, tạo nháp hoặc phát tiếng.	Khi kiosk sẵn sàng, quan sát trong 10 giây. Đưa một tay lướt qua đỉnh đầu một lần rồi hạ tay. Thực hiện ở đầu khoảng quan sát, sau đó đứng yên. Không ký.
+80g-01	C5	C5-CH-03	1	Cả nhóm	C4		Không tự hiện gloss mới, tạo nháp hoặc phát tiếng.	Khi kiosk sẵn sàng, quan sát trong 10 giây. Dùng một tay chạm cẳng tay bên kia rồi hạ tay. Thực hiện ở đầu khoảng quan sát, sau đó đứng yên. Không ký.
+80g-01	C5	C5-CH-04	1	Cả nhóm	C4		Không tự hiện gloss mới, tạo nháp hoặc phát tiếng.	Khi kiosk sẵn sàng, quan sát trong 10 giây. Quay đầu sang một bên rồi nhìn lại camera. Giữ hai tay yên. Thực hiện ở đầu khoảng quan sát, sau đó đứng yên. Không ký.
+80g-01	C6	C6-CH-01	1	Cả nhóm	C1-CH-01	Mẹ | Cần | Uống | Nước | Ấm	Mẹ cần uống nước ấm.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C6	C6-CH-02	1	Cả nhóm	C1-CH-02	Buổi sáng | Bố | Muốn | Uống | Trà	Buổi sáng bố muốn uống trà.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C6	C6-CH-03	1	Cả nhóm	C1-CH-03	Thứ hai | Em | Đi | Trường học | Sớm	Thứ hai em đi học sớm.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
+80g-01	C6	C6-CH-04	1	Cả nhóm	C1-CH-04	Bây giờ | Chị | Cần | Gọi | Bác sĩ	Bây giờ chị cần gọi bác sĩ.	Ký một câu với nhịp tự nhiên, không chủ động nghỉ giữa câu.
