@@ -13,6 +13,7 @@ type Data = {
   audit: { id: number; time: number; actor: string; event: string; target: string }[];
   users: (User & {email?:string})[];
   mailReady: boolean;
+  canResetDatabase?: boolean;
   invites:{name:string;email:string;expires:number}[];
 };
 const stamp = (time: number) => new Date(time).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
@@ -52,7 +53,7 @@ function Fields({ setup, passwordOnly=false }: { setup: boolean; passwordOnly?:b
       await navigator.clipboard.writeText(value);
       if (field.value === value) setNotice('Đã sao chép mật khẩu.');
     } catch {
-      if (field.value === value) setNotice('Không sao chép được. Mở trang quản trị qua SSH và cho phép Chrome sao chép.');
+      if (field.value === value) setNotice('Không sao chép được. Mở Web Admin qua HTTPS rồi thử lại.');
     }
   }
   return <>
@@ -64,6 +65,7 @@ function Fields({ setup, passwordOnly=false }: { setup: boolean; passwordOnly?:b
       <small role="status">{notice}</small>
     </div>}
     {setup && <small>Mật khẩu từ 10 ký tự.</small>}
+    {setup && <label>Nhập lại mật khẩu<input name="repeat" type="password" autoComplete="new-password" required /></label>}
   </>;
 }
 
@@ -101,7 +103,7 @@ export function Access({ children }: { children: (user: User) => ReactNode }) {
   },[]);
   if (session?.user && mode === 'login') return children(session.user);
   return <main className={s.shell + ' ' + s.access}>
-    <section className={s.panel}>
+    <section className={s.panel} aria-labelledby="access-title">
       <div className={s.brand}><b>P6</b>PBL6 · Web Admin</div>
       {message && <p role="status">{message}</p>}
       {mode !== 'login' ? <form key={mode} className={s.form} onSubmit={async event => {
@@ -124,29 +126,29 @@ export function Access({ children }: { children: (user: User) => ReactNode }) {
           setMode('login');
         } catch (e) {setError(reason(e));} finally {setPending(false);}
       }}>
-        <h2>{mode === 'forgot' ? 'Quên mật khẩu' : mode==='invite'?'Tạo mật khẩu lần đầu':'Đặt mật khẩu mới'}</h2>
+        <h1 id="access-title">{mode === 'forgot' ? 'Quên mật khẩu' : mode==='invite'?'Tạo mật khẩu lần đầu':'Đặt mật khẩu mới'}</h1>
         {mode === 'forgot' ? <label>Tên đăng nhập<input name="name" autoComplete="username" required /></label> : <>
           <Fields setup passwordOnly />
-          <label>Nhập lại mật khẩu<input name="repeat" type="password" autoComplete="new-password" required /></label>
         </>}
         <button className={s.primary} disabled={pending}>{mode === 'forgot' ? 'Gửi liên kết qua Gmail' : mode==='invite'?'Kích hoạt tài khoản':'Lưu mật khẩu mới'}</button>
-        <button type="button" disabled={pending} onClick={()=>{setMode('login');setError('');}}>Quay lại</button>
+        <button type="button" className={s.textButton} disabled={pending} onClick={()=>{setMode('login');setError('');}}>Quay lại</button>
       </form> : session && <form className={s.form} onSubmit={async event => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
         setPending(true);
         setError('');
         try {
-          await action({ action: session.setup ? 'setup' : 'login', ...Object.fromEntries(data) });
+          if (session.setup && data.get('password') !== data.get('repeat')) throw Error('Hai mật khẩu chưa khớp.');
+          await action({ action: session.setup ? 'setup' : 'login', name: data.get('name'), password: data.get('password'), code: data.get('code') });
           setSession(await call<Session>(''));
         } catch (e) { setError(reason(e)); }
         finally { setPending(false); }
       }}>
-        <h2>{session.setup ? 'Tạo quản trị viên đầu tiên' : 'Đăng nhập'}</h2>
+        <h1 id="access-title">{session.setup ? 'Tạo quản trị viên đầu tiên' : 'Đăng nhập'}</h1>
         {session.setup && session.needsCode && <label>Mã khởi tạo<input name="code" autoComplete="one-time-code" required /></label>}
         <Fields setup={session.setup} />
         <button className={s.primary} disabled={pending}>{session.setup ? 'Tạo và đăng nhập' : 'Đăng nhập'}</button>
-        {!session.setup && <button type="button" disabled={pending} onClick={()=>{setMode('forgot');setError('');setMessage('');}}>Quên mật khẩu?</button>}
+        {!session.setup && <button type="button" className={s.textButton} disabled={pending} onClick={()=>{setMode('forgot');setError('');setMessage('');}}>Quên mật khẩu?</button>}
       </form>}
       {error && <p className={s.error} role="alert">{error}</p>}
       {process.env.NEXT_PUBLIC_ADMIN_ONLY !== '1' && <a href="/">← Sign to Speech</a>}
@@ -212,11 +214,13 @@ export function Gmail({dialog,linked,updated}:{dialog:RefObject<HTMLDialogElemen
 
 export function Operations({ device, tab, user, revision, openGmail }: { device: string; tab: string; user: User;revision:number;openGmail:()=>void }) {
   const invite=useRef<HTMLDialogElement>(null);
+  const resetDialog = useRef<HTMLDialogElement>(null);
   const [query,setQuery]=useState('');
   const [role,setRole]=useState('');
   const [name,setName]=useState('');
   const [feedback,setFeedback]=useState('');
   const [inviteError,setInviteError]=useState('');
+  const [resetError, setResetError] = useState('');
   const [data,setData] = useState<Data>();
   const [days,setDays] = useState(7);
   const [error,setError] = useState('');
@@ -364,6 +368,43 @@ export function Operations({ device, tab, user, revision, openGmail }: { device:
           <button className={s.button} disabled={busy} onClick={()=>void submit({action:'cancelInvite',name:item.name})}>Thu hồi</button>
         </div>)}
       </section>
+      {data.canResetDatabase && <section className={s.panel}>
+        <h2>Đặt lại Web Admin</h2>
+        <button type="button" className={s.danger} disabled={busy} onClick={() => {
+          setResetError('');
+          resetDialog.current?.showModal();
+        }}>Reset Web Admin</button>
+        <dialog ref={resetDialog} className={s.dialog} aria-labelledby="reset-database-title"
+          onCancel={event => { if (busy) event.preventDefault(); }}
+          onClose={() => resetDialog.current?.querySelector('form')?.reset()}>
+          <form className={s.form} onSubmit={async event => {
+            event.preventDefault();
+            if (busy) return;
+            const fields = new FormData(event.currentTarget);
+            setBusy(true);
+            setResetError('');
+            try {
+              await action({ action: 'resetDatabase', password: fields.get('password'), code: fields.get('code'), confirmation: fields.get('confirmation') });
+              window.location.replace('/admin');
+            } catch (error) {
+              setResetError(reason(error));
+            } finally {
+              setBusy(false);
+            }
+          }}>
+            <h2 id="reset-database-title">Xóa dữ liệu Web Admin</h2>
+            <p>Tất cả tài khoản, hội thoại, lịch sử thiết bị, cảnh báo và nhật ký quản trị sẽ bị xóa. Sau đó bạn dùng mã khởi tạo để tạo lại quản trị viên.</p>
+            <label>Mật khẩu admin hiện tại<input name="password" type="password" autoComplete="current-password" required /></label>
+            <label>Mã khởi tạo<input name="code" type="password" autoComplete="off" required /></label>
+            <label>Nhập RESET để xác nhận<input name="confirmation" pattern="RESET" autoComplete="off" required /></label>
+            {resetError && <p role="alert" className={s.error}>{resetError}</p>}
+            <div className={s.toolbar}>
+              <button type="button" className={s.button} disabled={busy} onClick={() => resetDialog.current?.close()}>Hủy</button>
+              <button className={s.danger} disabled={busy}>{busy ? 'Đang xóa…' : 'Xóa và thiết lập lại'}</button>
+            </div>
+          </form>
+        </dialog>
+      </section>}
     </>}
     {data && tab==='audit' && user.role==='admin' && <>
       <section className={s.panel}><h2>Nhật ký · 100 thao tác gần nhất</h2>

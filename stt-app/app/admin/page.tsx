@@ -10,6 +10,7 @@ import type { User } from '../../src/server/admin';
 
 type Overview = {
   device: string;
+  conversationStatsAvailable?: boolean;
   conversations: number;
   messages: number;
   sources: Record<MessageSource, number>;
@@ -105,8 +106,6 @@ function Dashboard({ user }: { user: User }) {
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState<Detail>();
   const [title, setTitle] = useState('');
-  const [draft, setDraft] = useState('');
-  const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -121,7 +120,8 @@ function Dashboard({ user }: { user: User }) {
 
   const refresh = useCallback(async () => {
     const summary = await api<Overview>('/api/admin/overview');
-    const conversations = manager ? await api<Conversation[]>('/api/conversations') : [];
+    const conversations = manager && summary.conversationStatsAvailable !== false
+      ? await api<Conversation[]>('/api/conversations') : [];
     setBase(summary.device);
     setOverview(summary);
     setRecords(conversations);
@@ -178,11 +178,10 @@ function Dashboard({ user }: { user: User }) {
     const next = await api<Detail>('/api/conversations/' + encodeURIComponent(id));
     setDetail(next);
     setTitle(next.conversation.title);
-    setCreating(false);
   }
 
   function canLeaveEditor() {
-    const changed = (creating && draft.trim()) || (detail && title !== detail.conversation.title);
+    const changed = detail && title !== detail.conversation.title;
     return !changed || window.confirm('Bỏ nội dung chưa lưu?');
   }
 
@@ -232,7 +231,7 @@ function Dashboard({ user }: { user: User }) {
       <nav aria-label="Quản trị">
         {available.map(key=><button key={key} aria-current={tab === key ? 'page' : undefined}
           onClick={()=>{location.hash=key;setProfile(false);}}>
-          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round"><path d={icons[key]}/></svg>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round"><path d={icons[key]}/></svg>
           {tabs[key]}
         </button>)}
       </nav>
@@ -257,21 +256,21 @@ function Dashboard({ user }: { user: User }) {
     <main className={s.main}>
       <header className={s.header}>
         <div><h1>{tabs[tab]}</h1><p>{{
-          overview: 'Trạng thái hệ thống và dữ liệu đã lưu.',
-          history: 'Xem, chỉnh sửa và xuất danh sách hội thoại.',
-          device: 'Chỉ số đọc trực tiếp từ dịch vụ nhận dạng ký hiệu.',
-          events: 'Theo dõi các lần mất kết nối và lỗi nhận dạng.',
-          accounts: 'Quản lý thành viên và quyền truy cập.', audit: '100 thao tác quản trị gần nhất.',
+          overview: 'Theo dõi Raspberry Pi, Vision và hoạt động của hệ thống',
+          history: 'Xem, chỉnh sửa và xuất danh sách hội thoại',
+          device: 'Số đo trực tiếp từ máy nhận dạng ký hiệu',
+          events: 'Các lần mất kết nối và lỗi nhận dạng',
+          accounts: 'Quản lý thành viên và quyền truy cập', audit: 'Các thay đổi về tài khoản và vận hành',
         }[tab]}</p></div>
         <div className={s.toolbar}>
         <button className={s.bell} data-warning={!!warning} aria-label={warning?'Cảnh báo thiết bị đang mở':'Xem cảnh báo thiết bị'} title={warning?'Thiết bị có cảnh báo':'Xem lịch sử và cảnh báo'} onClick={()=>location.hash='events'}>
-          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M5 10a7 7 0 0 1 14 0v4l2 4H3l2-4zM10 21h4"/></svg>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M5 10a7 7 0 0 1 14 0v4l2 4H3l2-4zM10 21h4"/></svg>
         </button>
         <button className={s.button} aria-label="Làm mới" disabled={busy || loading} onClick={() => void run(async () => {
           await refresh();
           setRevision(n=>n+1);
           setNotice('Đã cập nhật dữ liệu đã lưu.');
-        })}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 9a8.5 8.5 0 1 0 0 6 M20 3v6h-6"/></svg><span>Làm mới</span></button></div>
+        })}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M20 9a8.5 8.5 0 1 0 0 6 M20 3v6h-6"/></svg><span>Làm mới</span></button></div>
       </header>
       {loading && <p role="status">Đang tải dữ liệu…</p>}
       {error && <p className={s.error} role="alert">{error}</p>}
@@ -312,7 +311,7 @@ function Dashboard({ user }: { user: User }) {
         </section>
       </div>}
       {(tab === 'events' || tab === 'accounts' || tab === 'audit') && <Operations key={tab} revision={revision} openGmail={openGmail} device={base} tab={tab} user={user} />}
-      {overview && tab === 'overview' && <>
+      {overview && tab === 'overview' && overview.conversationStatsAvailable !== false && <>
         <section aria-labelledby="stats-summary">
           <h2 className={s.statsHeading} id="stats-summary">Thống kê tin nhắn và hội thoại</h2>
           <div className={s.summaryMetrics}>
@@ -357,36 +356,18 @@ function Dashboard({ user }: { user: User }) {
           </section>
         </div>
       </>}
-      {manager && overview && tab === 'history' && <section className={s.panel}>
+      {manager && overview && tab === 'history' && overview.conversationStatsAvailable === false &&
+        <section className={s.panel}>
+          <h2>Hội thoại trên Pi</h2>
+          <p className={s.muted}>Pi chưa gửi hội thoại đến Web Admin.</p>
+        </section>}
+      {manager && overview && tab === 'history' && overview.conversationStatsAvailable !== false && <section className={s.panel}>
         <div className={s.toolbar}>
           <input aria-label="Tìm tên hội thoại" placeholder="Tìm tên hội thoại…" value={query} onChange={event => {
             setQuery(event.target.value); setPage(1);
           }} />
           <button className={s.button} disabled={!filtered.length} onClick={exportCsv}>Xuất CSV</button>
-          <button className={s.primary} disabled={busy || creating} onClick={() => {
-            if (!canLeaveEditor()) return;
-            setDetail(undefined);
-            setCreating(true);
-          }}>+ Tạo hội thoại</button>
         </div>
-        {creating && <form className={s.form} onSubmit={event => {
-          event.preventDefault();
-          void run(async () => {
-            const result = await api<{ conversation: Conversation }>('/api/conversations', json('POST', { text: draft.trim(), sources: ['keyboard'] }));
-            setCreating(false);
-            setDraft('');
-            await refresh();
-            await open(result.conversation.id);
-            setNotice('Đã tạo hội thoại.');
-          });
-        }}><label>Tin nhắn đầu tiên<textarea required maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} /></label>
-          <button className={s.primary} disabled={busy || !draft.trim()}>Tạo</button>
-          <button type="button" className={s.button} disabled={busy} onClick={() => {
-            if (!canLeaveEditor()) return;
-            setDraft('');
-            setCreating(false);
-          }}>Hủy</button>
-        </form>}
         {detail && <section className={s.form} aria-label="Chi tiết hội thoại">
           <form className={s.toolbar} onSubmit={event => {
             event.preventDefault();
@@ -420,7 +401,6 @@ function Dashboard({ user }: { user: User }) {
           <tbody>{visible.map(row => <tr key={row.id}>
             <td><button className={s.textButton} disabled={busy} onClick={() => {
               if (!canLeaveEditor()) return;
-              setDraft('');
               void run(() => open(row.id));
             }}>{row.title}</button></td>
             <td>{timestamp(row.updatedAt)}</td><td>{row.messageCount}</td>
