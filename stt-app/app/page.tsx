@@ -595,7 +595,6 @@ export default function Home() {
         onHide={() => setShowPair(false)} onCancel={phone.disconnect}/>}
       {phone.invite && !showPair && phone.mail && <p role="status" className="bg-teal-50 px-4 py-2 text-center text-teal-950">{phone.mail}</p>}
       {problem && <p role="alert" className="text-center text-red-700">{problem}</p>}
-      {phone.problem && <p role="alert" className="px-3 py-1 text-center text-red-700">{phone.problem}</p>}
       {slrError && !showSlrDock && (
         <div
           role="alert"
