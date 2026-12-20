@@ -153,6 +153,25 @@ const json = (method: string, body: object): RequestInit => ({
 });
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'Hãy thử lại.');
 
+function formatVnClock(now: Date): { time: string; date: string } {
+  const time = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(now);
+  const rawDate = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    weekday: 'long',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(now);
+  const date = rawDate.charAt(0).toUpperCase() + rawDate.slice(1);
+  return { time, date };
+}
+
 function formatDelta(deltaPct: number | null, suffix = '% vs kỳ trước'): { text: string; trend: 'up' | 'down' | 'flat' } {
   if (deltaPct === null) return { text: 'Mới trong kỳ', trend: 'flat' };
   if (deltaPct > 0) return { text: `+${deltaPct}${suffix}`, trend: 'up' };
@@ -251,6 +270,15 @@ function Dashboard({ user }: { user: User }) {
   const [biTo, setBiTo] = useState('');
   const [biTopic, setBiTopic] = useState<TopicId | null>(null);
   const [biHour, setBiHour] = useState<number | null>(null);
+  const [vnClock, setVnClock] = useState<{ time: string; date: string } | null>(null);
+
+  useEffect(() => {
+    setVnClock(formatVnClock(new Date()));
+    const timer = window.setInterval(() => {
+      setVnClock(formatVnClock(new Date()));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Conversations server-side pagination & filters
   const [historyView, setHistoryView] = useState<'list' | 'changes'>('list');
@@ -724,18 +752,28 @@ function Dashboard({ user }: { user: User }) {
         <header className={s.header}>
           <div>
             <h1>{tabs[tab]}</h1>
-            <p>
-              {
+            {tab === 'overview' ? (
+              <div className={s.liveClock} data-testid="admin-live-clock" aria-label="Giờ Việt Nam hiện tại">
+                <span className={s.clockDot} aria-hidden="true" />
+                <span className={s.clockTime}>{vnClock ? vnClock.time : '--:--:--'}</span>
+                <span className={s.clockSep} aria-hidden="true">·</span>
+                <span className={s.clockDate}>{vnClock ? vnClock.date : 'Việt Nam'}</span>
+                <span className={s.clockTz}>ICT · UTC+7</span>
+              </div>
+            ) : (
+              <p>
                 {
-                  overview: 'Theo dõi Raspberry Pi, Vision và phân tích hội thoại theo giờ Việt Nam',
-                  history: 'Tìm kiếm, phân loại chủ đề, lọc chéo và xuất danh sách hội thoại',
-                  device: 'Số đo trực tiếp từ máy nhận dạng ký hiệu',
-                  events: 'Các lần mất kết nối và lỗi nhận dạng',
-                  accounts: 'Quản lý tài khoản quản trị và lời mời',
-                  audit: 'Các thay đổi về tài khoản và vận hành',
-                }[tab]
-              }
-            </p>
+                  {
+                    overview: '',
+                    history: 'Tìm kiếm, phân loại chủ đề, lọc chéo và xuất danh sách hội thoại',
+                    device: 'Số đo trực tiếp từ máy nhận dạng ký hiệu',
+                    events: 'Các lần mất kết nối và lỗi nhận dạng',
+                    accounts: 'Quản lý tài khoản quản trị và lời mời',
+                    audit: 'Các thay đổi về tài khoản và vận hành',
+                  }[tab]
+                }
+              </p>
+            )}
           </div>
           <div className={s.toolbar}>
             <button
