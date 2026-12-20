@@ -48,13 +48,16 @@ class TestBench(unittest.TestCase):
         self.assertEqual(writes[:18], [(p, mask>>i & 1) for mask in (1,2,4,3,5,0)
                                       for i,p in enumerate((17,27,22))])
         self.assertEqual(writes[-3:], [(22,0),(27,0),(17,0)])
+        for p in (17, 27, 22):
+            self.lg.assert_has_calls([call.gpio_write(3, p, 0),
+                                      call.gpio_claim_input(3, p), call.gpio_free(3, p)])
 
     def test_individual_and_pair(self):
         for mode, pins, steps in [("pan",[12],5),("tilt",[13],5),("pair",[12,13],9)]:
             self.lg.reset_mock()
             self.run_mode(mode)
             self.assertEqual(self.lg.gpio_claim_output.call_args_list,[call(3,p,0) for p in pins])
-            active = [c.args for c in self.lg.tx_servo.call_args_list if c.args[2]]
+            active = [c.args for c in self.lg.tx_servo.call_args_list]
             self.assertEqual(len(active), steps*len(pins))
             self.assertTrue(all(c[3:]==(50,0,35) for c in active))
             self.assertEqual([c[2] for c in active if c[1]==12],
@@ -62,6 +65,8 @@ class TestBench(unittest.TestCase):
             self.assertEqual([c[2] for c in active if c[1]==13],
                              ([1490]*(steps-5)+[1490,1500,1490,1480,1490]) if 13 in pins else [])
             self.assertEqual(self.lg.gpio_free.call_count,len(pins))
+            for p in pins:
+                self.lg.assert_has_calls([call.gpio_claim_input(3, p), call.gpio_free(3, p)])
 
     def test_cancel(self):
         for answers in [("no",), ("OFF","no")]:
@@ -74,15 +79,16 @@ class TestBench(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.run_mode("pair")
         for p in (12,13):
-            self.lg.tx_servo.assert_any_call(3,p,0)
-            self.lg.gpio_free.assert_any_call(3,p)
+            self.lg.assert_has_calls([call.gpio_claim_input(3, p), call.gpio_free(3, p)])
+        self.assertTrue(all(c.args[2] for c in self.lg.tx_servo.call_args_list))
 
     def test_partial_claim(self):
         self.lg.gpio_claim_output.side_effect = [0,RuntimeError("busy")]
         with self.assertRaises(RuntimeError):
             self.run_mode("pair")
         self.lg.gpio_free.assert_called_once_with(3,12)
-        self.lg.tx_servo.assert_called_once_with(3,12,0)
+        self.lg.gpio_claim_input.assert_called_once_with(3, 12)
+        self.lg.tx_servo.assert_not_called()
 
     def test_limits(self):
         for pan, delta in [(None,10),(1000,5),(1990,20),(1500,4),(1500,21)]:

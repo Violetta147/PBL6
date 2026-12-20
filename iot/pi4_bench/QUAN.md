@@ -31,6 +31,7 @@ vcgencmd get_throttled
 
 - Nếu thiếu lgpio hoặc pinctrl trên Raspberry Pi OS, cài gói thiếu bằng `sudo apt update` và `sudo apt install python3-lgpio raspi-utils`. Dùng Python hệ thống. Nếu thiếu quyền gpiochip0, kiểm tra nhóm sở hữu. Nếu là gpio và tài khoản thiếu nhóm, chạy `sudo usermod -aG gpio "$USER"`, đăng xuất rồi SSH lại.
 - Cần Pi 4 Model B, GPIO 17/27/22/12/13 là input, không có chủ sử dụng và dòng CHECK OK. Nếu báo bận, gửi nguyên log và kết quả `pinctrl get 12,13,17,22,27`. Không ép đổi chế độ chân. Kiểm tra HAT, màn hình, quạt, chương trình dùng GPIO và nguồn nếu có cảnh báo.
+- Khi bài thử kết thúc, chương trình trả các GPIO đã dùng về input rồi nhả chân. Nếu bản cũ để lại chân ở output, khởi động lại Pi khi nguồn servo đã ngắt, rồi chạy lại `check`.
 - Chờ Khoa báo đã sẵn sàng. Trước mỗi lần đấu dây, chạy `sudo poweroff`, chờ Pi tắt và rút điện. Sau khi nối, khởi động lại và chạy check. Không chạy đồng thời hai phiên.
 
 ## 3. LED rồi từng trục

@@ -96,9 +96,10 @@ def run(lg, args):
         for p in pins:
             lg.gpio_claim_output(h, p, 0)
             cleanup.callback(lg.gpio_free, h, p)
-            cleanup.callback(lg.gpio_write, h, p, 0)
-            if steps:
-                cleanup.callback(lg.tx_servo, h, p, 0)
+            # Reclaiming the pin as input stops any PWM before releasing the line.
+            cleanup.callback(lg.gpio_claim_input, h, p)
+            if not steps:
+                cleanup.callback(lg.gpio_write, h, p, 0)
         if steps:
             try:
                 confirm("TEST", "Khoa bật nguồn riêng, tay rời trục, sẵn sàng ngắt ngay?")
