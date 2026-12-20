@@ -91,7 +91,7 @@ App hội thoại lưu dữ liệu và ghi việc cần gửi cùng lúc trên P
 
 Đầu nhận thử nghiệm tại `/api/admin/conversation-sync` nhận tối đa 12 thao tác mỗi lô. SQLite lưu thay đổi và biên nhận trong cùng giao dịch. Pi chỉ đánh dấu các thao tác có trạng thái `saved` hoặc `duplicate` trong đúng biên nhận của lô vừa gửi. Một lô có thể lưu được một phần. Thao tác thất bại và các thao tác sau đó của cùng hội thoại vẫn chờ.
 
-Đầu nhận mặc định tắt khi chưa có token. Quyền chia sẻ theo từng phiên và lịch chạy định kỳ vẫn theo dõi ở #7 và #14. Nhật ký hai bên có mã lô, số mục lưu, trùng, còn chờ và thời gian xử lý. Terminal có màu, log dịch vụ dùng JSON và không ghi nội dung câu hay token.
+Đầu nhận mặc định tắt khi chưa có token. Quyền chia sẻ trên kiosk mặc định tắt cho từng phiên, kể cả phiên cũ. Khi người dùng xác nhận bật, Pi xếp lịch sử của phiên đó và các thay đổi mới; worker kiểm tra lại quyền trước mỗi lần gửi. Tắt chia sẻ dừng các mục còn chờ. Bật lại giữ mã thao tác cũ cho mục chưa có biên nhận và dùng quyền mới để xếp các mục chưa từng vào hàng chờ. Yêu cầu xử lý dữ liệu đã tới homelab đi qua Customer Care. Phần lịch chạy định kỳ theo dõi ở #14. Nhật ký hai bên có mã lô, số mục lưu, trùng, còn chờ và thời gian xử lý. Terminal có màu, log dịch vụ dùng JSON và không ghi nội dung câu hay token.
 
 Kho nhận dùng tệp `received-conversations.sqlite` trong thư mục dữ liệu, tách khỏi database tài khoản và lịch sử thiết bị. Trên homelab, quản trị viên có thể đọc và xuất danh sách đã nhận. Việc đổi tên và xóa hội thoại đồng bộ xuất phát từ Pi.
 

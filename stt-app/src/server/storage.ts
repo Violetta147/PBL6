@@ -22,13 +22,13 @@ type PendingChange = {
   time: string;
   messageId?: string;
   title?: string;
+  authorizedDelete?: true;
 };
-type ConversationOutbox = { stream: string; sequence: number; pending: PendingChange[] };
-
-const defaults: StorageData = {
-  schemaVersion: 1,
-  conversations: [],
-  messages: [],
+type ConversationOutbox = {
+  stream: string;
+  sequence: number;
+  pending: PendingChange[];
+  queued: Record<string, { count: number; title: string }>;
 };
 
 export function storageDirectory(): string {
@@ -89,11 +89,16 @@ export async function readStorage(): Promise<StorageData> {
     if (data.schemaVersion !== 1 || !Array.isArray(data.conversations) || !Array.isArray(data.messages)) {
       throw Error();
     }
+    const sync = data.sync;
+    // The old outbox queued all existing conversations once initialized. Keep its operation IDs.
+    if (sync && !sync.queued) sync.queued = Object.fromEntries(data.conversations.map((conversation: Conversation) => [
+      conversation.id, { count: conversation.messageCount, title: conversation.title },
+    ]));
     return {
       schemaVersion: 1,
       conversations: data.conversations,
       messages: data.messages,
-      sync: data.sync,
+      sync,
     };
   } catch {
     throw new AppError('storage_invalid', 'File dữ liệu hội thoại không hợp lệ.', 500);
@@ -126,31 +131,9 @@ function queue(outbox: ConversationOutbox, change: Omit<PendingChange, 'sequence
   outbox.pending.push({ ...change, sequence: ++outbox.sequence });
 }
 
-function enableSync(data: StorageData) {
-  if (data.sync || process.env.PBL6_QUEUE_CONVERSATIONS !== '1' || process.env.PBL6_ADMIN_ONLY === '1') return false;
-  const outbox = data.sync = { stream: randomUUID(), sequence: 0, pending: [] };
-  const titles = new Map(data.conversations.map(conversation => [conversation.id, conversation.title]));
-  const created = new Set<string>();
-  for (const message of data.messages) {
-    const id = message.conversationId;
-    const title = titles.get(id);
-    if (title === undefined) continue;
-    queue(outbox, { kind: created.has(id) ? 'message' : 'create', id, time: message.createdAt, messageId: message.id, title });
-    created.add(id);
-  }
-  return true;
-}
-
-export function initializeConversationQueue() {
-  return serializeWrite(async () => {
-    const data = await readStorage();
-    if (enableSync(data)) await writeStorageAtomic(data);
-  });
-}
-
-async function recordChange(data: StorageData, change: Omit<PendingChange, 'sequence'>) {
-  const outbox = data.sync;
-  if (!outbox || process.env.PBL6_ADMIN_ONLY === '1') return;
+async function queueConversation(data: StorageData, conversation: Conversation) {
+  if (conversation.sharingEnabled !== true || process.env.PBL6_ADMIN_ONLY === '1') return;
+  const outbox = data.sync ??= { stream: randomUUID(), sequence: 0, pending: [], queued: {} };
   const ack = await readFile(join(storageDirectory(), 'conversation-sync-ack.json'), 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return '{}';
@@ -160,8 +143,33 @@ async function recordChange(data: StorageData, change: Omit<PendingChange, 'sequ
   const device = process.env.PBL6_CONVERSATION_SYNC_DEVICE ?? 'pi';
   const acknowledged = acknowledgedSequences(receipt?.device === device ? receipt : null, outbox.stream);
   outbox.pending = outbox.pending.filter(entry => !acknowledged.has(entry.sequence));
-  if (change.kind === 'delete') outbox.pending = outbox.pending.filter(entry => entry.id !== change.id);
-  queue(outbox, change);
+
+  const { id, title, messageCount } = conversation;
+  const previous = outbox.queued[id];
+  const count = previous?.count ?? 0;
+  const messages = data.messages.filter(message => message.conversationId === id).slice(count);
+  messages.forEach((message, index) => {
+    queue(outbox, { kind: count + index === 0 ? 'create' : 'message', id, title,
+      time: message.createdAt, messageId: message.id });
+  });
+  if (previous && previous.title !== title) {
+    queue(outbox, { kind: 'rename', id, title, time: new Date().toISOString() });
+  }
+  outbox.queued[id] = { count: messageCount, title };
+}
+
+export function setConversationSharing(id: string, enabled: boolean): Promise<Conversation> {
+  return serializeWrite(async () => {
+    const data = await readStorage();
+    const conversation = data.conversations.find(item => item.id === id);
+    if (!conversation) throw new AppError('conversation_not_found', 'Không tìm thấy hội thoại.', 404);
+    if (conversation.sharingEnabled === enabled) return conversation;
+    conversation.sharingEnabled = enabled;
+    // Keep unsent operations dormant so re-consent can retry them with the same IDs.
+    await queueConversation(data, conversation);
+    await writeStorageAtomic(data);
+    return conversation;
+  });
 }
 
 export function clearConversationsWith(clearAdmin: () => void): Promise<void> {
@@ -292,7 +300,6 @@ export function createConversationWithFirstMessage(
     const cleanSources: MessageSource[] = sanitizeSources(sources);
 
     const data = await readStorage();
-    enableSync(data);
     const now = new Date().toISOString();
     const conversationId = randomUUID();
     const messageId = randomUUID();
@@ -304,6 +311,7 @@ export function createConversationWithFirstMessage(
       createdAt: now,
       updatedAt: now,
       messageCount: 1,
+      sharingEnabled: false,
     };
 
     const message: Message = {
@@ -318,7 +326,6 @@ export function createConversationWithFirstMessage(
     data.conversations.push(conversation);
     data.messages.push(message);
 
-    await recordChange(data, { kind: 'create', id: conversationId, time: now, title, messageId });
     await writeStorageAtomic(data);
     return { conversation, message };
   });
@@ -343,8 +350,6 @@ export function appendMessage(
     if (!conv) {
       throw new AppError('conversation_not_found', 'Không tìm thấy hội thoại.', 404);
     }
-    enableSync(data);
-
     const now = new Date().toISOString();
     const messageId = randomUUID();
 
@@ -361,7 +366,7 @@ export function appendMessage(
     conv.messageCount += 1;
     data.messages.push(message);
 
-    await recordChange(data, { kind: 'message', id: conversationId, time: now, messageId });
+    await queueConversation(data, conv);
     await writeStorageAtomic(data);
     return message;
   });
@@ -377,9 +382,8 @@ export function renameConversation(id: string, newTitle: string): Promise<Conver
 
     const normalized = normalizeTitle(newTitle || '');
     if (normalized && normalized !== conv.title) {
-      enableSync(data);
       conv.title = normalized;
-      await recordChange(data, { kind: 'rename', id, time: new Date().toISOString(), title: normalized });
+      await queueConversation(data, conv);
     }
     // Note: updatedAt is deliberately preserved unchanged
 
@@ -398,22 +402,24 @@ export function deleteConversations(
 
     const targetSet = new Set(ids);
     const data = await readStorage();
-    enableSync(data);
-
-    const deletedIds: string[] = [];
-    data.conversations = data.conversations.filter(c => {
-      if (targetSet.has(c.id)) {
-        deletedIds.push(c.id);
-        return false;
-      }
-      return true;
-    });
-
+    const deleted = data.conversations.filter(c => targetSet.has(c.id));
+    const deletedIds = deleted.map(c => c.id);
     const deletedSet = new Set(deletedIds);
+    data.conversations = data.conversations.filter(c => !deletedSet.has(c.id));
     data.messages = data.messages.filter(m => !deletedSet.has(m.conversationId));
 
-    const time = new Date().toISOString();
-    for (const id of deletedIds) await recordChange(data, { kind: 'delete', id, time });
+    const outbox = data.sync;
+    if (outbox) {
+      outbox.pending = outbox.pending.filter(change => !deletedSet.has(change.id));
+      const time = new Date().toISOString();
+      for (const conversation of deleted) {
+        const { id } = conversation;
+        delete outbox.queued[id];
+        if (conversation.sharingEnabled === true && process.env.PBL6_ADMIN_ONLY !== '1') {
+          queue(outbox, { kind: 'delete', id, time, authorizedDelete: true });
+        }
+      }
+    }
     await writeStorageAtomic(data);
     return { deletedIds, deletedCount: deletedIds.length };
   });

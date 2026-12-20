@@ -52,6 +52,8 @@ export default function Home() {
   });
 
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const [sharingError, setSharingError] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [keyboardCeiling, setKeyboardCeiling] = useState<number>();
   const [isOskOpen, setIsOskOpen] = useState<boolean>(false);
@@ -203,6 +205,33 @@ export default function Home() {
       // Best-effort OSK trigger
     }
   }, [computeOskCeiling]);
+
+  async function handleSharing() {
+    const current = conversationRef.current;
+    if (!current || sharingBusy) return;
+    const sharingEnabled = current.sharingEnabled !== true;
+    if (sharingEnabled && !window.confirm(
+      'Chia sẻ toàn bộ hội thoại này và các tin nhắn tiếp theo với quản trị viên trên Web Admin? Bạn có thể tắt chia sẻ bất cứ lúc nào. Để yêu cầu xử lý nội dung đã gửi, hãy liên hệ bộ phận hỗ trợ.'
+    )) return;
+    setSharingError(null);
+    setSharingBusy(true);
+    try {
+      const response = await fetch(`/api/conversations/${encodeURIComponent(current.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sharingEnabled }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error('sharing update failed');
+      const updated: Conversation = await response.json();
+      setConversation(previous => previous?.id === updated.id
+        ? { ...previous, sharingEnabled: updated.sharingEnabled } : previous);
+    } catch {
+      setSharingError('Chưa xác nhận được thay đổi chia sẻ. Hãy mở lại hội thoại để kiểm tra.');
+    } finally {
+      setSharingBusy(false);
+    }
+  }
 
   // Send message handler (First message creates conversation; subsequent appends)
   const handleSendMessage = useCallback(async (
@@ -570,6 +599,17 @@ export default function Home() {
         isSigningBusy={slrBusy}
         onToggleSigning={() => void handleToggleSigning()}
       />
+
+      {conversation && !isOskOpen && (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 px-3">
+          {sharingError && <p role="alert" className="text-sm text-red-700">{sharingError}</p>}
+          <button type="button" aria-pressed={conversation.sharingEnabled === true} disabled={sharingBusy}
+            onClick={() => void handleSharing()}
+            className="min-h-11 rounded-lg px-2 text-sm font-semibold text-teal-900 hover:bg-teal-50 disabled:opacity-50">
+            Chia sẻ hội thoại · {conversation.sharingEnabled === true ? 'Bật' : 'Tắt'}
+          </button>
+        </div>
+      )}
 
       {phone.invite && showPair && <PairDialog invite={phone.invite} mail={phone.mail} onEmail={phone.email}
         onHide={() => setShowPair(false)} onCancel={phone.disconnect}/>}

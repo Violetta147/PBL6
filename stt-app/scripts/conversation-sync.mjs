@@ -1,4 +1,5 @@
 import { open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { acknowledgedSequences, syncLog } from '../src/server/conversation-sync-log.mjs';
@@ -10,6 +11,12 @@ async function readReceipt(path) {
   }));
 }
 
+function authorizedChanges(snapshot) {
+  const shared = new Set(snapshot.conversations.filter(item => item.sharingEnabled === true).map(item => item.id));
+  return snapshot.sync.pending.filter(change =>
+    change.kind === 'delete' ? change.authorizedDelete === true : shared.has(change.id));
+}
+
 export async function syncConversations({ directory, endpoint, token, device = 'pi' }) {
   const target = new URL(endpoint);
   if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || target.username || target.password ||
@@ -19,8 +26,9 @@ export async function syncConversations({ directory, endpoint, token, device = '
   }
 
   const receiptPath = join(directory, 'conversation-sync-ack.json');
+  const snapshotPath = join(directory, 'conversations.json');
   const receipt = await readReceipt(receiptPath);
-  const file = await open(join(directory, 'conversations.json'), 'r').catch(error => {
+  const file = await open(snapshotPath, 'r').catch(error => {
     if (error.code === 'ENOENT') return null;
     throw error;
   });
@@ -40,7 +48,7 @@ export async function syncConversations({ directory, endpoint, token, device = '
 
   const { stream, pending } = snapshot.sync;
   const acknowledged = acknowledgedSequences(receipt.device === device ? receipt : null, stream);
-  const unconfirmed = pending.filter(change => !acknowledged.has(change.sequence));
+  const unconfirmed = authorizedChanges(snapshot).filter(change => !acknowledged.has(change.sequence));
   const batch = unconfirmed.slice(0, 12);
   const batchId = randomUUID();
   const started = Date.now();
@@ -48,13 +56,13 @@ export async function syncConversations({ directory, endpoint, token, device = '
   const messageIds = new Set(batch.map(change => change.messageId));
   const conversations = new Map(snapshot.conversations.filter(item => conversationIds.has(item.id)).map(item => [item.id, item]));
   const messages = new Map(snapshot.messages.filter(item => messageIds.has(item.id)).map(item => [item.id, item]));
-  const changes = batch.map(({ sequence, kind, id, time, title, messageId }) => {
+  let changes = batch.map(({ sequence, kind, id, time, title, messageId }) => {
     const event = { sequence, kind, id, time };
     if (kind === 'delete') return event;
     if (kind === 'rename') return { ...event, title };
     const conversation = conversations.get(id);
     const message = messages.get(messageId);
-    if (!conversation || !message) throw new Error('Conversation queue and storage are inconsistent');
+    if (!conversation || message?.conversationId !== id) throw new Error('Conversation queue and storage are inconsistent');
     const { text, createdAt, sources } = message;
     const payload = { ...event, message: { id: messageId, text, createdAt, sources } };
     return kind === 'create'
@@ -64,6 +72,13 @@ export async function syncConversations({ directory, endpoint, token, device = '
   let saved = 0;
   let duplicates = 0;
   let conflicts = 0;
+  if (changes.length) {
+    // Kiosk writes replace the file atomically. Read the current path again before sending.
+    const latest = JSON.parse(readFileSync(snapshotPath, 'utf8'));
+    if (latest.sync?.stream !== stream) return 0;
+    const allowed = new Set(authorizedChanges(latest).map(change => change.sequence));
+    changes = changes.filter(change => allowed.has(change.sequence));
+  }
   if (changes.length) {
     let httpStatus;
     try {
@@ -75,7 +90,7 @@ export async function syncConversations({ directory, endpoint, token, device = '
       httpStatus = response.status;
       if (!response.ok) throw new Error(`Conversation sync returned HTTP ${response.status}`);
       const confirmation = await response.json();
-      const remaining = new Set(batch.map(change => change.sequence));
+      const remaining = new Set(changes.map(change => change.sequence));
       const statuses = ['saved', 'duplicate', 'conflict', 'missing_conversation', 'blocked'];
       if (confirmation?.device !== device || confirmation.stream !== stream || confirmation.batchId !== batchId ||
           !Array.isArray(confirmation.results) || confirmation.results.length !== remaining.size ||

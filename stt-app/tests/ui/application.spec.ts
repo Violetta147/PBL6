@@ -7,6 +7,34 @@ import { join } from 'node:path';
 
 const fakeKey = 'TEST_NOT_A_REAL_KEY_0123456789';
 
+test('the kiosk confirms sharing for the open conversation and remembers when sharing is turned off', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await page.goto('/');
+  const created = await page.evaluate(async () => {
+    const response = await fetch('/api/conversations', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Ca thử quyền chia sẻ #7' }),
+    });
+    return response.json();
+  });
+  await page.getByTestId('history-button').click();
+  await page.getByText(created.conversation.title, { exact: true }).click();
+  const sharing = page.getByRole('button', { name: /Chia sẻ hội thoại/ });
+  await expect(sharing).toHaveAttribute('aria-pressed', 'false');
+  page.once('dialog', dialog => dialog.dismiss());
+  await sharing.click();
+  await expect(sharing).toHaveAttribute('aria-pressed', 'false');
+  page.once('dialog', dialog => dialog.accept());
+  await sharing.click();
+  await expect(sharing).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await expect(sharing).toHaveAttribute('aria-pressed', 'true');
+  await sharing.click();
+  await expect(sharing).toHaveAttribute('aria-pressed', 'false');
+  await page.reload();
+  await expect(sharing).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('unclear gloss waits for correction, local gloss draft waits for review, edited sentence is sent', async ({ page }) => {
   const candidate = (label: string, label_id: number, score: number) => ({ label, label_id, score });
   const record = (id: string, top5: ReturnType<typeof candidate>[], low = false) => ({
@@ -954,7 +982,7 @@ test('Windows production launcher creates a visible Electron window', async () =
         },
         { timeout: 45000, intervals: [500, 1000] }
       )
-      .toBe('STT · Tiếng Việt');
+      .toBe('PBL6 · Hội thoại');
   } finally {
     if (child.pid && child.exitCode === null) {
       try {

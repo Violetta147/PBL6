@@ -13,6 +13,7 @@ import {
   createConversationWithFirstMessage,
   appendMessage,
   renameConversation,
+  setConversationSharing,
   deleteConversations,
 } from './storage';
 import { getRecorder } from './recorder';
@@ -150,6 +151,15 @@ export async function patchConversationHandler(
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw new AppError('json_invalid', 'Dữ liệu không phải JSON hợp lệ.');
+    }
+    if (body && typeof body === 'object' && Object.hasOwn(body, 'sharingEnabled')) {
+      if (process.env.PBL6_ADMIN_ONLY === '1') {
+        throw new AppError('local_only', 'Chỉ thay đổi chia sẻ từ kiosk.', 403);
+      }
+      if (typeof body.sharingEnabled !== 'boolean' || Object.hasOwn(body, 'title')) {
+        throw new AppError('sharing_invalid', 'Trạng thái chia sẻ không hợp lệ.', 400);
+      }
+      return jsonResponse(await setConversationSharing(id, body.sharingEnabled));
     }
     if (!body || typeof body !== 'object' || typeof body.title !== 'string') {
       throw new AppError('title_invalid', 'Tên hội thoại không hợp lệ.', 400);

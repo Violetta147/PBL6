@@ -21,6 +21,7 @@ export type Conversation = {
   createdAt: string;
   updatedAt: string;
   messageCount: number;
+  sharingEnabled?: boolean;
 };
 
 export type Message = {

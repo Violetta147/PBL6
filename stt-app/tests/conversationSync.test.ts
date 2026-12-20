@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,15 +10,16 @@ import { test, type TestContext } from 'node:test';
 import { GET as received, POST } from '../app/api/admin/conversation-sync/route';
 import { GET as overview } from '../app/api/admin/overview/route';
 import { syncConversations } from '../scripts/conversation-sync.mjs';
+import type { Conversation } from '../src/contracts';
 import { credentials, database, sessionCookie } from '../src/server/admin';
 import { readReceivedConversations } from '../src/server/receivedConversations';
-import { appendMessage } from '../src/server/storage';
+import { appendMessage, createConversationWithFirstMessage, readStorage, renameConversation, setConversationSharing } from '../src/server/storage';
 
 const time = '2026-12-20T10:00:00.000Z';
 const token = 'ab'.repeat(32);
 
 function conversation(text: string) {
-  const thread = { id: randomUUID(), title: text, createdAt: time, updatedAt: time, messageCount: 1 };
+  const thread: Conversation = { id: randomUUID(), title: text, createdAt: time, updatedAt: time, messageCount: 1, sharingEnabled: true };
   const message = { id: randomUUID(), conversationId: thread.id, text, createdAt: time, sources: ['keyboard'] };
   return { thread, message };
 }
@@ -80,6 +83,15 @@ async function fixture(t: TestContext) {
     dropNextReply() { drop = true; },
     forgeReceipt() { forge = true; },
     delivered, returned,
+    async onPi<T>(operation: () => Promise<T>) {
+      process.env.PBL6_STT_DATA_DIR = directory;
+      process.env.PBL6_ADMIN_ONLY = '0';
+      try { return await operation(); }
+      finally {
+        process.env.PBL6_STT_DATA_DIR = homelab;
+        process.env.PBL6_ADMIN_ONLY = '1';
+      }
+    },
     sync: () => syncConversations({ directory, endpoint: `http://127.0.0.1:${port}/api/admin/conversation-sync`, token }),
     receipt: async () => JSON.parse(await readFile(join(directory, 'conversation-sync-ack.json'), 'utf8')),
     save(entries: ReturnType<typeof conversation>[], pending: ReturnType<typeof change>[]) {
@@ -143,17 +155,87 @@ test('a batch that saves 2 of 3 acknowledges only those two and retries the miss
   assert.deepEqual(f.delivered, [[1, 2, 3], [2]]);
   assert.deepEqual((await f.receipt()).acknowledged, [1, 3]);
   assert.equal(readReceivedConversations()?.messages.length, 2);
-  const homelab = process.env.PBL6_STT_DATA_DIR;
-  process.env.PBL6_STT_DATA_DIR = f.directory;
-  process.env.PBL6_ADMIN_ONLY = '0';
-  try {
+  await f.onPi(async () => {
     await appendMessage(a.thread.id, 'Một câu mới', ['keyboard']);
-    const pi = JSON.parse(await readFile(join(f.directory, 'conversations.json'), 'utf8'));
-    assert.deepEqual(pi.sync.pending.map((item: { sequence: number }) => item.sequence), [2, 4]);
-  } finally {
-    process.env.PBL6_STT_DATA_DIR = homelab;
-    process.env.PBL6_ADMIN_ONLY = '1';
+    assert.deepEqual((await readStorage()).sync?.pending.map(item => item.sequence), [2, 4]);
+  });
+});
+
+test('two kiosk guests retain local history and only the opted-in conversation reaches Homelab', async t => {
+  const f = await fixture(t);
+  await f.onPi(async () => {
+    const { conversation: first } = await createConversationWithFirstMessage('Khách A');
+    const { conversation: second } = await createConversationWithFirstMessage('Khách B');
+    assert.equal(first.sharingEnabled, false);
+    assert.equal(second.sharingEnabled, false);
+    await appendMessage(second.id, 'B trước khi bật');
+    assert.equal((await readStorage()).sync, undefined);
+    await setConversationSharing(second.id, true);
+    await appendMessage(first.id, 'A vẫn lưu trên Pi');
+    await appendMessage(second.id, 'B sau khi bật');
+    await renameConversation(second.id, 'Phiên khách B');
+    const local = await readStorage();
+    assert.equal(local.messages.length, 5);
+    assert.deepEqual(local.sync?.pending.map(change => change.id), Array(4).fill(second.id));
+  });
+  assert.equal(await f.sync(), 4);
+  const received = readReceivedConversations();
+  assert.deepEqual(received?.conversations.map(item => item.title), ['Phiên khách B']);
+  assert.deepEqual(received?.messages.map(item => item.text), ['Khách B', 'B trước khi bật', 'B sau khi bật']);
+});
+
+test('legacy queued operations default to off and retain their IDs after explicit consent', async t => {
+  const f = await fixture(t);
+  const guest = conversation('Phiên cũ');
+  delete guest.thread.sharingEnabled;
+  await f.save([guest], [change(7, guest)]);
+  assert.equal(await f.sync(), 0);
+  assert.equal(f.delivered.length, 0);
+  await f.onPi(() => setConversationSharing(guest.thread.id, true));
+  assert.equal(await f.sync(), 1);
+  assert.deepEqual(f.delivered, [[7]]);
+});
+
+test('revocation after a retry loads the snapshot blocks the POST and re-consent keeps the same operation ID', async t => {
+  const f = await fixture(t);
+  const id = await f.onPi(async () => {
+    const { conversation } = await createConversationWithFirstMessage('Câu đã nhận');
+    await setConversationSharing(conversation.id, true);
+    return conversation.id;
+  });
+  assert.equal(await f.sync(), 1);
+  await f.onPi(() => appendMessage(id, 'Câu mất phản hồi'));
+  f.dropNextReply();
+  await assert.rejects(f.sync());
+  assert.deepEqual(f.delivered, [[1], [2]]);
+
+  const open = fs.open;
+  const openMock = t.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+    const file = await open(...args);
+    const close = file.close.bind(file);
+    file.close = async () => {
+      await close();
+      await f.onPi(() => setConversationSharing(id, false));
+    };
+    return file;
+  });
+  syncBuiltinESMExports();
+  try { assert.equal(await f.sync(), 0); }
+  finally {
+    openMock.mock.restore();
+    syncBuiltinESMExports();
   }
+  assert.deepEqual(f.delivered, [[1], [2]]);
+  await f.onPi(async () => {
+    await appendMessage(id, 'Câu viết khi tắt');
+    assert.deepEqual((await readStorage()).sync?.pending.map(item => item.sequence), [2]);
+  });
+  assert.equal(await f.sync(), 0);
+  await f.onPi(() => setConversationSharing(id, true));
+  assert.equal(await f.sync(), 2);
+  assert.deepEqual(f.delivered, [[1], [2], [2, 3]]);
+  assert.deepEqual(f.returned.at(-1), [{ sequence: 2, status: 'duplicate' }, { sequence: 3, status: 'saved' }]);
+  assert.equal(readReceivedConversations()?.messages.length, 3);
 });
 
 test('receipt outside the submitted batch is rejected and no operation is acknowledged on Pi', async t => {
