@@ -772,7 +772,7 @@ export function SettingsView({
                     Tự tạo bản nháp khi kết thúc thời gian nghỉ
                   </div>
                   <div className="text-[14px] text-[#4F5D6B]">
-                    Nếu còn từ chưa rõ, giữ lại để chỉnh. Bản nháp ghép từ các gloss đã duyệt và chờ bạn sửa hoặc gửi.
+                    Nếu còn từ chưa rõ, giữ lại để chỉnh. Ứng dụng tạo bản nháp tiếng Việt từ các gloss đã duyệt để bạn xem, sửa và gửi.
                   </div>
                 </div>
                 <input

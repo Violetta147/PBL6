@@ -11,15 +11,17 @@ export interface LiveGlossItem extends SignGloss {
 
 export function toLiveGlossItem(gloss: SlrGlossRecord): LiveGlossItem {
   const picked = gloss.selected_candidate;
+  const choice = picked ?? gloss.context_candidate;
+  const lowConfidence = !choice && gloss.raw.low_confidence;
   return {
     segmentId: gloss.segment_id,
     utteranceId: gloss.utterance_id,
-    label: picked?.label ?? gloss.raw.top1_label,
+    label: choice?.label ?? gloss.raw.top1_label,
     originalLabel: gloss.raw.top1_label,
-    status: picked ? 'confirmed' : gloss.raw.low_confidence ? 'unconfirmed' : 'recognized',
-    labelId: picked?.label_id ?? gloss.raw.top1_id,
-    confidence: picked?.score ?? gloss.raw.confidence,
-    lowConfidence: !picked && gloss.raw.low_confidence,
+    status: picked ? 'confirmed' : lowConfidence ? 'unconfirmed' : 'recognized',
+    labelId: choice?.label_id ?? gloss.raw.top1_id,
+    confidence: choice?.score ?? gloss.raw.confidence,
+    lowConfidence,
     top3: (gloss.raw.top5 ?? []).slice(0, 3),
   };
 }

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SignGloss, SignSentence } from '../contracts';
 import { LiveGlossPicker, type LiveGlossItem } from './LiveSigningCard';
+import { translateGlosses } from '../lib/glossTranslation';
 import type { SlrTopCandidate } from '../lib/slrClient';
 
 type Draft = { fingerprint: string; metadata: Omit<SignSentence, 'confirmedAt'> };
@@ -46,7 +47,8 @@ export function SentenceSigningCard({ running, glosses, sessionId, autoReadyIds,
       const raw = localStorage.getItem(cacheKey);
       if (raw) {
         const saved = JSON.parse(raw);
-        if (saved.fingerprint === fingerprint && saved.result?.metadata?.model === 'local-gloss' && typeof saved.sentence === 'string') {
+        const model = saved.result?.metadata?.model;
+        if (saved.fingerprint === fingerprint && (model === 'local-gloss' || model === 'local-gloss-rules') && typeof saved.sentence === 'string') {
           saved.result.fingerprint = fingerprint;
           setResult(saved.result); setSentence(saved.sentence);
         }
@@ -61,29 +63,46 @@ export function SentenceSigningCard({ running, glosses, sessionId, autoReadyIds,
     catch { /* The page retains the unsaved draft. */ }
   }, [cacheKey, fingerprint, result, sentence]);
 
-  const createDraft = useCallback(async (finish: boolean) => {
-    if (!current.current.items.length || current.current.items.some(g => g.lowConfidence) || sendingRef.current) return;
+  const [manualReady, setManualReady] = useState<string | null>(null);
+  const createDraft = useCallback(() => {
+    const source = current.current;
+    if (!source.items.length || source.items.some(g => g.lowConfidence) || sendingRef.current) return;
     const seq = ++operation.current;
-    setBusy(true); setError(''); setEditingGlosses(false);
+    const glossText = source.items.map(item => item.label).join(' ').trim();
+    const translation = translateGlosses(source.items.map(item => item.labelId));
+    const generatedText = translation.status === 'invalid' ? glossText : translation.text;
+    setError(''); setEditingGlosses(false);
+    setResult({
+      fingerprint: source.fingerprint,
+      metadata: {
+        sourceGlossText: glossText,
+        generatedText,
+        model: translation.status === 'invalid' ? 'local-gloss' : 'local-gloss-rules',
+        requestId: seq.toString(),
+      },
+    });
+    setSentence(generatedText);
+  }, []);
+
+  const finishAndDraft = useCallback(async () => {
+    if (!uid) return;
+    setBusy(true); setError('');
     try {
-      if (finish) await onFinish(current.current.items[0].utteranceId);
-      if (seq !== operation.current) return;
-      const source = current.current;
-      const glossText = source.items.map(item => item.label).join(' ').trim();
-      setResult({
-        fingerprint: source.fingerprint,
-        metadata: {
-          sourceGlossText: glossText,
-          generatedText: glossText,
-          model: 'local-gloss',
-          requestId: seq.toString(),
-        },
-      });
-      setSentence(glossText);
+      await onFinish(uid);
+      setManualReady(cacheKey);
     } catch (e) {
-      if (seq === operation.current) setError(e instanceof Error ? e.message : 'Chưa chốt được lượt ký.');
-    } finally { if (seq === operation.current) setBusy(false); }
-  }, [onFinish]);
+      if (cacheLoaded.current === cacheKey) setError(e instanceof Error ? e.message : 'Chưa chốt được lượt ký.');
+    } finally {
+      if (cacheLoaded.current === cacheKey) setBusy(false);
+    }
+  }, [uid, onFinish, cacheKey]);
+
+  useEffect(() => {
+    if (manualReady !== cacheKey) return;
+    setManualReady(null);
+    // Finish merges the authoritative turn before this effect reads the glosses.
+    createDraft();
+  }, [manualReady, cacheKey, createDraft]);
 
   useEffect(() => {
     if (!uid || !autoReadyIds.includes(uid)) return;
@@ -94,7 +113,7 @@ export function SentenceSigningCard({ running, glosses, sessionId, autoReadyIds,
     }
     try { if (localStorage.getItem(cacheKey + '.held') === '1') held.current.add(uid); } catch {}
     if (!autoCreate || held.current.has(uid) || attempted.current.has(uid) || result || busy || pendingRecognition) return;
-    attempted.current.add(uid); void createDraft(false);
+    attempted.current.add(uid); createDraft();
   }, [uid, fingerprint, items, autoReadyIds, autoCreate, result, busy, pendingRecognition, createDraft, cacheKey]);
 
   const send = async () => {
@@ -133,7 +152,7 @@ export function SentenceSigningCard({ running, glosses, sessionId, autoReadyIds,
       {review ? <>
         <button type="button" disabled={sending} className={`${button} border-[#BAC5D0]`} onClick={() => { setEditingGlosses(true); onEditFocus(false); onHideKeyboard(); }}>Sửa từ</button>
         <button type="button" data-testid="sign-sentence-send" disabled={sending || !sentence.trim()} onClick={() => void send()} className={`${button} border-teal-700 bg-teal-700 text-white`}>{sending ? 'Đang gửi…' : 'Gửi câu'}</button>
-      </> : <button type="button" data-testid="slr-save-message-button" disabled={!items.length || unclear || busy || sending || pendingRecognition} onClick={() => void createDraft(true)} className={`${button} border-teal-700 bg-teal-700 text-white`}>{busy ? 'Đang xử lý…' : 'Kết thúc câu'}</button>}
+      </> : <button type="button" data-testid="slr-save-message-button" disabled={!items.length || unclear || busy || sending || pendingRecognition} onClick={() => void finishAndDraft()} className={`${button} border-teal-700 bg-teal-700 text-white`}>{busy ? 'Đang xử lý…' : 'Kết thúc câu'}</button>}
     </div>
   </article>;
 }

@@ -14,6 +14,7 @@ export interface SlrGlossRecord {
   movement_end: number;
   end: number;
   selected_candidate?: SlrTopCandidate;
+  context_candidate?: SlrTopCandidate;
   raw: {
     top1_label: string;
     top1_id: number;

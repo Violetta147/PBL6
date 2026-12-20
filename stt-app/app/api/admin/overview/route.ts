@@ -25,6 +25,9 @@ export async function GET(request: Request) {
           ? state.vision_status : 'unknown',
       });
     }
+    if (process.env.PBL6_ADMIN_ONLY === '1') {
+      return jsonResponse({ device: monitoredDevice(), conversationStatsAvailable: false });
+    }
     const { conversations, messages } = await readStorage();
     const now = Date.now();
     const days = Array.from({ length: 30 }, (_, index) => ({

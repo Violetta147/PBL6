@@ -39,7 +39,6 @@ services:
     ports:
       - "127.0.0.1:3310:3100"
       - "${PBL6_LAN_IP}:3310:3100"
-      - "${PBL6_TAILSCALE_IP}:3310:3100"
     volumes:
       - history:/data
     read_only: true

@@ -9,7 +9,6 @@ COPY app/globals.css app/layout.tsx ./app/
 COPY app/admin ./app/admin
 COPY app/api/admin ./app/api/admin
 COPY app/api/health ./app/api/health
-COPY app/api/conversations ./app/api/conversations
 ENV NEXT_PUBLIC_ADMIN_ONLY=1
 RUN npm run build
 
