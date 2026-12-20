@@ -40,6 +40,7 @@ systemctl --user status pbl6-conversation-sync.timer pbl6-sync-tunnel.service --
   - Log ThingsBoard trên Homelab: `ssh violetta-ts "docker logs -f --tail=40 pbl6-thingsboard-thingsboard-1"`
   - Log đồng bộ hội thoại trên Pi: `ssh pi@100.77.246.124 "journalctl --user -u pbl6-conversation-sync.service -f -n 30"`
   - Log IoT / ThingsBoard trên Pi: `ssh pi@100.77.246.124 "journalctl --user -u pi-lab.service -f -n 30"`
+- **Tạo nhanh hội thoại mẫu có nghĩa từ 400 gloss trên Pi (1 lần bấm):** chạy file [iot/demo-seed-pi.cmd](../../iot/demo-seed-pi.cmd) (mặc định tạo 3 phiên mới và tự đồng bộ ngay về Web Admin; có thể truyền số lượng qua tham số, ví dụ `iot\demo-seed-pi.cmd 5`).
 
 ## Mở Kiosk trên màn hình Pi
 
