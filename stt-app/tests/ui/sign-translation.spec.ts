@@ -1,42 +1,95 @@
-import { expect, test, type WebSocketRoute } from '@playwright/test';
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 
-for (const fallback of [false, true]) {
-  test(`finalized corrected IDs produce an editable ${fallback ? 'fallback' : 'ViT5'} draft`, async ({ page }) => {
-    const record = (segment_id: string, label: string, label_id: number) => ({
-      segment_id, utterance_id: '0', start: 0, end: 1,
-      raw: { top1_label: label, top1_id: label_id, confidence: .95, low_confidence: false,
-        top5: [{ label, label_id, score: .95 }] },
-    });
-    const glosses = [record('1', 'Mẹ', 201), record('2', 'Ăn', 378), record('3', 'Cà phê', 69)];
-    const drinking = { label: 'Uống', label_id: 348, score: .04 };
-    glosses[1].raw.top5.push(drinking);
-    const corrected = [glosses[0], { ...glosses[1], context_candidate: drinking }, glosses[2]];
-    let socket: WebSocketRoute | undefined;
-    await page.routeWebSocket('**/ws/live', ws => {
-      socket = ws;
-      ws.send(JSON.stringify({ type: 'snapshot', snapshot: { session_id: 'vit5-ui', epoch: 1,
-        running: true, draining: false, segmenter_state: 'READY', arms: ['rest', 'rest'],
-        queue_depth: 0, glosses, utterances: [] } }));
-    });
-    let requested = 0;
-    await page.route('**/api/sign-translation', route => {
-      requested++;
-      expect(route.request().postDataJSON()).toEqual({ ids: [201, 348, 69] });
-      return route.fulfill({ json: fallback ? { status: 'abstain' } :
-        { status: 'translated', text: 'Buổi sáng, mẹ uống cà phê.', warnings: ['extra-time'] } });
-    });
-    await page.goto('/');
-    await expect(page.getByTestId('slr-save-message-button')).toBeEnabled();
-    expect(requested).toBe(0);
-    socket!.send(JSON.stringify({ type: 'utterance_ready', utterance: {
-      utterance_id: '0', revision: 1, reason: 'utterance_rest', timestamp: 4, segments: corrected,
-    } }));
-    const input = page.getByTestId('sign-sentence-input');
-    await expect(input).toHaveValue(fallback ? 'Mẹ uống cà phê.' : 'Buổi sáng, mẹ uống cà phê.');
-    await expect(page.getByText(fallback ? /ViT5 không tạo câu/ : /thêm hoặc lặp mốc thời gian/)).toBeVisible();
-    await expect(page.getByTestId('message-card')).toHaveCount(0);
-    await input.fill('Mẹ muốn uống cà phê.');
-    await expect(input).toHaveValue('Mẹ muốn uống cà phê.');
-    expect(requested).toBe(1);
-  });
+function turn(uid: string, length = 3) {
+  const words = [['Mẹ', 201], ['Uống', 348], ['Cà phê', 69]] as const;
+  return { utterance_id: uid, reason: 'utterance_rest', segments: words.slice(0, length).map(([label, label_id], i) => ({
+    segment_id: uid + '-' + i, utterance_id: uid, start: i, end: i + 1,
+    raw: { top1_label: label, top1_id: label_id, confidence: .95, low_confidence: i === 1,
+      top5: [{ label, label_id, score: .95 }] },
+  })) };
 }
+
+async function connect(page: Page) {
+  let socket: WebSocketRoute;
+  const initial = { session_id: randomUUID(), running: true, epoch: 1, draining: false,
+    segmenter_state: 'READY', arms: ['rest', 'rest'], queue_depth: 0, glosses: [], utterances: [] };
+  await page.routeWebSocket('**/ws/live', ws => {
+    socket = ws;
+    ws.send(JSON.stringify({ type: 'snapshot', snapshot: initial }));
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('live-signing-card')).toBeVisible();
+  return {
+    sign(t: ReturnType<typeof turn>) {
+      for (const gloss of t.segments) socket.send(JSON.stringify({ type: 'gloss_result', gloss }));
+    },
+    close(t: ReturnType<typeof turn>) { socket.send(JSON.stringify({ type: 'utterance_ready', utterance: t })); },
+    stop(t: ReturnType<typeof turn>) {
+      socket.send(JSON.stringify({ type: 'session_stopped', snapshot: {
+        ...initial, running: false, glosses: t.segments, utterances: [t],
+      }}));
+    },
+  };
+}
+
+test('live signing and subsequent messages continue while translations finish out of order', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1024, height: 600 });
+  const pending: (() => void)[] = [];
+  await page.route('**/api/companion?action=translate', async route => {
+    const { conversationId, messageId } = route.request().postDataJSON();
+    const n = pending.length;
+    await new Promise<void>(resolve => pending.push(resolve));
+    return route.fulfill({ json: { conversationId, id: messageId, createdAt: new Date().toISOString(),
+      text: n ? 'Mẹ uống cà phê.' : 'Mẹ uống cà phê rồi.', sources: ['sign'],
+      signTurn: { key: 'turn-' + n, status: 'translated', warnings: [] } } });
+  });
+  const live = await connect(page);
+  const first = turn('1'), second = turn('2');
+  const card = page.getByTestId('live-signing-card');
+  const messages = page.getByTestId('message-text');
+  live.sign(first);
+  await expect(card).toContainText('Uống');
+  expect(pending).toHaveLength(0);
+  live.close(first);
+  live.close(first);
+  await expect.poll(() => pending.length).toBe(1);
+  await expect(messages).toHaveText(['Mẹ Uống Cà phê']);
+  await expect(page.getByTestId('translation-status')).toHaveText('Đang dịch…');
+  await expect(card).not.toContainText('Uống');
+  live.sign(second);
+  await expect(card).toContainText('Mẹ');
+  await page.screenshot({ path: info.outputPath('next-turn-while-translating.png') });
+  live.close(second);
+  await expect.poll(() => pending.length).toBe(2);
+  const ids = () => page.getByTestId('message-card').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-message-id')));
+  const before = await ids();
+  pending[1]();
+  await expect(messages).toHaveText(['Mẹ Uống Cà phê', 'Mẹ uống cà phê.']);
+  pending[0]();
+  await expect(messages).toHaveText(['Mẹ uống cà phê rồi.', 'Mẹ uống cà phê.']);
+  expect(await ids()).toEqual(before);
+  await expect(page.getByTestId('translation-status')).toHaveCount(0);
+});
+
+test('stop snapshot, duplicate events and save retry preserve short turns once without ViT5', async ({ page }) => {
+  let attempts = 0, translations = 0;
+  await page.route('**/api/companion?action=turn', async route => {
+    const saved = await route.fetch();
+    if (++attempts === 1) return route.abort();
+    return route.fulfill({ response: saved });
+  });
+  await page.route('**/api/companion?action=translate', route => { translations++; return route.abort(); });
+  const live = await connect(page);
+  const first = turn('1', 1), second = turn('2', 2);
+  live.close(first);
+  live.sign(second);
+  live.stop(second);
+  live.stop(second);
+  await expect(page.getByTestId('message-text')).toHaveText(['Mẹ', 'Mẹ Uống']);
+  await expect.poll(() => attempts).toBe(3);
+  await expect(page.getByText(/Chưa lưu được lượt ký/)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId('message-text')).toHaveText(['Mẹ', 'Mẹ Uống']);
+  expect(translations).toBe(0);
+});

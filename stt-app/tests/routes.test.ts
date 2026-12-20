@@ -408,8 +408,9 @@ test('public companion requires a one-time fragment, restricts scope and expires
     assert.equal((await call('control', {session:'s', kind:running ? 'stop' : 'start'}, token)).status, 403);
   }
   const pick = {session:'s', kind:'pick', id:'g', label:7};
-  assert.equal((await call('control', pick, token)).status, 200);
-  assert.deepEqual((await (await call('sync', {}, invite.token, origin)).json()).control, pick);
+  assert.equal((await call('control', pick, token)).status, 403);
+  for (const action of ['turn', 'translate']) assert.equal((await call(action, {}, token)).status, 403);
+  assert.equal((await (await call('sync', {}, invite.token, origin)).json()).control, undefined);
   const reply = await call('send',{text:'Thử nghiệm',conversationId:'someone-else',sources:['sign']},token);
   const data = await reply.json();
   assert.deepEqual(data.messages[0].sources,['voice']);
@@ -462,4 +463,78 @@ test('email defaults off, only uses saved recipient and invitation and limits re
   assert.equal(sent.length,1);
   await call('save',{enabled:false,recipient});
   assert.deepEqual(await (await automatic()).json(),{skipped:true});
+});
+
+test('closed turns persist once, survive delayed ViT5, and sync a single update to the phone', async t => {
+  const { POST } = await import('../app/api/companion/route');
+  const { VIT5_DRAFT_MODEL } = await import('../src/lib/signTranslation');
+  const { getConversationWithMessages, setConversationSharing, readStorage } = await import('../src/server/storage');
+  const previous = process.env.PBL6_TRANSLATION_PORT;
+  process.env.PBL6_TRANSLATION_PORT = '8770';
+  t.after(() => {
+    if (previous === undefined) delete process.env.PBL6_TRANSLATION_PORT;
+    else process.env.PBL6_TRANSLATION_PORT = previous;
+  });
+  const call = (action: string, body: object, token = '') => POST(req('/api/companion?action=' + action,
+    { method: 'POST', headers: { 'x-pair-token': token }, body: JSON.stringify(body) }));
+  const invite = await (await call('invite', { conversationId: null })).json();
+  const phone = await (await call('pair', { secret: new URL(invite.url).hash.slice(6) })).json();
+  const save = async (utteranceId: string, length = 3) => {
+    const glosses = [['Mẹ', 201], ['Uống', 348], ['Cà phê', 69]].slice(0, length).map(([label, labelId], i) => ({
+      utteranceId, segmentId: utteranceId + i, label, labelId, originalLabel: label, top3: [], status: 'unconfirmed',
+    }));
+    const response = await call('turn', { session: 'test', conversationId: null, glosses }, invite.token);
+    assert.equal(response.status, 200);
+    return (await response.json()).message;
+  };
+  const translate = (m: { id: string; conversationId: string }) =>
+    call('translate', { conversationId: m.conversationId, messageId: m.id });
+  const first = await save('1');
+  assert.equal(first.signTurn.status, 'pending');
+  assert.equal(first.text, 'Mẹ Uống Cà phê');
+  assert.equal((await save('1')).id, first.id);
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+  const started = deferred(), release = deferred();
+  const worker = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    assert.deepEqual(JSON.parse(String(init.body)).ids, [201, 348, 69]);
+    started.resolve();
+    await release.promise;
+    return Response.json({ status: 'translated', model: VIT5_DRAFT_MODEL, text: 'Mẹ uống cà phê.' });
+  });
+  const pending = translate(first);
+  await started.promise;
+  assert.equal((await readStorage()).conversations[0].sharingEnabled, false);
+  assert.equal((await readStorage()).sync, undefined);
+  await setConversationSharing(first.conversationId, true);
+  const second = await save('2', 2);
+  assert.deepEqual((await readStorage()).sync?.pending, []);
+  assert.equal(second.signTurn.status, 'literal');
+  assert.equal(second.conversationId, first.conversationId);
+  const before = await (await call('sync', {}, phone.token)).json();
+  assert.equal(before.messages[0].signTurn.status, 'pending');
+  release.resolve();
+  assert.equal((await pending).status, 200);
+  await translate(first);
+  await translate(second);
+  assert.equal(worker.mock.calls.length, 1);
+  const after = await (await call('sync', {}, phone.token)).json();
+  assert.ok(after.revision > before.revision);
+  assert.equal(after.messages[0].text, 'Mẹ uống cà phê.');
+  assert.equal(after.messages[0].signSentence.confirmedAt, undefined);
+  assert.equal(after.messages[1].text, 'Mẹ Uống');
+  assert.equal(after.conversation.messageCount, 2);
+  assert.deepEqual((await readStorage()).sync?.pending.map(p => p.messageId), [first.id, second.id]);
+  await setConversationSharing(first.conversationId, false);
+  worker.mock.mockImplementation(async () => Response.json({ status: 'abstain', model: VIT5_DRAFT_MODEL }));
+  const third = await save('3');
+  await translate(third);
+  const stored = await getConversationWithMessages(first.conversationId);
+  assert.equal(stored?.messages[2].signTurn?.status, 'abstain');
+  assert.equal((await readStorage()).sync?.pending.length, 2);
+  assert.equal(stored?.messages[2].signSentence?.model, 'local-gloss-rules');
+  await call('disconnect', {}, invite.token);
 });

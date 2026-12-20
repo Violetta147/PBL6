@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import type { Message } from '../contracts';
+import { draftWarningText } from '../lib/signTranslation';
 import { VolumeIcon } from './Icons';
 import { speakSentence } from '../lib/slrTts';
 
@@ -27,6 +28,22 @@ export function MessageText({ message }: MessageCardProps) {
   ))}</>;
 }
 
+export function TranslationStatus({ message }: MessageCardProps) {
+  const turn = message.signTurn;
+  if (!turn || turn.status === 'literal') return null;
+  const pending = turn.status === 'pending';
+  const note = pending ? 'Đang dịch…'
+    : turn.status === 'abstain' ? 'ViT5 không dịch được · Dùng quy tắc'
+    : turn.status === 'unavailable' ? 'ViT5 không khả dụng · Dùng quy tắc' : '';
+  if (!note && !turn.warnings?.length) return null;
+  return <div role="status" data-testid="translation-status"
+    className={`mt-1 text-sm font-medium ${pending ? 'text-teal-800' : 'text-amber-900'}`}>
+    {pending && <span aria-hidden="true" className="mr-2 inline-block size-3 rounded-full border-2 border-teal-700 border-t-transparent motion-safe:animate-spin"/>}
+    {note}
+    {turn.warnings?.map(w => <p key={w}>{draftWarningText[w]}</p>)}
+  </div>;
+}
+
 export function MessageCard({ message, compact }: MessageCardProps) {
   const [readStatus, setReadStatus] = useState('');
   const voice = message.sources.includes('voice');
@@ -50,6 +67,7 @@ export function MessageCard({ message, compact }: MessageCardProps) {
           <VolumeIcon size={21} />
         </button>
       </div>
+      <TranslationStatus message={message}/>
       {readStatus && <p aria-live="polite" className="mt-1 text-[13px] text-[#4F5D6B]">{readStatus}</p>}
     </article>
   );

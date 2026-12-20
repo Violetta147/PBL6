@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { MESSAGE_SOURCES, type Conversation, type Message, type MessageSource, type SignGloss, type SignSentence } from '../contracts';
 import { AppError } from './errors';
+import { MIN_GLOSSES_FOR_TRANSLATION, VIT5_DRAFT_MODEL, type NeuralDraft } from '../lib/signTranslation';
+import { translateGlosses } from '../lib/glossTranslation';
 import { runtimePlatform } from './settings';
 import { acknowledgedSequences } from './conversation-sync-log.mjs';
 
@@ -144,10 +146,14 @@ async function queueConversation(data: StorageData, conversation: Conversation) 
   const acknowledged = acknowledgedSequences(receipt?.device === device ? receipt : null, outbox.stream);
   outbox.pending = outbox.pending.filter(entry => !acknowledged.has(entry.sequence));
 
-  const { id, title, messageCount } = conversation;
+  const { id, title } = conversation;
   const previous = outbox.queued[id];
   const count = previous?.count ?? 0;
   const messages = data.messages.filter(message => message.conversationId === id).slice(count);
+  // Only final text may enter the consented sync stream. Hold later messages in order.
+  const pending = messages.findIndex(m => m.signTurn?.status === 'pending');
+  if (pending >= 0) messages.length = pending;
+  if (count === 0 && !messages.length) return;
   messages.forEach((message, index) => {
     queue(outbox, { kind: count + index === 0 ? 'create' : 'message', id, title,
       time: message.createdAt, messageId: message.id });
@@ -155,7 +161,7 @@ async function queueConversation(data: StorageData, conversation: Conversation) 
   if (previous && previous.title !== title) {
     queue(outbox, { kind: 'rename', id, title, time: new Date().toISOString() });
   }
-  outbox.queued[id] = { count: messageCount, title };
+  outbox.queued[id] = { count: count + messages.length, title };
 }
 
 export function setConversationSharing(id: string, enabled: boolean): Promise<Conversation> {
@@ -367,6 +373,66 @@ export function appendMessage(
     data.messages.push(message);
 
     await queueConversation(data, conv);
+    await writeStorageAtomic(data);
+    return message;
+  });
+}
+
+// The session and utterance identify one turn across WebSocket replay and HTTP retries.
+export function saveSignTurn(conversationId: string | null, session: string, glosses: SignGloss[]) {
+  return serializeWrite(async () => {
+    const invalid = () => new AppError('invalid_turn', 'Lượt ký không hợp lệ.', 400);
+    if (typeof session !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(session) ||
+        !Array.isArray(glosses) || !glosses.length) throw invalid();
+    const text = glosses.map(g => g?.label).join(' ').trim();
+    const items = signMessageMetadata(glosses, ['sign'], text).signGlosses!;
+    const uid = items[0].utteranceId;
+    if (items.some(g => g.utteranceId !== uid || g.labelId < 0 || g.labelId >= 400)) throw invalid();
+    const key = session + ':' + uid;
+    const data = await readStorage();
+    const previous = data.messages.find(m => m.signTurn?.key === key);
+    const id = previous?.conversationId ?? conversationId;
+    let conversation = data.conversations.find(c => c.id === id);
+    if (id !== null && !conversation) throw new AppError('conversation_not_found', 'Không tìm thấy hội thoại.', 404);
+    if (previous && conversation) return { conversation, message: previous, created: false };
+    const now = new Date().toISOString();
+    if (!conversation) {
+      conversation = { id: randomUUID(), title: extractTitle(text), createdAt: now, updatedAt: now, messageCount: 0, sharingEnabled: false };
+      data.conversations.push(conversation);
+    }
+    const message: Message = {
+      id: randomUUID(), conversationId: conversation.id, createdAt: now, sources: ['sign'],
+      text, signGlosses: items,
+      signTurn: { key, status: items.length < MIN_GLOSSES_FOR_TRANSLATION ? 'literal' : 'pending' },
+    };
+    conversation.messageCount++;
+    conversation.updatedAt = now;
+    data.messages.push(message);
+    await queueConversation(data, conversation);
+    await writeStorageAtomic(data);
+    return { conversation, message, created: true };
+  });
+}
+
+// No model or network wait inside the storage lock. A deleted or completed message stays that way.
+export function finishSignTranslation(conversationId: string, messageId: string, result: NeuralDraft) {
+  return serializeWrite(async () => {
+    const data = await readStorage();
+    const message = data.messages.find(m => m.id === messageId && m.conversationId === conversationId);
+    if (!message?.signTurn || !message.signGlosses) throw new AppError('missing_turn', 'Không tìm thấy lượt ký.', 404);
+    if (message.signTurn.status !== 'pending') return message;
+    const source = message.text;
+    const translated = result.status === 'translated';
+    const fallback = translated ? null : translateGlosses(message.signGlosses.map(g => g.labelId));
+    message.text = translated ? result.text : fallback?.text || source;
+    message.signTurn.status = translated ? 'translated' : result.status === 'abstain' ? 'abstain' : 'unavailable';
+    if (translated) message.signTurn.warnings = result.warnings;
+    message.signSentence = {
+      sourceGlossText: source, generatedText: message.text, requestId: message.id,
+      model: translated ? VIT5_DRAFT_MODEL : 'local-gloss-rules',
+    };
+    const conversation = data.conversations.find(c => c.id === conversationId);
+    if (conversation) await queueConversation(data, conversation);
     await writeStorageAtomic(data);
     return message;
   });

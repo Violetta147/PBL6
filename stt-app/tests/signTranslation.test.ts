@@ -32,6 +32,9 @@ test('local draft API validates IDs, preserves order, and accepts only the froze
   assert.deepEqual(await (await POST(request(ids))).json(), { status: 'disabled' });
   process.env.PBL6_TRANSLATION_PORT = '8770';
   assert.equal((await POST(request([400]))).status, 400);
+  for (const short of [ids.slice(0, 1), ids.slice(0, 2)]) {
+    assert.deepEqual(await (await POST(request(short))).json(), { status: 'skipped' });
+  }
   assert.equal((await POST(request(ids, 'http://unrelated.example'))).status, 403);
   assert.equal(upstream.mock.calls.length, 0);
   assert.deepEqual(await (await POST(request(ids))).json(),

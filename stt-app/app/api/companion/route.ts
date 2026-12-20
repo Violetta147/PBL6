@@ -3,9 +3,10 @@ import { AppError, errorResponse, jsonResponse } from '../../../src/server/error
 import { boundedBody, requireCompanionReadOrigin, requireLocalOrigin } from '../../../src/server/http';
 import { makeTranscriptionHandler } from '../../../src/server/handlers';
 import { readSettings } from '../../../src/server/settings';
-import { appendMessage, createConversationWithFirstMessage, getConversationWithMessages } from '../../../src/server/storage';
+import { requestNeuralDraft, validGlossIds } from '../../../src/server/signTranslation';
+import { saveSignTurn, finishSignTranslation, appendMessage, createConversationWithFirstMessage, getConversationWithMessages } from '../../../src/server/storage';
 import { PUBLIC_ORIGIN, invitationOrigin, publicEnabled, preferences, savePreferences, mailReady, sendInvitation } from '../../../src/server/invitations';
-import type { LiveState, Control } from '../../../src/lib/companion';
+import type { LiveState } from '../../../src/lib/companion';
 
 export const runtime = 'nodejs';
 
@@ -13,9 +14,28 @@ export const runtime = 'nodejs';
 type Link = {
   kiosk: string; phone?: string; code: string; secret: string; attempts: number; expires: number;
   conversationId: string | null; revision: number; writing: boolean; heartbeat: number;
-  live?: LiveState; control?: Control;
+  live?: LiveState;
 };
 let link: Link | undefined;
+// The laptop worker accepts one generation at a time and rejects concurrent requests.
+// Only translations wait on this promise. Recognition, turn writes and sync stay independent.
+let worker: Promise<unknown> = Promise.resolve();
+const translations = new Map<string, Promise<Awaited<ReturnType<typeof finishSignTranslation>>>>();
+
+async function translateTurn(conversationId: string, messageId: string) {
+  const data = await getConversationWithMessages(conversationId);
+  const message = data?.messages.find(m => m.id === messageId);
+  if (!message?.signTurn || !message.signGlosses) throw new AppError('missing_turn', 'Không tìm thấy lượt ký.', 404);
+  if (message.signTurn.status !== 'pending') return message;
+  const ids = message.signGlosses.map(g => g.labelId);
+  const result = validGlossIds(ids)
+    ? await requestNeuralDraft(ids, AbortSignal.timeout(5000))
+    : { status: 'unavailable' as const };
+  const updated = await finishSignTranslation(conversationId, messageId, result);
+  if (link?.conversationId === conversationId) link.revision++;
+  return updated;
+}
+
 const urlFor = (pair: Link) => invitationOrigin() + '/companion#join=' + pair.secret;
 
 function denied(): never {
@@ -69,6 +89,36 @@ export async function POST(request: Request) {
         email: email.enabled && mailReady(), publicLink: publicEnabled() });
     }
     const current = link;
+    // Only the local kiosk can publish a recognizer event or request a stored turn translation.
+    if (action === 'translate') {
+      local();
+      const { conversationId, messageId } = await read();
+      if (typeof conversationId !== 'string' || typeof messageId !== 'string') denied();
+      const key = JSON.stringify([conversationId, messageId]);
+      if (!translations.has(key)) {
+        const task = worker.then(() => translateTurn(conversationId, messageId));
+        worker = task.catch(() => {});
+        translations.set(key, task.finally(() => translations.delete(key)));
+      }
+      return jsonResponse(await translations.get(key));
+    }
+    if (action === 'turn') {
+      local();
+      const { session, glosses, conversationId } = await read();
+      if (conversationId !== null && typeof conversationId !== 'string') denied();
+      const pair = token ? current : undefined;
+      if (token && (!pair || pair.kiosk !== token || pair !== link || pair.expires <= Date.now())) denied();
+      if (pair?.writing) throw new AppError('busy', 'Đang lưu tin nhắn.', 409);
+      if (pair) pair.writing = true;
+      try {
+        const result = await saveSignTurn(pair ? pair.conversationId : conversationId, session, glosses);
+        if (pair && (pair.conversationId === result.conversation.id || !pair.conversationId)) {
+          pair.conversationId = result.conversation.id;
+          pair.revision++;
+        }
+        return jsonResponse(result);
+      } finally { if (pair) pair.writing = false; }
+    }
     if (!current) denied();
     function valid() {
       if (!current || link !== current || current.expires <= Date.now() || Date.now() - current.heartbeat > 45000) denied();
@@ -103,19 +153,6 @@ export async function POST(request: Request) {
     if (action === 'audio' && !kiosk) {
       return makeTranscriptionHandler(undefined, valid)(request);
     }
-    if (action === 'control' && !kiosk) {
-      const body = await read();
-      valid();
-      const live = current.live;
-      if (!live || !live.connected || live.draining || body.session !== live.session || current.control)
-        throw new AppError('stale', 'Trạng thái đã thay đổi. Hãy thử lại.', 409);
-      if (body.kind === 'pick') {
-        const item = live.glosses.find(g => g.segmentId === body.id);
-        if (!item?.top3.some(c => c.label_id === body.label)) denied();
-        current.control = { kind: 'pick', session: live.session, id: item.segmentId, label: body.label };
-      } else denied();
-      return jsonResponse({ ok: true });
-    }
     if (action === 'send') {
       const body = await read();
       valid();
@@ -146,9 +183,7 @@ export async function POST(request: Request) {
     if (changed && current.conversationId && !data) denied();
     const maxRecordSeconds = !kiosk && changed ? (await readSettings()).maxRecordSeconds : undefined;
     valid();
-    const control = kiosk && action === 'sync' ? current.control : undefined;
-    if (control) current.control = undefined;
     return jsonResponse({ paired: !!current.phone, revision, ...data, maxRecordSeconds,
-      live: kiosk ? undefined : current.live, control });
+      live: kiosk ? undefined : current.live });
   } catch (error) { return errorResponse(error); }
 }

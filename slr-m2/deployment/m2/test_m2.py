@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import time
 import unittest
-from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -46,34 +45,21 @@ def _fake_classifier_factory(labels: list[tuple[str, int, float]], delay: float 
     return _classify, calls
 
 
-@pytest.mark.parametrize(("scenario", "segment_counts", "dropped_turns", "corrections"), [
-    ("normal", [3], [], ["applied"]),
-    ("short_loss", [3], [], ["applied"]),
-    ("long_loss", [2], ["0"], ["incomplete_turn"]),
-    ("both_lost", [2], ["0"], ["incomplete_turn"]),
-    ("active_side_lost", [2], ["0"], ["incomplete_turn"]),
-    ("flick", [3], [], ["applied"]),
-    ("next_turn", [2, 1], ["0"], ["incomplete_turn", "applied"]),
-    ("only_drop_then_valid_turn", [1], ["0"], ["applied"]),
-    ("manual_boundary", [1, 1], [], ["applied", "applied"]),
+@pytest.mark.parametrize(("scenario", "segment_counts", "dropped_turns"), [
+    ("normal", [3], []),
+    ("short_loss", [3], []),
+    ("long_loss", [2], ["0"]),
+    ("both_lost", [2], ["0"]),
+    ("active_side_lost", [2], ["0"]),
+    ("flick", [3], []),
+    ("next_turn", [2, 1], ["0"]),
+    ("only_drop_then_valid_turn", [1], ["0"]),
+    ("manual_boundary", [1, 1], []),
 ])
-def test_onset_drop_guard(scenario, segment_counts, dropped_turns, corrections):
-    classify, _ = _fake_classifier_factory([("Ăn", 378, .95)], delay=0)
-    drink = {"label": "Uống", "label_id": 348, "score": .04}
-
-    def predict(frames, timestamps):
-        raw = classify(frames, timestamps)
-        raw["top5"].append(drink)
-        return raw
-
-    # Simulate an edit whenever the profile is called, so skipping it is observable.
-    profile = Mock()
-    profile.correct.side_effect = lambda _, items, sources: {
-        "corrected_ids": [348] * len(items),
-        "witnessed_segments": len(items),
-        "decision": ["simulated_edit"] * len(items),
-    }
-    manager = LiveSessionManager(classifier_fn=predict, turn_precision=profile)
+def test_single_pass_across_tracking_loss(scenario, segment_counts, dropped_turns):
+    classify, calls = _fake_classifier_factory([("Ăn", 378, .95)], delay=0)
+    published = []
+    manager = LiveSessionManager(classifier_fn=classify, on_event=published.append)
     sid = manager.start_manual_session()
     frame = _dummy_frame()
     events = []
@@ -104,19 +90,16 @@ def test_onset_drop_guard(scenario, segment_counts, dropped_turns, corrections):
 
     turns = snapshot["utterances"]
     actual_drops = [e["utterance_id"] for e in events if e.get("type") == "onset_dropped"]
-    actual_corrections = [turn["correction"]["status"] for turn in turns]
-    print(f"{scenario}: segments={[len(turn['segments']) for turn in turns]}, "
-          f"dropped={actual_drops}, precision={actual_corrections}")
     assert [len(turn["segments"]) for turn in turns] == segment_counts
     assert actual_drops == dropped_turns
-    assert actual_corrections == corrections
-    assert profile.correct.call_count == corrections.count("applied")
-    assert not snapshot["incomplete_events"]  # No fabricated segment.
-    for turn, count, status in zip(turns, segment_counts, corrections, strict=True):
+    assert len(calls) == sum(segment_counts)
+    assert not snapshot["incomplete_events"]
+    events = [event["type"] for event in published if event["type"] in ("gloss_result", "utterance_ready")]
+    assert events == [kind for count in segment_counts for kind in ["gloss_result"] * count + ["utterance_ready"]]
+    for turn, count in zip(turns, segment_counts, strict=True):
         assert turn["raw_glosses"] == ["Ăn"] * count
-        assert turn["revised_glosses"] == (["Uống"] * count if status == "applied" else None)
-        assert all(("context_candidate" in segment) == (status == "applied")
-                   for segment in turn["segments"])
+        assert turn["revised_glosses"] is None
+        assert "correction" not in turn
 
 
 class M2PipelineTests(unittest.TestCase):
