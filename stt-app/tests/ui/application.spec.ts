@@ -35,76 +35,24 @@ test('the kiosk confirms sharing for the open conversation and remembers when sh
   await expect(sharing).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('unclear gloss waits for correction, local gloss draft waits for review, edited sentence is sent', async ({ page }) => {
-  const candidate = (label: string, label_id: number, score: number) => ({ label, label_id, score });
-  const record = (id: string, top5: ReturnType<typeof candidate>[], low = false) => ({
-    segment_id: id, utterance_id: '0', start: 0, movement_start: 0, movement_end: 1, end: 1,
-    raw: { top1_label: top5[0].label, top1_id: top5[0].label_id, confidence: top5[0].score, low_confidence: low, top5 },
-  });
-  const glosses = [record('1', [candidate('Bố', 33, .99)]), record('2', [candidate('Ăn', 378, .4), candidate('Đi', 380, .3), candidate('Uống', 348, .2)], true), record('3', [candidate('Bệnh viện', 32, .99)])];
-  let socket: WebSocketRoute;
-  await page.routeWebSocket('**/ws/live', ws => {
-    socket = ws;
-    ws.send(JSON.stringify({ type: 'snapshot', snapshot: { session_id: 'sentence-ui', epoch: 1, running: true, draining: false,
-      segmenter_state: 'READY', arms: ['rest', 'rest'], queue_depth: 0, capture_fps: 20, glosses, utterances: [] } }));
-  });
-  await page.route('**/api/session/glosses/2/candidate', async route => {
-    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type' };
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    expect(route.request().postDataJSON()).toMatchObject({ session_id: 'sentence-ui', label_id: 380, allow_closed: true });
-    const corrected = { ...glosses[1], selected_candidate: glosses[1].raw.top5[1] };
-    socket.send(JSON.stringify({ type: 'gloss_corrected', session_id: 'sentence-ui', gloss: corrected }));
-    await route.fulfill({ headers, json: { gloss: corrected } });
-  });
-  let generated = 0, sent = 0;
-  await page.route('**/api/sign-sentence', route => {
-    generated++;
-    return route.abort();
-  });
-  await page.route('**/api/conversations', async route => {
-    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    sent++; const body = route.request().postDataJSON();
-    expect(body.text).toBe('Bố muốn đi bệnh viện.'); expect(body.signSentence).toMatchObject({ sourceGlossText: 'Bố Đi Bệnh viện', generatedText: 'Bố đi bệnh viện.', model: 'local-gloss-rules' });
-    const now = new Date().toISOString();
-    const conversation = { id: 'sentence-conversation', title: body.text, createdAt: now, updatedAt: now, messageCount: 1 };
-    await route.fulfill({ status: 201, json: { conversation, message: { id: 'sentence-message', conversationId: conversation.id, createdAt: now, ...body } } });
-  });
-  await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Ăn, từ chưa rõ' })).toBeVisible();
-  socket!.send(JSON.stringify({ type: 'utterance_ready', utterance: { utterance_id: '0', revision: 1, reason: 'utterance_rest', timestamp: 4, raw_glosses: ['Bố', 'Ăn', 'Bệnh viện'], segments: glosses } }));
-  await expect(page.getByTestId('slr-save-message-button')).toBeDisabled();
-  expect(generated).toBe(0); expect(sent).toBe(0);
-  await page.getByRole('button', { name: 'Đi', exact: true }).click();
-  await expect(page.getByTestId('slr-save-message-button')).toBeEnabled();
-  expect(generated).toBe(0);
-  await page.getByTestId('slr-save-message-button').click();
-  const sentence = page.getByTestId('sign-sentence-input');
-  await expect(sentence).toHaveValue('Bố đi bệnh viện.');
-  await expect(page.getByTestId('message-card')).toHaveCount(0); expect(sent).toBe(0);
-  await sentence.fill('Bố muốn đi bệnh viện.');
-  await page.getByTestId('sign-sentence-send').click();
-  await expect(page.getByTestId('message-text')).toHaveText('Bố muốn đi bệnh viện.');
-  expect(generated).toBe(0); expect(sent).toBe(1);
-});
-
 for (const close of ['manual', 'rest'] as const) {
-  test(`the ${close} draft translates the finalized context-corrected glosses`, async ({ page }) => {
+  test(`the ${close} turn publishes the raw IDs in order and automatically falls back to rules`, async ({ page }) => {
     const record = (segment_id: string, label: string, label_id: number) => ({
       segment_id, utterance_id: '0', start: 0, end: 1,
       raw: { top1_label: label, top1_id: label_id, confidence: .95, low_confidence: false,
         top5: [{ label, label_id, score: .95 }] },
     });
     const glosses = [
-      record('1', 'Mẹ', 201), record('2', 'Ăn', 378),
-      record('3', 'Cà phê', 69), record('4', 'Buổi sáng', 4),
+      record('1', 'Mẹ', 201),
+      ...(close === 'rest' ? [record('2', 'Buổi sáng', 4)] : []),
+      record('3', 'Ăn', 378), record('4', 'Cà phê', 69),
+      ...(close === 'manual' ? [record('5', 'Buổi sáng', 4)] : []),
     ];
-    const drinking = { label: 'Uống', label_id: 348, score: .04 };
-    glosses[1].raw.top5.push(drinking);
-    const corrected = glosses.map(gloss => gloss.segment_id === '2' ? { ...gloss, context_candidate: drinking } : gloss);
+    const turn = { utterance_id: '0', revision: 1, reason: close, timestamp: 4, segments: glosses };
     let socket: WebSocketRoute;
     await page.routeWebSocket('**/ws/live', ws => {
       socket = ws;
-      ws.send(JSON.stringify({ type: 'snapshot', snapshot: { session_id: 'precision-ui', epoch: 1,
+      ws.send(JSON.stringify({ type: 'snapshot', snapshot: { session_id: 'turn-' + close, epoch: 1,
         running: true, draining: false, segmenter_state: 'READY', arms: ['rest', 'rest'],
         queue_depth: 0, glosses, utterances: [] } }));
     });
@@ -113,18 +61,22 @@ for (const close of ['manual', 'rest'] as const) {
         const headers = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST',
           'access-control-allow-headers': 'content-type' };
         if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-        return route.fulfill({ headers, json: { ok: true, state: { glosses: corrected } } });
+        return route.fulfill({ headers, json: { ok: true, state: { glosses, utterances: [turn] } } });
       });
     }
     await page.goto('/');
     const finish = page.getByTestId('slr-save-message-button');
     await expect(finish).toBeEnabled();
     if (close === 'manual') await finish.click();
-    else socket!.send(JSON.stringify({ type: 'utterance_ready', utterance: {
-      utterance_id: '0', revision: 1, reason: 'utterance_rest', timestamp: 4, segments: corrected,
-    } }));
-    await expect(page.getByTestId('sign-sentence-input')).toHaveValue('Buổi sáng mẹ uống cà phê.');
-    await expect(page.getByTestId('message-card')).toHaveCount(0);
+    else socket!.send(JSON.stringify({ type: 'utterance_ready', utterance: turn }));
+    await expect(page.getByTestId('translation-status')).toContainText('Dùng quy tắc');
+    await expect(page.getByTestId('message-card')).toHaveCount(1);
+    await expect(page.getByTestId('live-signing-card')).not.toContainText('Mẹ');
+    await expect(page.getByTestId('sign-sentence-input')).toHaveCount(0);
+    const id = await page.getByTestId('message-card').getAttribute('data-message-id');
+    await page.reload();
+    await expect(page.getByTestId('message-card')).toHaveAttribute('data-message-id', id!);
+    await expect(page.getByTestId('message-text')).toContainText('ăn');
   });
 }
 
@@ -139,7 +91,7 @@ test('settings keep sidebar in landscape and top tabs in portrait', async ({ pag
     if (viewport.width > viewport.height) expect(nav.x + nav.width).toBeLessThanOrEqual(main.x);
     else expect(nav.y + nav.height).toBeLessThanOrEqual(main.y);
     await expect(page.getByRole('heading', { name: 'Nhà cung cấp AI', exact: true })).toHaveCount(0);
-    await expect(page.getByTestId('slr-setting-autosave')).toBeVisible();
+    await expect(page.getByText(/Khi kết thúc lượt ký/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`settings-${viewport.width}.png`) });
   }
@@ -268,7 +220,7 @@ test('portrait settings tabs and signing camera use the full width', async ({ pa
   expect(wideDock.x + wideDock.width).toBeLessThanOrEqual(wideConversation.x);
 });
 
-test('Companion can correct an earlier unclear gloss and sync the choice to Pi', async ({ context, page }) => {
+test('Companion shows low-confidence glosses read-only and receives the automatic message', async ({ context, page }) => {
   const candidate = (label: string, label_id: number, score: number) => ({ label, label_id, score });
   const gloss = (segment_id: string, top5: ReturnType<typeof candidate>[]) => ({
     segment_id, utterance_id: '0', start: 0, movement_start: 0, movement_end: 1, end: 1,
@@ -279,7 +231,6 @@ test('Companion can correct an earlier unclear gloss and sync the choice to Pi',
   });
   const first = gloss('1', [candidate('Cái bàn', 1, 0.42), candidate('Cái ghế', 2, 0.31), candidate('Cái tủ', 3, 0.16)]);
   const second = gloss('2', [candidate('Bơi lội', 4, 0.42), candidate('Đi bộ', 5, 0.33), candidate('Chạy', 6, 0.11)]);
-  const corrected = { ...first, selected_candidate: first.raw.top5[1] };
   const sockets: WebSocketRoute[] = [];
   await context.routeWebSocket('**/ws/live', (socket) => {
     sockets.push(socket);
@@ -292,21 +243,6 @@ test('Companion can correct an earlier unclear gloss and sync the choice to Pi',
       },
     }));
   });
-  await context.route('**/api/session/glosses/1/candidate', async (route) => {
-    const headers = {
-      'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST',
-      'access-control-allow-headers': 'content-type',
-    };
-    if (route.request().method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers });
-      return;
-    }
-    expect(route.request().postDataJSON()).toMatchObject({ session_id: 'sign-test', label_id: 2 });
-    for (const socket of sockets) {
-      socket.send(JSON.stringify({ type: 'gloss_corrected', session_id: 'sign-test', gloss: corrected }));
-    }
-    await route.fulfill({ headers, json: { gloss: corrected } });
-  });
   await page.goto('/');
   const invitation = page.waitForResponse('**/api/companion?action=invite');
   await page.getByTestId('phone-link').click();
@@ -315,38 +251,16 @@ test('Companion can correct an earlier unclear gloss and sync the choice to Pi',
   await companion.goto('/companion' + new URL(url).hash);
   await expect(companion.getByTestId('mic-button')).toBeVisible();
   await expect(page.getByTestId('pair-qr')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Cái bàn, từ chưa rõ' })).toHaveText('Cái bàn');
-  const earlier = companion.getByRole('button', { name: 'Cái bàn, từ chưa rõ' });
-  const latest = companion.getByRole('button', { name: 'Bơi lội, từ chưa rõ' });
-  await latest.click();
-  await expect(latest).toHaveAttribute('aria-pressed', 'true');
-  await earlier.click();
-  await expect(earlier).toHaveAttribute('aria-pressed', 'true');
-  await expect(latest).toHaveAttribute('aria-pressed', 'false');
-  await companion.getByRole('button', { name: 'Cái ghế', exact: true }).click();
   for (const display of [page, companion]) {
-    await expect(display.getByText('Cái ghế', { exact: true })).toBeVisible();
-    await expect(display.getByRole('button', { name: 'Cái bàn, từ chưa rõ' })).toHaveCount(0);
+    await expect(display.getByText('Cái bàn', { exact: true })).toBeVisible();
+    await expect(display.getByRole('button', { name: /Cái bàn/ })).toHaveCount(0);
   }
-
-  await page.route('**/api/conversations', async (route) => {
-    if (route.request().method() !== 'POST') return route.continue();
-    const timestamp = new Date().toISOString();
-    const conversation = { id: 'sign-conversation', title: 'Ký trực tiếp', createdAt: timestamp, updatedAt: timestamp, messageCount: 1 };
-    await route.fulfill({
-      status: 201,
-      json: {
-        conversation,
-        message: { id: 'sign-message', conversationId: conversation.id, createdAt: timestamp, ...route.request().postDataJSON() },
-      },
-    });
-  });
-  sockets[0].send(JSON.stringify({
-    type: 'utterance_ready',
-    utterance: { utterance_id: '0', raw_glosses: ['Cái bàn', 'Bơi lội'], segments: [corrected, second] },
-  }));
-  await expect(page.getByTestId('slr-save-message-button')).toBeDisabled();
-  await expect(page.getByTestId('message-card')).toHaveCount(0);
+  sockets[0].send(JSON.stringify({ type: 'utterance_ready', utterance: {
+    utterance_id: '0', reason: 'utterance_rest', segments: [first, second],
+  } }));
+  await expect(page.getByTestId('message-text')).toHaveText('Cái bàn Bơi lội');
+  await expect(companion.getByText('Cái bàn Bơi lội')).toBeVisible();
+  await expect(page.getByTestId('translation-status')).toHaveCount(0);
 });
 
 test('initial screen displays Header, empty conversation, and composer with signing and no microphone', async ({ page }, info) => {
@@ -946,6 +860,7 @@ test('Electron opens the same local UI with isolated renderer', async ({}, info)
     const globals = await window.evaluate(() => ({ require: 'require' in window, process: 'process' in window }));
     expect(globals.require).toBe(false);
     expect(globals.process).toBe(false);
+    await expect(window.getByTestId('composer')).toBeVisible();
     await window.screenshot({ path: info.outputPath('electron-screen.png'), fullPage: true });
   } finally {
     await desktop.close();

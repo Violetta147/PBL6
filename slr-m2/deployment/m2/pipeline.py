@@ -6,7 +6,6 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 import inspect
 import json
-import logging
 import math
 import platform
 import queue
@@ -26,9 +25,7 @@ from deployment.m2.pose_metrics import PoseMetrics
 
 if TYPE_CHECKING:
     from deployment.m2.remote_clients import RemotePoseClient
-    from deployment.m2.turn_precision import TurnPrecision
 
-LOGGER = logging.getLogger(__name__)
 SCHEMA_VERSION = "m2.v1"
 FROZEN_CONFIG_PATH = ROOT / "deployment/m1/frozen-config.json"
 DEFAULT_UTTERANCE_REST_SECONDS = 4.0
@@ -143,7 +140,6 @@ class LiveSessionManager:
         on_capture_start: Callable[[str], None] | None = None,
         measure_pose: bool = False,
         pipelined_pose_client: RemotePoseClient | None = None,
-        turn_precision: TurnPrecision | None = None,
     ) -> None:
         self._classifier_fn = classifier_fn
         self._classifier_accepts_stream = _accepts_kwargs(
@@ -157,7 +153,6 @@ class LiveSessionManager:
         self._on_capture_start = on_capture_start
         self._measure_pose = measure_pose
         self._pipelined_pose_client = pipelined_pose_client
-        self._turn_precision = turn_precision
         self.pose_metrics: PoseMetrics | None = None
 
         self._state_lock = threading.RLock()
@@ -174,8 +169,8 @@ class LiveSessionManager:
         self._segmenter = Segmenter(self.config)
         self._utterance_rest = _UtteranceRestTimer(self.config)
         self._utterance_id = 0
-        self._utterance_has_segments = False
         self._last_manual_utterance_end = -1.0
+        self._utterance_has_segments = False
         self._ring = FrameRingBuffer(max_seconds=ring_seconds)
         # Unbounded queue for tiny control events; heavy segment jobs are capped by _pending_segments.
         self._work_queue: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -191,9 +186,6 @@ class LiveSessionManager:
         self._utterances: list[dict[str, Any]] = []
         self._pending_utterance_items: dict[str, list[dict[str, Any]]] = {}
         self._closed_utterances: set[str] = set()
-        self._precision_sources: dict[str, dict] = {}
-        self._failed_utterances: set[str] = set()
-        self._onset_dropped_utterances: set[str] = set()
         self._incomplete_events: list[dict[str, Any]] = []
         self._last_error: str | None = None
         self._consecutive_pose_errors = 0
@@ -311,8 +303,8 @@ class LiveSessionManager:
             self._segmenter = Segmenter(self.config)
             self._utterance_rest = _UtteranceRestTimer(self.config)
             self._utterance_id = 0
-            self._utterance_has_segments = False
             self._last_manual_utterance_end = -1.0
+            self._utterance_has_segments = False
             self._ring = FrameRingBuffer(max_seconds=self._ring_seconds)
             self._work_queue = queue.Queue()
             self._pending_segments = 0
@@ -321,9 +313,6 @@ class LiveSessionManager:
             self._utterances = []
             self._pending_utterance_items = {}
             self._closed_utterances = set()
-            self._precision_sources = {}
-            self._failed_utterances = set()
-            self._onset_dropped_utterances = set()
             self._incomplete_events = []
             self._last_error = None
             self._consecutive_pose_errors = 0
@@ -482,21 +471,16 @@ class LiveSessionManager:
             and (ev.get("type") != "onset_dropped"
                  or ev["onset_started_at"] > self._last_manual_utterance_end)
         ]
-        if self._utterance_rest.observe(timestamp, arms):
-            utterance_id = str(self._utterance_id)
-            if self._utterance_has_segments:
-                ended = {
-                    "type": "utterance_end",
-                    "utterance_id": utterance_id,
-                    "timestamp": timestamp,
-                }
-                self._enqueue_work({"kind": "utterance_end", **ended})
-                self._utterance_id += 1
-                self._utterance_has_segments = False
-                events.append(ended)
-            else:
-                # With no completed segment there is no utterance for the worker to finalize.
-                self._onset_dropped_utterances.discard(utterance_id)
+        if self._utterance_rest.observe(timestamp, arms) and self._utterance_has_segments:
+            ended = {
+                "type": "utterance_end",
+                "utterance_id": str(self._utterance_id),
+                "timestamp": timestamp,
+            }
+            self._enqueue_work({"kind": "utterance_end", **ended})
+            self._utterance_id += 1
+            self._utterance_has_segments = False
+            events.append(ended)
 
         now = time.perf_counter()
         if new_state != prev_state or (now - self._last_status_emit) >= 0.25:
@@ -519,10 +503,7 @@ class LiveSessionManager:
     def _handle_segmenter_event(self, ev: dict[str, Any]) -> dict[str, Any]:
         ev = {**ev, "utterance_id": str(self._utterance_id)}
         status = ev.get("status")
-        if ev.get("type") == "onset_dropped":
-            with self._state_lock:
-                self._onset_dropped_utterances.add(ev["utterance_id"])
-        elif status == "complete":
+        if status == "complete":
             frames, timestamps = self._ring.slice(ev["start"], ev["end"])
             if not frames:
                 incomplete = {**ev, "status": "incomplete", "reason": "empty_buffer_slice"}
@@ -1137,54 +1118,10 @@ class LiveSessionManager:
         with self._state_lock:
             if utterance_id in self._closed_utterances:
                 return
-            items = list(self._pending_utterance_items.get(utterance_id, []))
-            onset_dropped = utterance_id in self._onset_dropped_utterances
-            self._onset_dropped_utterances.discard(utterance_id)
+            items = self._pending_utterance_items.pop(utterance_id, [])
             if not items:
                 return
-            session_id, epoch = self._session_id, self._epoch
-            incomplete = onset_dropped or utterance_id in self._failed_utterances or any(
-                item.get("utterance_id") == utterance_id for item in self._incomplete_events
-            )
-            sources = {item["segment_id"]: self._precision_sources.pop(item["segment_id"], {})
-                       for item in items}
-
-        result = None
-        correction = None
-        if self._turn_precision is not None:
-            correction = {"profile": "07b_windows+context", "status": "incomplete_turn"}
-            if not incomplete and not any(item.get("selected_candidate") for item in items):
-                try:
-                    result = self._turn_precision.correct(f"{session_id}:{utterance_id}", items, sources)
-                except (KeyError, TypeError, IndexError, ValueError, RuntimeError) as error:
-                    LOGGER.warning("Precision correction unavailable for %s:%s: %s",
-                                   session_id, utterance_id, error)
-                    correction["status"] = "raw_fallback"
-
-        with self._state_lock:
-            if self._epoch != epoch:
-                return
-            items = self._pending_utterance_items.pop(utterance_id)
             self._closed_utterances.add(utterance_id)
-            self._failed_utterances.discard(utterance_id)
-            if correction is not None and any(item.get("selected_candidate") for item in items):
-                correction["status"] = "manual_selection"
-                result = None
-            revised = None
-            if result is not None:
-                correction.update(status="applied", witnessed_segments=result["witnessed_segments"],
-                                  decisions=result["decision"])
-                updated = {}
-                revised = []
-                for item, label_id in zip(items, result["corrected_ids"], strict=True):
-                    candidate = next((c for c in item["raw"]["top5"][:3] if c["label_id"] == label_id), None)
-                    if candidate is not None and label_id != item["raw"]["top1_id"]:
-                        item = {**item, "context_candidate": candidate}
-                        updated[item["segment_id"]] = item
-                    revised.append(item.get("context_candidate", {}).get("label", item["raw"]["top1_label"]))
-                if updated:
-                    items = [updated.get(item["segment_id"], item) for item in items]
-                    self._glosses = [updated.get(item["segment_id"], item) for item in self._glosses]
             utterance = {
                 "utterance_id": utterance_id,
                 "revision": 1,
@@ -1192,11 +1129,9 @@ class LiveSessionManager:
                 "timestamp": timestamp,
                 "raw_glosses": [item["raw"]["top1_label"] for item in items],
                 "segments": items,
-                "revised_glosses": revised,
+                "revised_glosses": None,
                 "vietnamese_sentence": None,
             }
-            if correction is not None:
-                utterance["correction"] = correction
             self._utterances.append(utterance)
             self._emit("utterance_ready", {"utterance": utterance})
 
@@ -1251,8 +1186,6 @@ class LiveSessionManager:
                     if "landmark_payload_bytes" in pred:
                         record["landmark_payload_bytes"] = pred["landmark_payload_bytes"]
                     with self._state_lock:
-                        if self._turn_precision is not None and "precision_source" in pred:
-                            self._precision_sources[seg["segment_id"]] = pred["precision_source"]
                         self._glosses.append(record)
                         self._pending_utterance_items.setdefault(seg["utterance_id"], []).append(record)
                     self._emit("gloss_result", {"gloss": record})
@@ -1270,8 +1203,6 @@ class LiveSessionManager:
             except Exception as error:
                 with self._state_lock:
                     self._last_error = f"Classifier error: {error}"
-                    if kind == "segment" and self._turn_precision is not None:
-                        self._failed_utterances.add(item["segment"]["utterance_id"])
                 self._emit("error", {"message": f"Classifier error: {error}", "segment": item.get("segment")})
             finally:
                 if kind == "segment":

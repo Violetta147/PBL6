@@ -1,5 +1,5 @@
 import lexicon from '../lib/glossLexicon07b.json';
-import { VIT5_DRAFT_MODEL, type DraftWarning, type NeuralDraft } from '../lib/signTranslation';
+import { MIN_GLOSSES_FOR_TRANSLATION, VIT5_DRAFT_MODEL, type DraftWarning, type NeuralDraft } from '../lib/signTranslation';
 
 const entries: Readonly<Record<number, { label: string; role?: string }>> = lexicon;
 const normalize = (text: string) => text.normalize('NFC').toLowerCase().trim().replace(/\s+/g, ' ');
@@ -38,6 +38,7 @@ export function validGlossIds(value: unknown): value is number[] {
 }
 
 export async function requestNeuralDraft(ids: readonly number[], signal: AbortSignal): Promise<NeuralDraft> {
+  if (ids.length < MIN_GLOSSES_FOR_TRANSLATION) return { status: 'skipped' };
   const port = process.env.PBL6_TRANSLATION_PORT?.trim();
   if (!port) return { status: 'disabled' };
   if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return { status: 'unavailable' };

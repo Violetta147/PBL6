@@ -23,7 +23,7 @@ Change `Config.rest` in [segmenter.py](segmenter.py) to adjust the default rest 
 
 Once onset starts, M1 can hold it through one continuous dropout of the other arm if the same visible arm stays active. Both arms must become valid again within 150 ms measured from the last complete observation. The entire interval between those complete observations is excluded from the 350 ms of observed activity required to enter `CAPTURING`. The original `movement_start` is retained on success. A late recovery, second dropout, loss of both arms, or recovery with the original active arm no longer active cancels onset. Tracking loss after a segment opens follows the existing rules.
 
-M1 emits `onset_dropped` once when both arms lose tracking during an onset or the tracking loss exceeds 150 ms. A recovered short loss or a brief movement with valid tracking emits no flag. M2 associates the flag with its current utterance, skips the precision profile for that utterance, and keeps the raw Top-1 predictions.
+M1 emits `onset_dropped` once when both arms lose tracking during an onset or the tracking loss exceeds 150 ms. A recovered short loss or a brief movement with valid tracking emits no flag. M2 associates the flag with the current turn. Only complete signs reach the ONNX classifier, one pass per sign.
 
 From `slr-m2/`, run `python -m pytest -q -s deployment/m1/test_segmenter.py` to see the 20 FPS simulated start and capture times.
 

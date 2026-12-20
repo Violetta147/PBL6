@@ -14,7 +14,6 @@ KIOSK_FLAG="--new-window"
 STOP_ONLY=0
 POSITIONAL_IP_SET=0
 POSE_METRICS_ARGS=()
-PRECISION_ARGS=()
 POSE_TRANSPORT="websocket"
 POSE_MAX_IN_FLIGHT="1"
 
@@ -39,10 +38,6 @@ while [ $# -gt 0 ]; do
     --pose-max-in-flight)
       POSE_MAX_IN_FLIGHT="${2:?missing pose-max-in-flight value}"
       shift 2
-      ;;
-    --precision-profile)
-      PRECISION_ARGS=(--precision-profile)
-      shift
       ;;
     --measure-pose)
       POSE_METRICS_ARGS=(--measure-pose)
@@ -71,7 +66,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      echo "Usage: $0 [LAPTOP_IP] [--mode pi-split|remote-fallback] [--threshold SECONDS] [--utterance-rest 4.0] [--pose-transport websocket|http] [--pose-max-in-flight 1|2] [--measure-pose] [--precision-profile] [--windowed] [--fullscreen-kiosk] [--no-kiosk] [--stop]"
+      echo "Usage: $0 [LAPTOP_IP] [--mode pi-split|remote-fallback] [--threshold SECONDS] [--utterance-rest 4.0] [--pose-transport websocket|http] [--pose-max-in-flight 1|2] [--measure-pose] [--windowed] [--fullscreen-kiosk] [--no-kiosk] [--stop]"
       echo "  Automatic laptop inference fallback is off by default (--threshold 0). Use --threshold 1.5 to enable it."
       echo "  Note: --fullscreen-kiosk covers squeekboard under labwc Wayland (labwc #2926); keep --windowed (default) for touchscreen OSK."
       exit 0
@@ -162,7 +157,7 @@ nohup "$PY_BIN" -u -m deployment.m2.server \
   --pose-max-in-flight "$POSE_MAX_IN_FLIGHT" \
   --fallback-threshold "$FALLBACK_THRESHOLD" \
   --utterance-rest "$UTTERANCE_REST" \
-  "${POSE_METRICS_ARGS[@]}" "${PRECISION_ARGS[@]}" \
+  "${POSE_METRICS_ARGS[@]}" \
   >/tmp/pbl6-slr.log 2>&1 </dev/null &
 SLR_PID=$!
 

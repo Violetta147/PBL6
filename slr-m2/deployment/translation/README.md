@@ -1,6 +1,30 @@
-# ViT5 Vietnamese drafts
+# Automatic signing messages with ViT5
 
-The translation worker uses the ViT5-base checkpoint selected by validation loss in notebook 11, run `07b-vit5-base-v7-20261220T092353574070Z`. It consumes the ordered, finalized 07b IDs after context correction. The kiosk shows the Vietnamese draft for review and records its model when the user confirms it.
+The Pi runs SL-GCN 07b with ONNX Runtime once per completed sign. Each `gloss_result` displays the raw top prediction immediately. The recognition worker never requests translation, computes alternate windows or waits for a correction. Low confidence changes highlighting only.
+
+At rest, manual finish or session stop, the kiosk moves the turn into the conversation and clears the live signing area. It saves the ordered glosses and their top candidates once per session and utterance. One or two glosses stay literal. Longer messages show **Đang dịch…** until the laptop returns a result. Translation updates the same message ID. Only final messages are queued in order for Web Admin when the conversation owner has enabled sharing.
+
+```mermaid
+sequenceDiagram
+    participant Pi as Pi recognizer
+    participant UI as Kiosk
+    participant Store as Local conversation
+    participant Mac as Laptop ViT5
+    Pi->>UI: gloss_result after one ONNX pass per sign
+    Pi->>UI: utterance_ready
+    UI->>UI: Display message and clear live glosses
+    UI->>Store: Save turn once
+    par Continue recognition
+        Pi->>UI: Next gloss_result
+    and Translate messages of at least three signs
+        UI->>Store: Request translation by message ID
+        Store->>Mac: Ordered 07b IDs
+        Mac-->>Store: Vietnamese or ABSTAIN
+        Store-->>UI: Update saved message and companion
+    end
+```
+
+The laptop uses ViT5-base from notebook 11, run `07b-vit5-base-v7-20261220T092353574070Z`.
 
 The [checkpoint run](https://drive.google.com/drive/folders/1GDlfYOONViSAWW0L4EGq511BmGamVazE) is in PBL6_Cloud. Copy the complete `selected_checkpoint/` directory to the **translation host** outside the checkout. The 904 MB weights and tokenizer are deployed together. Git contains the serving code and the [frozen manifest](vit5_v7.json) with the expected hashes. The worker verifies the files and 07b label map before opening its port.
 
@@ -32,7 +56,9 @@ On the Pi in another shell, check the tunnel and start the existing split pipeli
 
 ```sh
 curl --fail http://127.0.0.1:8770/health
-PBL6_TRANSLATION_PORT=8770 bash deployment/m2/pi_start.sh <VISION_HOST_IP> --mode pi-split --precision-profile
+PBL6_TRANSLATION_PORT=8770 bash deployment/m2/pi_start.sh <VISION_HOST_IP> --mode pi-split
 ```
 
-When the worker is unavailable or returns `ABSTAIN`, the kiosk shows the rule-based draft with a notice. Omit `PBL6_TRANSLATION_PORT` to use rule-based translation by default. A translated sentence can show a review warning for a time-word mismatch or possible missing negation. Review the complete draft, especially clause scope and participants, before confirming it.
+When updating a systemd installation, remove the old `--precision-profile` switch from the recognition service before restarting. The Pi needs ONNX Runtime and the existing 07b ONNX file. The service fails to start if either is missing.
+
+If ViT5 abstains or is unavailable, the kiosk uses the offline rules and labels the fallback. An omitted translation port also selects this fallback. Time and negation warnings appear below the translated text. Automatic speech follows the kiosk speaker setting after finalization. No signer confirmation is recorded.

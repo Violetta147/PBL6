@@ -140,15 +140,11 @@ def create_vision_app(
     pose_detector: Any = None,
     *,
     crop_rescue_enabled: bool = False,
-    precision_windows: bool = False,
 ) -> FastAPI:
     extractor = vision_extractor or VisionExtractor(crop_rescue_enabled=crop_rescue_enabled)
     fallback_bone = bone_classifier
     if fallback_bone is None and enable_fallback_classifier:
-        fallback_bone = BoneClassifier(
-            bundle=bundle, backend="torch" if precision_windows else "auto",
-            precision_windows=precision_windows,
-        )
+        fallback_bone = BoneClassifier(bundle=bundle)
     pose_runner = LivePoseRunner(pose_detector=pose_detector)
     stream_buffer = SessionStreamBuffer(max_seconds=20.0)
     extract_lock = threading.Lock()
@@ -479,10 +475,6 @@ def main() -> None:
         action="store_true",
         help="Disable SL-GCN fallback classification endpoint (/api/vision/classify-clip)",
     )
-    parser.add_argument(
-        "--precision-windows", action="store_true",
-        help="Return frozen 07b alternate-window evidence for M2 precision correction",
-    )
     args = parser.parse_args()
 
     import uvicorn
@@ -491,7 +483,6 @@ def main() -> None:
         bundle=args.bundle,
         enable_fallback_classifier=not args.no_fallback_classifier,
         crop_rescue_enabled=args.crop_rescue,
-        precision_windows=args.precision_windows,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 

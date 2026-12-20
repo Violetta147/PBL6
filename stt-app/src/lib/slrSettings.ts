@@ -2,7 +2,6 @@ export interface SlrSettings {
   slrBaseUrl: string;
   cameraIndex: number;
   autoSpeak: boolean;
-  autoSaveOnRest: boolean;
   showDiagnostics: boolean;
 }
 
@@ -10,7 +9,6 @@ export const DEFAULT_SLR_SETTINGS: SlrSettings = {
   slrBaseUrl: '',
   cameraIndex: 0,
   autoSpeak: true,
-  autoSaveOnRest: true,
   showDiagnostics: false,
 };
 
@@ -49,8 +47,6 @@ export function loadSlrSettings(): SlrSettings {
       slrBaseUrl: typeof parsed.slrBaseUrl === 'string' ? normalizeSlrBaseUrl(parsed.slrBaseUrl) : '',
       cameraIndex: Number.isInteger(cam) && cam >= 0 && cam <= 16 ? cam : 0,
       autoSpeak: typeof parsed.autoSpeak === 'boolean' ? parsed.autoSpeak : true,
-      autoSaveOnRest:
-        typeof parsed.autoSaveOnRest === 'boolean' ? parsed.autoSaveOnRest : true,
       showDiagnostics:
         typeof parsed.showDiagnostics === 'boolean' ? parsed.showDiagnostics : false,
     };
@@ -67,7 +63,6 @@ export function saveSlrSettings(next: SlrSettings): SlrSettings {
         ? next.cameraIndex
         : 0,
     autoSpeak: Boolean(next.autoSpeak),
-    autoSaveOnRest: Boolean(next.autoSaveOnRest),
     showDiagnostics: Boolean(next.showDiagnostics),
   };
   if (typeof window !== 'undefined') {

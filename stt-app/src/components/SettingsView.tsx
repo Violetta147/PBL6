@@ -749,7 +749,7 @@ export function SettingsView({
                     Tự động đọc loa
                   </div>
                   <div className="text-[14px] text-[#4F5D6B]">
-                    Đọc câu tiếng Việt sau khi bạn bấm Gửi câu, nếu thiết bị có hỗ trợ giọng đọc.
+                    Đọc tin nhắn một lần khi có kết quả cuối cùng, nếu thiết bị hỗ trợ giọng đọc.
                   </div>
                 </div>
                 <input
@@ -766,28 +766,10 @@ export function SettingsView({
                 />
               </label>
 
-              <label className="flex items-start justify-between gap-4 rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-4 cursor-pointer">
-                <div>
-                  <div className="text-[17px] font-bold text-[#18212B]">
-                    Tự tạo bản nháp khi kết thúc thời gian nghỉ
-                  </div>
-                  <div className="text-[14px] text-[#4F5D6B]">
-                    Nếu còn từ chưa rõ, giữ lại để chỉnh. Ứng dụng tạo bản nháp tiếng Việt từ các gloss đã duyệt để bạn xem, sửa và gửi.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={slrSettings.autoSaveOnRest}
-                  data-testid="slr-setting-autosave"
-                  onChange={(e) =>
-                    updateSlrSetting({
-                      ...slrSettings,
-                      autoSaveOnRest: e.target.checked,
-                    })
-                  }
-                  className="mt-1 h-5 w-5 accent-[#273D53] cursor-pointer"
-                />
-              </label>
+              <p className="text-[15px] text-slate-700">
+                Khi kết thúc lượt ký, các từ tự động xuất hiện trong hội thoại.
+                Tin nhắn từ ba từ ký hiệu trở lên sẽ được cập nhật khi có bản dịch.
+              </p>
 
               <label className="flex items-start justify-between gap-4 rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-4 cursor-pointer">
                 <div>
