@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 import time
 import unittest
+from unittest.mock import Mock
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
 from deployment.m1.common import DEFAULT_BUNDLE, ROOT
@@ -42,6 +44,79 @@ def _fake_classifier_factory(labels: list[tuple[str, int, float]], delay: float 
         }
 
     return _classify, calls
+
+
+@pytest.mark.parametrize(("scenario", "segment_counts", "dropped_turns", "corrections"), [
+    ("normal", [3], [], ["applied"]),
+    ("short_loss", [3], [], ["applied"]),
+    ("long_loss", [2], ["0"], ["incomplete_turn"]),
+    ("both_lost", [2], ["0"], ["incomplete_turn"]),
+    ("active_side_lost", [2], ["0"], ["incomplete_turn"]),
+    ("flick", [3], [], ["applied"]),
+    ("next_turn", [2, 1], ["0"], ["incomplete_turn", "applied"]),
+    ("only_drop_then_valid_turn", [1], ["0"], ["applied"]),
+    ("manual_boundary", [1, 1], [], ["applied", "applied"]),
+])
+def test_onset_drop_guard(scenario, segment_counts, dropped_turns, corrections):
+    classify, _ = _fake_classifier_factory([("Ăn", 378, .95)], delay=0)
+    drink = {"label": "Uống", "label_id": 348, "score": .04}
+
+    def predict(frames, timestamps):
+        raw = classify(frames, timestamps)
+        raw["top5"].append(drink)
+        return raw
+
+    # Simulate an edit whenever the profile is called, so skipping it is observable.
+    profile = Mock()
+    profile.correct.side_effect = lambda _, items, sources: {
+        "corrected_ids": [348] * len(items),
+        "witnessed_segments": len(items),
+        "decision": ["simulated_edit"] * len(items),
+    }
+    manager = LiveSessionManager(classifier_fn=predict, turn_precision=profile)
+    sid = manager.start_manual_session()
+    frame = _dummy_frame()
+    events = []
+    try:
+        for step in range(310 if scenario in ("next_turn", "only_drop_then_valid_turn") else 192):
+            if scenario == "only_drop_then_valid_turn":
+                active = 48 <= step < 68 or 200 <= step < 220
+            else:
+                active = (8 <= step < 28 or 48 <= step < 68 or 88 <= step < 108
+                          or (scenario == "next_turn" and 200 <= step < 220))
+            arms = ["active", "rest"] if active else ["rest", "rest"]
+            if scenario == "short_loss" and 50 <= step < 52:
+                arms = ["active", None]  # Exactly 150 ms between complete observations.
+            elif (scenario in ("long_loss", "next_turn", "only_drop_then_valid_turn", "manual_boundary")
+                  and 50 <= step < 56):
+                arms = ["active", None]
+            elif scenario == "both_lost" and step == 50:
+                arms = [None, None]
+            elif scenario == "active_side_lost" and 50 <= step < 56:
+                arms = [None, "rest"]
+            elif scenario == "flick" and 38 <= step < 41:
+                arms = ["active", "rest"]
+            events.extend(manager.feed_step(step / 20, arms, frame=frame))
+            if scenario == "manual_boundary" and step == 51:
+                manager.finish_utterance(sid, "0")
+    finally:
+        snapshot = manager.stop_session(wait_timeout=5)
+
+    turns = snapshot["utterances"]
+    actual_drops = [e["utterance_id"] for e in events if e.get("type") == "onset_dropped"]
+    actual_corrections = [turn["correction"]["status"] for turn in turns]
+    print(f"{scenario}: segments={[len(turn['segments']) for turn in turns]}, "
+          f"dropped={actual_drops}, precision={actual_corrections}")
+    assert [len(turn["segments"]) for turn in turns] == segment_counts
+    assert actual_drops == dropped_turns
+    assert actual_corrections == corrections
+    assert profile.correct.call_count == corrections.count("applied")
+    assert not snapshot["incomplete_events"]  # No fabricated segment.
+    for turn, count, status in zip(turns, segment_counts, corrections, strict=True):
+        assert turn["raw_glosses"] == ["Ăn"] * count
+        assert turn["revised_glosses"] == (["Uống"] * count if status == "applied" else None)
+        assert all(("context_candidate" in segment) == (status == "applied")
+                   for segment in turn["segments"])
 
 
 class M2PipelineTests(unittest.TestCase):

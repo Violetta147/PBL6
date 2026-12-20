@@ -175,6 +175,7 @@ class LiveSessionManager:
         self._utterance_rest = _UtteranceRestTimer(self.config)
         self._utterance_id = 0
         self._utterance_has_segments = False
+        self._last_manual_utterance_end = -1.0
         self._ring = FrameRingBuffer(max_seconds=ring_seconds)
         # Unbounded queue for tiny control events; heavy segment jobs are capped by _pending_segments.
         self._work_queue: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -192,6 +193,7 @@ class LiveSessionManager:
         self._closed_utterances: set[str] = set()
         self._precision_sources: dict[str, dict] = {}
         self._failed_utterances: set[str] = set()
+        self._onset_dropped_utterances: set[str] = set()
         self._incomplete_events: list[dict[str, Any]] = []
         self._last_error: str | None = None
         self._consecutive_pose_errors = 0
@@ -310,6 +312,7 @@ class LiveSessionManager:
             self._utterance_rest = _UtteranceRestTimer(self.config)
             self._utterance_id = 0
             self._utterance_has_segments = False
+            self._last_manual_utterance_end = -1.0
             self._ring = FrameRingBuffer(max_seconds=self._ring_seconds)
             self._work_queue = queue.Queue()
             self._pending_segments = 0
@@ -320,6 +323,7 @@ class LiveSessionManager:
             self._closed_utterances = set()
             self._precision_sources = {}
             self._failed_utterances = set()
+            self._onset_dropped_utterances = set()
             self._incomplete_events = []
             self._last_error = None
             self._consecutive_pose_errors = 0
@@ -440,8 +444,9 @@ class LiveSessionManager:
                 raise ValueError("Hãy buông hai tay để hoàn tất ký hiệu đang ghi trước khi kết thúc câu.")
             if not self._utterance_has_segments:
                 raise ValueError("Chưa có ký hiệu hoàn tất trong lượt này.")
+            self._last_manual_utterance_end = self._utterance_rest._last_timestamp or 0.0
             self._enqueue_work({"kind": "utterance_end", "utterance_id": utterance_id,
-                                "timestamp": self._utterance_rest._last_timestamp or 0.0,
+                                "timestamp": self._last_manual_utterance_end,
                                 "reason": "manual"})
             self._utterance_id += 1
             self._utterance_has_segments = False
@@ -473,17 +478,25 @@ class LiveSessionManager:
             self._handle_segmenter_event(ev)
             for ev in segmenter_events
             if ev.get("type") != "utterance_end"
+            # A loss may cross its grace limit after the user manually closed its turn.
+            and (ev.get("type") != "onset_dropped"
+                 or ev["onset_started_at"] > self._last_manual_utterance_end)
         ]
-        if self._utterance_rest.observe(timestamp, arms) and self._utterance_has_segments:
-            ended = {
-                "type": "utterance_end",
-                "utterance_id": str(self._utterance_id),
-                "timestamp": timestamp,
-            }
-            self._enqueue_work({"kind": "utterance_end", **ended})
-            self._utterance_id += 1
-            self._utterance_has_segments = False
-            events.append(ended)
+        if self._utterance_rest.observe(timestamp, arms):
+            utterance_id = str(self._utterance_id)
+            if self._utterance_has_segments:
+                ended = {
+                    "type": "utterance_end",
+                    "utterance_id": utterance_id,
+                    "timestamp": timestamp,
+                }
+                self._enqueue_work({"kind": "utterance_end", **ended})
+                self._utterance_id += 1
+                self._utterance_has_segments = False
+                events.append(ended)
+            else:
+                # With no completed segment there is no utterance for the worker to finalize.
+                self._onset_dropped_utterances.discard(utterance_id)
 
         now = time.perf_counter()
         if new_state != prev_state or (now - self._last_status_emit) >= 0.25:
@@ -506,7 +519,10 @@ class LiveSessionManager:
     def _handle_segmenter_event(self, ev: dict[str, Any]) -> dict[str, Any]:
         ev = {**ev, "utterance_id": str(self._utterance_id)}
         status = ev.get("status")
-        if status == "complete":
+        if ev.get("type") == "onset_dropped":
+            with self._state_lock:
+                self._onset_dropped_utterances.add(ev["utterance_id"])
+        elif status == "complete":
             frames, timestamps = self._ring.slice(ev["start"], ev["end"])
             if not frames:
                 incomplete = {**ev, "status": "incomplete", "reason": "empty_buffer_slice"}
@@ -1122,10 +1138,12 @@ class LiveSessionManager:
             if utterance_id in self._closed_utterances:
                 return
             items = list(self._pending_utterance_items.get(utterance_id, []))
+            onset_dropped = utterance_id in self._onset_dropped_utterances
+            self._onset_dropped_utterances.discard(utterance_id)
             if not items:
                 return
             session_id, epoch = self._session_id, self._epoch
-            incomplete = utterance_id in self._failed_utterances or any(
+            incomplete = onset_dropped or utterance_id in self._failed_utterances or any(
                 item.get("utterance_id") == utterance_id for item in self._incomplete_events
             )
             sources = {item["segment_id"]: self._precision_sources.pop(item["segment_id"], {})

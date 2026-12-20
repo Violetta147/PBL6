@@ -51,6 +51,7 @@ class Segmenter:
         self.last = None
         self.rest_since = self.start = self.unknown_since = None
         self._reset_onset()
+        self._onset_tracking_loss = None
         self.segment_id = 0
         self.utterance_id = 0
         self.has_segments = False
@@ -88,10 +89,29 @@ class Segmenter:
         self._onset_dropout = (last_observed, side)
         return True
 
+    def _onset_drop_event(self, timestamp, arms):
+        missing = arms.count(None)
+        loss = self._onset_tracking_loss
+        if loss is None:
+            if not missing or self.state != 'READY' or self.onset_since is None:
+                return None
+            loss = (self.last, self.onset_since)
+        last_observed, onset_started_at = loss
+        # Some losses already canceled onset, but report them only once they qualify.
+        dropped = missing == 2 or timestamp-last_observed > ONSET_RECOVERY_SECONDS + 1e-9
+        self._onset_tracking_loss = loss if missing and not dropped else None
+        if dropped:
+            return dict(type='onset_dropped', utterance_id=str(self.utterance_id),
+                        timestamp=timestamp, onset_started_at=onset_started_at)
+        return None
+
     def feed(self, timestamp, arms):
         if not math.isfinite(timestamp) or timestamp < 0 or (self.last is not None and timestamp <= self.last):
             raise ValueError('Timestamps must be finite and strictly increasing')
         events = []
+        onset_drop = self._onset_drop_event(timestamp, arms)
+        if onset_drop is not None:
+            events.append(onset_drop)
         previous = self.last
         gap = previous is not None and timestamp-previous > self.config.gap
         self.last = timestamp
