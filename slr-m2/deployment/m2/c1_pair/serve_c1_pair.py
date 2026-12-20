@@ -19,6 +19,20 @@ MODEL_HASHES = {
 }
 
 
+def lexical_summary(streams, top3):
+    """Summarize existing C1 logits relative to the fused top-1."""
+    summary = {}
+    for name in MODEL_HASHES:
+        logits = streams.get(name)
+        if logits is None or logits.shape != (400,) or not np.isfinite(logits).all():
+            return None
+        shifted = logits - logits.max()
+        logp = shifted - np.log(np.exp(shifted).sum())
+        margins = logp[top3[1:]] - logp[top3[0]]
+        summary[name] = [float(-(np.exp(logp) * logp).sum()), *margins.tolist()]
+    return summary
+
+
 class C1Pair:
     def __init__(self, release, baseline):
         from deployment.m2.classifier import LOW_CONFIDENCE_THRESHOLD, verify_bundle_utf8
@@ -47,17 +61,20 @@ class C1Pair:
         inputs = make_inputs(arrays, self.sessions, self.adapter, already_repaired=False)
         with self.lock:
             started = time.perf_counter()
-            _, logits = forward(self.sessions, inputs)
+            streams, logits = forward(self.sessions, inputs)
             elapsed = time.perf_counter() - started
         if not np.isfinite(logits).all():
             raise ValueError("Non-finite C1 logits")
         scores = np.exp(logits - np.max(logits))
         scores /= scores.sum()
+        ranked = np.argsort(-scores, kind="stable")[:5]
         top5 = [{"label": self.labels[int(i)], "label_id": int(i), "score": float(scores[i])}
-                for i in np.argsort(-scores, kind="stable")[:5]]
+                for i in ranked]
         best = top5[0]
         frames = len(arrays["xy"])
+        summary = lexical_summary(streams, ranked[:3])
         return {
+            **({"c1_lexical_v1": summary} if summary is not None else {}),
             "top1_label": best["label"], "top1_id": best["label_id"], "confidence": best["score"],
             "low_confidence": best["score"] < self.threshold, "top5": top5,
             "inference_seconds": elapsed, "inference_executor": inference_executor,

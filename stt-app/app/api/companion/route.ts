@@ -3,7 +3,7 @@ import { AppError, errorResponse, jsonResponse } from '../../../src/server/error
 import { boundedBody, requireCompanionReadOrigin, requireLocalOrigin } from '../../../src/server/http';
 import { makeTranscriptionHandler } from '../../../src/server/handlers';
 import { readSettings } from '../../../src/server/settings';
-import { requestNeuralDraft, validGlossIds } from '../../../src/server/signTranslation';
+import { correctClosedTurn, requestNeuralDraft, validGlossIds } from '../../../src/server/signTranslation';
 import { saveSignTurn, finishSignTranslation, appendMessage, createConversationWithFirstMessage, getConversationWithMessages } from '../../../src/server/storage';
 import { PUBLIC_ORIGIN, invitationOrigin, publicEnabled, preferences, savePreferences, mailReady, sendInvitation } from '../../../src/server/invitations';
 import type { LiveState } from '../../../src/lib/companion';
@@ -104,14 +104,14 @@ export async function POST(request: Request) {
     }
     if (action === 'turn') {
       local();
-      const { session, glosses, conversationId } = await read();
+      const { session, glosses, conversationId, c1 } = await read();
       if (conversationId !== null && typeof conversationId !== 'string') denied();
       const pair = token ? current : undefined;
       if (token && (!pair || pair.kiosk !== token || pair !== link || pair.expires <= Date.now())) denied();
       if (pair?.writing) throw new AppError('busy', 'Đang lưu tin nhắn.', 409);
       if (pair) pair.writing = true;
       try {
-        const result = await saveSignTurn(pair ? pair.conversationId : conversationId, session, glosses);
+        const result = await saveSignTurn(pair ? pair.conversationId : conversationId, session, await correctClosedTurn(glosses, c1));
         if (pair && (pair.conversationId === result.conversation.id || !pair.conversationId)) {
           pair.conversationId = result.conversation.id;
           pair.revision++;

@@ -1,3 +1,4 @@
+import type { SignGloss } from '../contracts';
 import lexicon from '../lib/glossLexicon07b.json';
 import { MIN_GLOSSES_FOR_TRANSLATION, VIT5_DRAFT_MODEL, type DraftWarning, type NeuralDraft } from '../lib/signTranslation';
 
@@ -37,13 +38,50 @@ export function validGlossIds(value: unknown): value is number[] {
     && value.every(id => Number.isInteger(id) && id >= 0 && id < 400);
 }
 
+function laptopWorkerUrl(path: 'correct' | 'draft'): string | undefined {
+  const port = process.env.PBL6_TRANSLATION_PORT?.trim();
+  if (port && /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535) {
+    return `http://127.0.0.1:${Number(port)}/${path}`;
+  }
+}
+
+export async function correctClosedTurn(glosses: SignGloss[], summaries: unknown): Promise<SignGloss[]> {
+  if (!Array.isArray(glosses) || glosses.length < 2 || !Array.isArray(summaries) ||
+      summaries.length !== glosses.length || !summaries.every(Boolean)) return glosses;
+  const url = laptopWorkerUrl('correct');
+  if (!url) return glosses;
+  try {
+    const ids = glosses.map(g => g.labelId);
+    if (!validGlossIds(ids)) return glosses;
+    const segments = glosses.map((g, i) => ({
+      ids: g.top3.map(c => c.label_id), scores: g.top3.map(c => c.score), c1_lexical_v1: summaries[i],
+    }));
+    const response = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, segments }), signal: AbortSignal.timeout(300),
+      redirect: 'error', cache: 'no-store',
+    });
+    if (!response.ok) return glosses;
+    const corrected: unknown = (await response.json()).ids;
+    if (!validGlossIds(corrected) || corrected.length !== ids.length ||
+        corrected.some((id, i) => !segments[i].ids.includes(id))) return glosses;
+    return glosses.map((item, i) => {
+      const choice = item.top3.find(c => c.label_id === corrected[i]);
+      return choice && choice.label_id !== item.labelId && item.status !== 'confirmed'
+        ? { ...item, label: choice.label, labelId: choice.label_id }
+        : item;
+    });
+  } catch { return glosses; }
+}
+
 export async function requestNeuralDraft(ids: readonly number[], signal: AbortSignal): Promise<NeuralDraft> {
   if (ids.length < MIN_GLOSSES_FOR_TRANSLATION) return { status: 'skipped' };
   const port = process.env.PBL6_TRANSLATION_PORT?.trim();
   if (!port) return { status: 'disabled' };
-  if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return { status: 'unavailable' };
+  const url = laptopWorkerUrl('draft');
+  if (!url) return { status: 'unavailable' };
   try {
-    const response = await fetch(`http://127.0.0.1:${Number(port)}/draft`, {
+    const response = await fetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids }), signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]),
       redirect: 'error', cache: 'no-store',
