@@ -329,6 +329,62 @@
   font-size: 0.9rem;
 }
 
+.liveClock {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.45rem;
+  padding: 0.32rem 0.72rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(113, 214, 195, 0.08), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(113, 214, 195, 0.22);
+  backdrop-filter: blur(8px);
+}
+
+.clockDot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(113, 214, 195, 0.8);
+  animation: clockPulse 2.2s ease-in-out infinite;
+}
+
+.clockTime {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 0.92rem;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  text-shadow: 0 0 12px rgba(113, 214, 195, 0.25);
+}
+
+.clockSep {
+  color: var(--muted);
+}
+
+.clockDate {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.clockTz {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 0.12rem 0.46rem;
+  border-radius: 999px;
+  color: var(--accent);
+  background: rgba(113, 214, 195, 0.12);
+  border: 1px solid rgba(113, 214, 195, 0.26);
+}
+
+@keyframes clockPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
 .toolbar {
   justify-content: flex-start;
 }
