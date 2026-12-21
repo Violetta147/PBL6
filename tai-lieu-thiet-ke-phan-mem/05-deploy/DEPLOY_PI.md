@@ -11,9 +11,11 @@ Một điện thoại chỉ được tham gia hội thoại được mời. Đ�
 ### Thiết lập đã cài trên Pi
 
 - Dịch vụ người dùng `pbl6-ui` chạy một tiến trình Next.js tại `127.0.0.1:3100`. M2 lắng nghe tại `127.0.0.1:8765`. Giữ cổng này cục bộ. Kiosk chuyển tiếp trạng thái và các thao tác ký hợp lệ qua phiên ghép.
-- `pbl6-https` chạy Caddy trong `~/.config/pbl6-https/`. [Cấu hình cho Pi](scripts/companion.Caddyfile) dùng chứng chỉ LAN hiện có. Địa chỉ thử là `https://192.168.1.11:8443/companion`. Điện thoại cần tin cậy CA nội bộ khi dùng địa chỉ này. Nếu IP thay đổi, cập nhật địa chỉ trong Caddyfile, chứng chỉ LAN và `PBL6_LAN_ORIGIN` trong `~/.config/systemd/user/pbl6-ui.service.d/companion.conf`.
+- Chạy Caddy trong `~/.config/pbl6-https/` qua dịch vụ `pbl6-https`. Với Cloudflare Tunnel, dùng [companion-public.Caddyfile](../../stt-app/scripts/companion-public.Caddyfile) làm `Caddyfile`. Cấu hình này chỉ lắng nghe ở `127.0.0.1:3180` và tiếp tục chạy khi Pi đổi Wi‑Fi.
+- Chế độ HTTPS LAN dùng [companion.Caddyfile](../../stt-app/scripts/companion.Caddyfile) và chứng chỉ LAN. Bản mẫu dùng `192.168.1.11:8443`. Khi đổi IP, cập nhật địa chỉ bind, dải LAN được phép, chứng chỉ và `PBL6_LAN_ORIGIN` trong `~/.config/systemd/user/pbl6-ui.service.d/companion.conf`.
+- Cả hai cấu hình cần [companion-routes.Caddyfile](../../stt-app/scripts/companion-routes.Caddyfile) nằm cạnh Caddyfile. Kiểm tra bằng `./caddy validate --config Caddyfile --adapter caddyfile` từ thư mục cấu hình rồi khởi động lại riêng `pbl6-https`.
 - Proxy riêng tại `127.0.0.1:3180` chỉ chấp nhận Host `join.vohoangminh.site`. Cho phép trang Đồng hành, tài nguyên tĩnh và API ghép. Đường dẫn gốc chuyển đến `/companion`. Lịch sử, cài đặt, quản trị và WebSocket gốc không được công khai.
-- [Trình cấu hình](scripts/pbl6-companion) đã cài tại `~/.local/bin/pbl6-companion`. [Dịch vụ kết nối](scripts/pbl6-tunnel.service) dùng cloudflared với tệp token. Thông tin xác thực chỉ lưu trong `~/.config/pbl6-companion/` với quyền riêng của tài khoản Pi. Giữ kín token, ảnh QR và liên kết mời. Không đưa vào Git hay nhật ký.
+- [Trình cấu hình](../../stt-app/scripts/pbl6-companion) đã cài tại `~/.local/bin/pbl6-companion`. [Dịch vụ kết nối](../../stt-app/scripts/pbl6-tunnel.service) dùng cloudflared với tệp token. Thông tin xác thực chỉ lưu trong `~/.config/pbl6-companion/` với quyền riêng của tài khoản Pi. Giữ kín token, ảnh QR và liên kết mời. Không đưa vào Git hay nhật ký.
 
 ### Cloudflare Tunnel
 
@@ -21,7 +23,7 @@ Một điện thoại chỉ được tham gia hội thoại được mời. Đ�
 2. Mở terminal bằng tài khoản `pi`, chạy `~/.local/bin/pbl6-companion tunnel` và nhập token ở lời nhắc ẩn.
 3. Khi connector đã kết nối, thêm **Published application**. Nhập subdomain `join`, domain `vohoangminh.site`, giao thức HTTP, URL `127.0.0.1:3180`. Giữ trống Path và Host override. Không chọn cổng 3100, 8443 hoặc 8765.
 4. Chạy `~/.local/bin/pbl6-companion activate`. Lệnh kiểm tra trang và các đường dẫn bị chặn trước khi chuyển QR sang tên miền công khai. Nếu DNS chưa sẵn sàng, chờ rồi chạy lại. Lệnh này khởi động lại ứng dụng và kết thúc các phiên ghép. Quét mã mới từ điện thoại dùng 4G/5G để kiểm tra.
-5. Để trở về LAN, chạy `~/.local/bin/pbl6-companion lan`. Xóa route trên Cloudflare nếu ngừng sử dụng.
+5. Để trở về LAN, cài và kiểm tra cấu hình HTTPS LAN trước, rồi chạy `~/.local/bin/pbl6-companion lan`. Xóa route trên Cloudflare nếu ngừng sử dụng.
 
 ### Email tùy chọn
 
