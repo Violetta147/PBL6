@@ -172,13 +172,6 @@ function formatVnClock(now: Date): { time: string; date: string } {
   return { time, date };
 }
 
-function formatDelta(deltaPct: number | null, suffix = '% vs kỳ trước'): { text: string; trend: 'up' | 'down' | 'flat' } {
-  if (deltaPct === null) return { text: 'Mới trong kỳ', trend: 'flat' };
-  if (deltaPct > 0) return { text: `+${deltaPct}${suffix}`, trend: 'up' };
-  if (deltaPct < 0) return { text: `${deltaPct}${suffix}`, trend: 'down' };
-  return { text: `0${suffix}`, trend: 'flat' };
-}
-
 function Metric({ label, value, note }: { label: string; value: string; note: string }) {
   return (
     <article className={s.metric}>
@@ -1010,18 +1003,13 @@ function Dashboard({ user }: { user: User }) {
               <div className={s.kpiBento}>
                 {(() => {
                   const k = bi?.kpis.conversations;
-                  const delta = formatDelta(k?.deltaPct ?? null);
                   return (
                     <article className={s.kpiCard}>
                       <div className={s.kpiTop}>
                         <span>Hội thoại</span>
-                        <span className={s.deltaBadge} data-trend={delta.trend}>
-                          {delta.text}
-                        </span>
                       </div>
                       <div className={s.kpiValueRow}>
                         <strong>{count(k?.value ?? stats.conversations)}</strong>
-                        <small className={s.muted}>{bi?.range.label ?? 'Trong kỳ'}</small>
                       </div>
                       <SparklineChart values={k?.sparkline ?? []} label="Xu hướng hội thoại" />
                     </article>
@@ -1029,18 +1017,13 @@ function Dashboard({ user }: { user: User }) {
                 })()}
                 {(() => {
                   const k = bi?.kpis.messages;
-                  const delta = formatDelta(k?.deltaPct ?? null);
                   return (
                     <article className={s.kpiCard}>
                       <div className={s.kpiTop}>
                         <span>Tổng tin nhắn</span>
-                        <span className={s.deltaBadge} data-trend={delta.trend}>
-                          {delta.text}
-                        </span>
                       </div>
                       <div className={s.kpiValueRow}>
                         <strong>{count(k?.value ?? stats.messages)}</strong>
-                        <small className={s.muted}>Mọi nguồn tin nhắn</small>
                       </div>
                       <SparklineChart values={k?.sparkline ?? []} color="#7ab8f5" label="Xu hướng tin nhắn" />
                     </article>
@@ -1048,19 +1031,13 @@ function Dashboard({ user }: { user: User }) {
                 })()}
                 {(() => {
                   const k = bi?.kpis.avgDepth;
-                  const diff = k?.delta ?? 0;
-                  const trend = diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat';
                   return (
                     <article className={s.kpiCard}>
                       <div className={s.kpiTop}>
                         <span>Độ sâu TB</span>
-                        <span className={s.deltaBadge} data-trend={trend}>
-                          {diff > 0 ? `+${diff}` : diff} tin nhắn / hội thoại
-                        </span>
                       </div>
                       <div className={s.kpiValueRow}>
                         <strong>{k ? k.value.toLocaleString('vi-VN') : '0'}</strong>
-                        <small className={s.muted}>Tin nhắn / hội thoại</small>
                       </div>
                       <SparklineChart values={k?.sparkline ?? []} color="#b8a1f7" label="Xu hướng độ sâu" />
                     </article>
@@ -1068,14 +1045,10 @@ function Dashboard({ user }: { user: User }) {
                 })()}
                 {(() => {
                   const k = bi?.kpis.signMessages;
-                  const delta = formatDelta(k?.deltaPct ?? null);
                   return (
                     <article className={s.kpiCard}>
                       <div className={s.kpiTop}>
                         <span>Tin nhắn từ ký hiệu</span>
-                        <span className={s.deltaBadge} data-trend={delta.trend}>
-                          {delta.text}
-                        </span>
                       </div>
                       <div className={s.kpiValueRow}>
                         <strong>{count(k?.value ?? stats.sources.sign)}</strong>
@@ -1092,7 +1065,6 @@ function Dashboard({ user }: { user: User }) {
               <section className={s.panel}>
                 <div className={s.sectionHead}>
                   <h2>Tin nhắn theo ngày</h2>
-                  <span className={s.muted}>Nhấp vào cột để xem hội thoại trong ngày</span>
                 </div>
                 <div className={s.legend}>
                   <span>
@@ -1138,7 +1110,6 @@ function Dashboard({ user }: { user: User }) {
               <section className={s.panel}>
                 <div className={s.sectionHead}>
                   <h2>Chủ đề giao tiếp</h2>
-                  <span className={s.muted}>Nhấp để lọc chéo</span>
                 </div>
                 {bi && (
                   <div className={s.topicLayout}>
@@ -1202,7 +1173,6 @@ function Dashboard({ user }: { user: User }) {
               <section className={s.panel}>
                 <div className={s.sectionHead}>
                   <h2>Độ sâu hội thoại</h2>
-                  <span className={s.muted}>Nhấp thanh để lọc</span>
                 </div>
                 {bi && (
                   <DepthBarChart
@@ -1227,7 +1197,6 @@ function Dashboard({ user }: { user: User }) {
                     </div>
                   );
                 })}
-                <p className={s.muted}>Một tin nhắn có thể có nhiều nguồn.</p>
               </section>
             </div>
 
@@ -1260,7 +1229,6 @@ function Dashboard({ user }: { user: User }) {
               <section className={s.panel}>
                 <div className={s.sectionHead}>
                   <h2>Nhận định tự động</h2>
-                  <span className={s.muted}>Tính từ dữ liệu SQLite thực</span>
                 </div>
                 <div className={s.insightList}>
                   {(bi?.insights ?? []).map(item => (
