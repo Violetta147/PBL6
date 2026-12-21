@@ -175,7 +175,7 @@ async function playNextSentence(): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: next.text }),
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(18000),
     });
     if (!response.ok || typeof Audio === 'undefined') {
       throw new Error(`tts_http_${response.status}`);
