@@ -93,6 +93,12 @@ const sources: Record<MessageSource, string> = {
   external: 'Nguồn ngoài',
 };
 
+const visibleSources: Array<[MessageSource, string]> = [
+  ['sign', 'Ký hiệu'],
+  ['voice', 'Giọng nói'],
+  ['keyboard', 'Bàn phím'],
+];
+
 const changeKinds: Record<SyncChangeKind, string> = {
   create: 'Tạo hội thoại',
   message: 'Thêm tin nhắn',
@@ -1184,7 +1190,7 @@ function Dashboard({ user }: { user: User }) {
 
               <section className={s.panel}>
                 <h2>Nguồn tin nhắn</h2>
-                {Object.entries(sources).map(([key, label]) => {
+                {visibleSources.map(([key, label]) => {
                   const value = (bi?.sources ?? stats.sources)[key as MessageSource] ?? 0;
                   const maxVal = Math.max(1, bi?.kpis.messages.value ?? stats.messages);
                   return (
@@ -1204,7 +1210,6 @@ function Dashboard({ user }: { user: User }) {
               <section className={s.panel}>
                 <div className={s.sectionHead}>
                   <h2>Từ khóa & ý định nổi bật</h2>
-                  <span className={s.muted}>Đã lọc từ dừng tiếng Việt</span>
                 </div>
                 {bi?.topKeywords.length ? (
                   <div className={s.keywordCloud}>
@@ -1318,7 +1323,7 @@ function Dashboard({ user }: { user: User }) {
                     }}
                   >
                     <option value="">Tất cả nguồn tin nhắn</option>
-                    {Object.entries(sources).map(([key, label]) => (
+                    {visibleSources.map(([key, label]) => (
                       <option key={key} value={key}>
                         {label}
                       </option>
@@ -1480,7 +1485,7 @@ function Dashboard({ user }: { user: User }) {
                 }}
               >
                 <option value="">Tất cả nguồn tin nhắn</option>
-                {Object.entries(sources).map(([key, label]) => (
+                {visibleSources.map(([key, label]) => (
                   <option key={key} value={key}>
                     {label}
                   </option>
