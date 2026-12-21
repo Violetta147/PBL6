@@ -142,6 +142,31 @@ class M2PipelineTests(unittest.TestCase):
             ["gloss_result", "utterance_ready", "gloss_result", "utterance_ready"],
         )
 
+    def test_two_seconds_without_either_arm_closes_only_one_turn(self):
+        classifier, calls = _fake_classifier_factory([("Dài", 95, 0.99)], delay=0)
+        manager = LiveSessionManager(classifier_fn=classifier)
+        manager.start_manual_session()
+        self.addCleanup(manager.stop_session, wait_timeout=5)
+
+        for step in range(91):
+            if 8 <= step < 18:
+                arms = ["active", "rest"]
+            elif step >= 25 and step != 45:
+                arms = [None, None]
+            elif step == 45:
+                arms = ["rest", None]
+            else:
+                arms = ["rest", "rest"]
+            events = manager.feed_step(step / 10, arms, frame=_dummy_frame())
+            ends = [event for event in events if event.get("type") == "utterance_end"]
+            expected = [{"type": "utterance_end", "utterance_id": "0", "timestamp": 6.6}] if step == 66 else []
+            self.assertEqual(ends, expected, step)
+
+        snapshot = manager.stop_session(wait_timeout=5)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(snapshot["utterances"]), 1)
+        self.assertEqual(snapshot["utterances"][0]["reason"], "tracking_lost")
+
     def test_utterance_rest_resets_after_long_loss_active_hand_or_timestamp_gap(self):
         for scenario, interruptions, resumed in (
             ("long tracking loss", [(step, [None, None]) for step in range(49, 54)], 54),

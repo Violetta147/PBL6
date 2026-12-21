@@ -183,3 +183,5 @@ slr-m2/models/checkpoints/sl_gcn_bone_07b/07b_bone_seed42/
 ```
 
 Sau đó khởi động lại `deployment.m2.server` trên Pi.
+
+A turn with completed signs also closes after two continuous seconds of observations with neither arm detected. Detecting either arm resets this timeout.

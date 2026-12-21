@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 SCHEMA_VERSION = "m2.v1"
 FROZEN_CONFIG_PATH = ROOT / "deployment/m1/frozen-config.json"
 DEFAULT_UTTERANCE_REST_SECONDS = 4.0
+UTTERANCE_NO_DETECTION_SECONDS = 2.0
 UTTERANCE_TRACKING_GRACE_SECONDS = 0.5
 TIMESTAMP_TOLERANCE = 1e-9
 LIVE_CAPTURE_FPS = 25
@@ -84,15 +85,16 @@ def _accepts_kwargs(fn: Any, required_names: tuple[str, ...]) -> bool:
 
 
 class _UtteranceRestTimer:
-    """Count observed rest time, pausing across brief tracking losses."""
+    """Track observed rest and consecutive observations with neither arm detected."""
 
     def __init__(self, config: Config) -> None:
         self._config = config
         self._last_timestamp: float | None = None
         self._last_rest: float | None = None
+        self._no_detection_since: float | None = None
         self._rest_seconds = 0.0
 
-    def observe(self, timestamp: float, arms: list[str | None]) -> bool:
+    def observe(self, timestamp: float, arms: list[str | None]) -> str | None:
         previous_timestamp = self._last_timestamp
         self._last_timestamp = timestamp
         timestamp_gap = (
@@ -103,8 +105,16 @@ class _UtteranceRestTimer:
             self._last_rest = None
             self._rest_seconds = 0.0
 
+        if arms == [None, None]:
+            if self._no_detection_since is None or timestamp_gap:
+                self._no_detection_since = timestamp
+            if timestamp - self._no_detection_since + TIMESTAMP_TOLERANCE >= UTTERANCE_NO_DETECTION_SECONDS:
+                return "tracking_lost"
+        else:
+            self._no_detection_since = None
+
         if not all(arm == "rest" for arm in arms):
-            return False
+            return None
 
         if self._last_rest is not None:
             elapsed = timestamp - self._last_rest
@@ -114,7 +124,9 @@ class _UtteranceRestTimer:
                 self._rest_seconds = 0.0
 
         self._last_rest = timestamp
-        return self._rest_seconds + TIMESTAMP_TOLERANCE >= self._config.utterance_rest
+        if self._rest_seconds + TIMESTAMP_TOLERANCE >= self._config.utterance_rest:
+            return "utterance_rest"
+        return None
 
 
 @dataclass
@@ -471,13 +483,14 @@ class LiveSessionManager:
             and (ev.get("type") != "onset_dropped"
                  or ev["onset_started_at"] > self._last_manual_utterance_end)
         ]
-        if self._utterance_rest.observe(timestamp, arms) and self._utterance_has_segments:
+        reason = self._utterance_rest.observe(timestamp, arms)
+        if reason is not None and self._utterance_has_segments:
             ended = {
                 "type": "utterance_end",
                 "utterance_id": str(self._utterance_id),
                 "timestamp": timestamp,
             }
-            self._enqueue_work({"kind": "utterance_end", **ended})
+            self._enqueue_work({"kind": "utterance_end", **ended, "reason": reason})
             self._utterance_id += 1
             self._utterance_has_segments = False
             events.append(ended)
