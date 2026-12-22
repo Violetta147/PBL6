@@ -4,10 +4,10 @@ import type { Conversation, Message } from '../contracts';
 import { toLiveGlossItem, type LiveGlossItem } from '../components/LiveSigningCard';
 import { companionRequest, type useCompanion } from './companion';
 import { MIN_GLOSSES_FOR_TRANSLATION } from './signTranslation';
-import type { SlrGlossRecord, SlrSnapshot, SlrUtteranceRecord } from './slrClient';
+import type { C1LexicalSummary, SlrGlossRecord, SlrSnapshot, SlrUtteranceRecord } from './slrClient';
 import { speakSentence } from './slrTts';
 
-type Queued = { session: string; message: Message };
+type Queued = { session: string; message: Message; c1?: (C1LexicalSummary | null)[] };
 type Saved = { conversation: Conversation; message: Message; created: boolean };
 type Options = {
   conversation: Conversation | null;
@@ -95,7 +95,8 @@ export function useSignTurns(options: Options) {
       signTurn: { key, status: items.length < MIN_GLOSSES_FOR_TRANSLATION ? 'literal' : 'pending' },
     };
     setLive(prev => prev.filter(g => g.utteranceId !== turn.utterance_id));
-    setOutbox(prev => [...prev, { session: id, message }]);
+    const c1 = turn.segments.map(segment => segment.raw.c1_lexical_v1 ?? null);
+    setOutbox(prev => [...prev, { session: id, message, c1: c1.length > 1 && c1.every(Boolean) ? c1 : undefined }]);
   }, [conversationRef]);
 
   const snapshot = useCallback((snap: SlrSnapshot) => {
@@ -118,7 +119,7 @@ export function useSignTurns(options: Options) {
     let timer: ReturnType<typeof setTimeout>;
     const id = conversationRef.current?.id ?? null;
     void companionRequest<Saved>('turn', phone.token, {
-      session: head.session, conversationId: id, glosses: head.message.signGlosses,
+      session: head.session, conversationId: id, glosses: head.message.signGlosses, c1: head.c1,
     }).then(({ conversation: thread, message, created }) => {
       if (disposed) return;
       setProblem('');
@@ -126,7 +127,7 @@ export function useSignTurns(options: Options) {
         conversationRef.current = thread;
         setConversation(thread);
         setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
-        if (created && current.current.autoSpeak) speaking.current.add(message.id);
+        if (current.current.autoSpeak) speaking.current.add(message.id);
         if (!id && !phone.token && created) current.current.onFirstMessage(thread.id);
       }
       setOutbox(prev => prev.filter(q => q !== head));

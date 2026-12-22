@@ -9,6 +9,7 @@ import { speakSentence } from '../lib/slrTts';
 interface MessageCardProps {
   message: Message;
   compact?: boolean;
+  hideSpeakButton?: boolean;
 }
 
 export function MessageText({ message }: MessageCardProps) {
@@ -44,7 +45,7 @@ export function TranslationStatus({ message }: MessageCardProps) {
   </div>;
 }
 
-export function MessageCard({ message, compact }: MessageCardProps) {
+export function MessageCard({ message, compact, hideSpeakButton }: MessageCardProps) {
   const [readStatus, setReadStatus] = useState('');
   const voice = message.sources.includes('voice');
   const label = voice ? 'Giọng nói' : message.sources.includes('sign') ? 'Ký hiệu' : 'Văn bản';
@@ -61,11 +62,13 @@ export function MessageCard({ message, compact }: MessageCardProps) {
         <p data-testid="message-text" className={`min-w-0 whitespace-pre-wrap break-words leading-snug ${compact ? "text-[19px]" : "text-[24px]"}`}>
           <MessageText message={message} />
         </p>
-        <button type="button" data-testid="message-read-button" aria-label="Đọc tin nhắn"
-          onClick={() => speakSentence(message.text, setReadStatus)}
-          className="flex size-11 shrink-0 items-center justify-center rounded-full text-slate-700 hover:bg-white/60">
-          <VolumeIcon size={21} />
-        </button>
+        {!hideSpeakButton && (
+          <button type="button" data-testid="message-read-button" aria-label="Đọc tin nhắn"
+            onClick={() => speakSentence(message.text, setReadStatus)}
+            className="flex size-11 shrink-0 items-center justify-center rounded-full text-slate-700 hover:bg-white/60">
+            <VolumeIcon size={21} />
+          </button>
+        )}
       </div>
       <TranslationStatus message={message}/>
       {readStatus && <p aria-live="polite" className="mt-1 text-[13px] text-[#4F5D6B]">{readStatus}</p>}

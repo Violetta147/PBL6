@@ -6,6 +6,11 @@ export interface SlrTopCandidate {
   score: number;
 }
 
+export type C1LexicalSummary = {
+  joint: [entropy: number, secondMargin: number, thirdMargin: number];
+  joint_motion: [entropy: number, secondMargin: number, thirdMargin: number];
+};
+
 export interface SlrGlossRecord {
   segment_id: string;
   utterance_id: string;
@@ -20,6 +25,7 @@ export interface SlrGlossRecord {
     confidence: number;
     low_confidence: boolean;
     top5: SlrTopCandidate[];
+    c1_lexical_v1?: C1LexicalSummary;
   };
   timing?: {
     preprocessing_seconds?: number;

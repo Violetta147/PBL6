@@ -55,6 +55,12 @@ test('rejected signs prompt a retry without adding a word', async ({ page }) => 
 test('live signing and subsequent messages continue while translations finish out of order', async ({ page }, info) => {
   await page.setViewportSize({ width: 1024, height: 600 });
   const pending: (() => void)[] = [];
+  const spokenTexts: string[] = [];
+  await page.route('**/api/tts', async route => {
+    const body = route.request().postDataJSON() as { text?: string };
+    if (body?.text) spokenTexts.push(body.text);
+    return route.fulfill({ status: 503, json: { error: { message: 'test_fallback' } } });
+  });
   await page.route('**/api/companion?action=translate', async route => {
     const { conversationId, messageId } = route.request().postDataJSON();
     const n = pending.length;
@@ -74,6 +80,7 @@ test('live signing and subsequent messages continue while translations finish ou
   live.close(first);
   await expect.poll(() => pending.length).toBe(1);
   await expect(messages).toHaveText(['Mẹ Uống Cà phê']);
+  await expect(page.getByTestId('message-read-button')).toHaveCount(0);
   await expect(page.getByTestId('translation-status')).toHaveText('Đang dịch…');
   await expect(card).not.toContainText('Uống');
   live.sign(second);
@@ -89,6 +96,7 @@ test('live signing and subsequent messages continue while translations finish ou
   await expect(messages).toHaveText(['Mẹ uống cà phê rồi.', 'Mẹ uống cà phê.']);
   expect(await ids()).toEqual(before);
   await expect(page.getByTestId('translation-status')).toHaveCount(0);
+  await expect.poll(() => spokenTexts).toEqual(['Mẹ uống cà phê.', 'Mẹ uống cà phê rồi.']);
 });
 
 test('stop snapshot, duplicate events and save retry preserve short turns once without ViT5', async ({ page }) => {

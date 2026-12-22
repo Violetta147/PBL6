@@ -22,6 +22,7 @@ interface SlrDockProps {
   signHint?: string | null;
   busy?: boolean;
   compact?: boolean;
+  modelInfo?: { signingModel: string | null; otaVersion: string | null } | null;
   onStop: () => void;
 }
 
@@ -41,6 +42,7 @@ export function SlrDock({
   signHint,
   busy = false,
   compact = false,
+  modelInfo,
   onStop,
 }: SlrDockProps) {
   const status = signingIndicator(running, draining, segmenterState, arms, wsConnected);

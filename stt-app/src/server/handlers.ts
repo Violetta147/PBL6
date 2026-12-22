@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { audit, configured, current, requireUser } from './admin';
+import { classifyConversation, queryConversations, TOPIC_CATALOG } from './adminAnalytics';
 import { promisify } from 'node:util';
 import { AppError, errorResponse, jsonResponse } from './errors';
 import { boundedBody, requireLocalOrigin } from './http';
@@ -15,6 +16,7 @@ import {
   renameConversation,
   setConversationSharing,
   deleteConversations,
+  readStorage,
 } from './storage';
 import { getRecorder } from './recorder';
 
@@ -74,12 +76,44 @@ async function resolveParams<T>(context: RouteContext<T>): Promise<T> {
   return Promise.resolve(context.params);
 }
 
+const idempotentWrites = new Map<string, { fingerprint: string; status: number; payload: unknown }>();
+function readIdempotent(key: unknown, fingerprint: string) {
+  if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(key)) return null;
+  const hit = idempotentWrites.get(key);
+  if (!hit || hit.fingerprint !== fingerprint) return null;
+  return hit;
+}
+function saveIdempotent(key: unknown, fingerprint: string, status: number, payload: unknown) {
+  if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(key)) return;
+  if (idempotentWrites.size >= 64) {
+    const oldest = idempotentWrites.keys().next().value;
+    if (oldest !== undefined) idempotentWrites.delete(oldest);
+  }
+  idempotentWrites.set(key, { fingerprint, status, payload });
+}
+
 // Conversation Handlers
 export async function getConversationsHandler(request: Request): Promise<Response> {
   try {
-    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request);
     requireLocalOrigin(request);
     const url = new URL(request.url);
+    if (url.searchParams.get('paginated') === '1') {
+      const storage = await readStorage();
+      return jsonResponse(queryConversations(storage, {
+        q: url.searchParams.get('q'),
+        topic: url.searchParams.get('topic'),
+        source: url.searchParams.get('source'),
+        from: url.searchParams.get('from'),
+        to: url.searchParams.get('to'),
+        hour: url.searchParams.get('hour'),
+        depth: url.searchParams.get('depth'),
+        sort: url.searchParams.get('sort'),
+        page: url.searchParams.get('page'),
+        pageSize: url.searchParams.get('pageSize'),
+        maxPageSize: 1000,
+      }));
+    }
     const query = url.searchParams.get('query') || undefined;
     const filterDaysParam = url.searchParams.get('filterDays') || url.searchParams.get('olderThanDays');
     let olderThanDays: number | undefined;
@@ -98,7 +132,7 @@ export async function getConversationsHandler(request: Request): Promise<Respons
 
 export async function postConversationHandler(request: Request): Promise<Response> {
   try {
-    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request);
     requireLocalOrigin(request, true);
     let body: any;
     try {
@@ -110,7 +144,11 @@ export async function postConversationHandler(request: Request): Promise<Respons
     if (!body || typeof body !== 'object' || typeof body.text !== 'string') {
       throw new AppError('text_missing', 'Nội dung tin nhắn không hợp lệ.', 400);
     }
+    const fp = `create:${body.text}`;
+    const cached = readIdempotent(body.clientRequestId, fp);
+    if (cached) return jsonResponse(cached.payload, cached.status);
     const result = await createConversationWithFirstMessage(body.text, body.sources, body.signGlosses, body.signSentence);
+    saveIdempotent(body.clientRequestId, fp, 201, result);
     const actor = current(request);
     if (actor) audit(actor.name, 'Tạo hội thoại', result.conversation.id);
     return jsonResponse(result, 201);
@@ -125,13 +163,17 @@ export async function getConversationHandler(
 ): Promise<Response> {
   try {
     requireLocalOrigin(request);
-    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request);
     const { id } = await resolveParams(context);
     const data = await getConversationWithMessages(id);
     if (!data) {
       throw new AppError('conversation_not_found', 'Không tìm thấy hội thoại.', 404);
     }
-    return jsonResponse(data);
+    const topic = classifyConversation(data.conversation, data.messages);
+    return jsonResponse({
+      conversation: { ...data.conversation, topic, topicLabel: TOPIC_CATALOG[topic].label },
+      messages: data.messages,
+    });
   } catch (error) {
     return errorResponse(error);
   }
@@ -143,7 +185,7 @@ export async function patchConversationHandler(
 ): Promise<Response> {
   try {
     requireLocalOrigin(request, true);
-    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request);
     const { id } = await resolveParams(context);
     let body: any;
     try {
@@ -164,7 +206,7 @@ export async function patchConversationHandler(
     if (!body || typeof body !== 'object' || typeof body.title !== 'string') {
       throw new AppError('title_invalid', 'Tên hội thoại không hợp lệ.', 400);
     }
-    const actor = configured() ? requireUser(request, true) : undefined;
+    const actor = configured() ? requireUser(request) : undefined;
     const conv = await renameConversation(id, body.title);
     if (actor) audit(actor.name, 'Đổi tên hội thoại', id);
     return jsonResponse(conv);
@@ -179,9 +221,9 @@ export async function deleteConversationHandler(
 ): Promise<Response> {
   try {
     requireLocalOrigin(request, true);
-    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request);
     const { id } = await resolveParams(context);
-    const actor = configured() ? requireUser(request, true) : undefined;
+    const actor = configured() ? requireUser(request) : undefined;
     const result = await deleteConversations([id]);
     if (actor && result.deletedCount) audit(actor.name, 'Xóa hội thoại', id);
     return jsonResponse({ deleted: result.deletedCount > 0, id });
@@ -196,7 +238,7 @@ export async function postMessageHandler(
 ): Promise<Response> {
   try {
     requireLocalOrigin(request, true);
-    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request);
     const { id } = await resolveParams(context);
     let body: any;
     try {
@@ -208,7 +250,11 @@ export async function postMessageHandler(
     if (!body || typeof body !== 'object' || typeof body.text !== 'string') {
       throw new AppError('text_missing', 'Nội dung tin nhắn không hợp lệ.', 400);
     }
+    const fp = `msg:${id}:${body.text}`;
+    const cached = readIdempotent(body.clientRequestId, fp);
+    if (cached) return jsonResponse(cached.payload, cached.status);
     const message = await appendMessage(id, body.text, body.sources, body.signGlosses, body.signSentence);
+    saveIdempotent(body.clientRequestId, fp, 201, message);
     return jsonResponse(message, 201);
   } catch (error) {
     return errorResponse(error);
@@ -217,7 +263,7 @@ export async function postMessageHandler(
 
 export async function postBatchDeleteHandler(request: Request): Promise<Response> {
   try {
-    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request, true);
+    if (process.env.PBL6_ADMIN_ONLY === '1') requireUser(request);
     requireLocalOrigin(request, true);
     let body: any;
     try {
@@ -230,7 +276,7 @@ export async function postBatchDeleteHandler(request: Request): Promise<Response
       throw new AppError('invalid_ids', 'Danh sách ID cần xóa không hợp lệ.', 400);
     }
     const targetIds = body.ids.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0);
-    const actor = configured() ? requireUser(request, true) : undefined;
+    const actor = configured() ? requireUser(request) : undefined;
     const result = await deleteConversations(targetIds);
     if (actor) audit(actor.name, 'Xóa hàng loạt', String(result.deletedCount));
     return jsonResponse(result);

@@ -1,4 +1,4 @@
-export const MIN_GLOSSES_FOR_TRANSLATION = 3;
+export const MIN_GLOSSES_FOR_TRANSLATION = 4;
 export const VIT5_DRAFT_MODEL = 'local-vit5-base-v7';
 
 export type DraftWarning = 'signed-time' | 'extra-time' | 'signed-negation';

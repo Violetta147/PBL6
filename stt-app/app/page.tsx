@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { Conversation, Message, MessageSource, SignGloss, SignSentence } from '../src/contracts';
-import { Header } from '../src/components/Header';
+import { Header, type SystemStatusBadge } from '../src/components/Header';
 import { ConversationArea } from '../src/components/ConversationArea';
 import { Composer } from '../src/components/Composer';
 import { HistoryDrawer } from '../src/components/HistoryDrawer';
@@ -28,6 +28,7 @@ import { SentenceSigningCard } from '../src/components/SentenceSigningCard';
 
 import { PairDialog } from '../src/components/PairDialog';
 import { useCompanion } from '../src/lib/companion';
+import { subscribeSpeaking, unlockAudio } from '../src/lib/slrTts';
 
 type KeyboardBridge = {
   onScreenKeyboardChange?: (listener: (visible: boolean) => void) => () => void;
@@ -76,6 +77,11 @@ export default function Home() {
   } | null>(null);
   const [slrError, setSlrError] = useState<string | null>(null);
   const [signHint, setSignHint] = useState<string | null>(null);
+  const [modelInfo, setModelInfo] = useState<{ signingModel: string | null; otaVersion: string | null } | null>(null);
+  const [systemStatus, setSystemStatus] = useState<SystemStatusBadge | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+  const lastActivityRef = useRef<string>('');
+  const sendKeyRef = useRef<{ fp: string; id: string } | null>(null);
 
   conversationRef.current = conversation;
   const { ready, session: activeSessionIdRef, live: liveGlosses, start, recognize, close, snapshot,
@@ -91,6 +97,49 @@ export default function Home() {
   useEffect(() => {
     setHasMounted(true);
     setSlrSettings(loadSlrSettings());
+    let disposed = false;
+    const readModel = () => {
+      void fetch('/api/model-info', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => { if (!disposed && d) setModelInfo(d); })
+        .catch(() => {});
+    };
+    readModel();
+    const timer = setInterval(readModel, 15000);
+    const readSystemStatus = () => {
+      void fetch('/api/system-status', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => {
+          if (disposed || !d || typeof d !== 'object') return;
+          if (d.available === true && typeof d.state === 'string' && typeof d.label === 'string') {
+            setSystemStatus({
+              state: d.state,
+              ledColor: typeof d.ledColor === 'string' ? d.ledColor : 'off',
+              label: d.label,
+              detail: typeof d.detail === 'string' ? d.detail : undefined,
+            });
+          } else {
+            setSystemStatus(null);
+          }
+        })
+        .catch(() => {});
+    };
+    readSystemStatus();
+    const statusTimer = setInterval(readSystemStatus, 1500);
+    const unsubSpeak = subscribeSpeaking((speaking) => {
+      if (!disposed) setIsSpeaking(speaking);
+    });
+    const onGesture = () => unlockAudio();
+    window.addEventListener('pointerdown', onGesture, { once: true, passive: true });
+    window.addEventListener('keydown', onGesture, { once: true, passive: true });
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      clearInterval(statusTimer);
+      unsubSpeak();
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
   }, []);
 
   const slrBaseUrl = useMemo(
@@ -215,12 +264,18 @@ export default function Home() {
       if (phone.connecting) return false;
       if (phone.token) return phone.send({ text, sources, signGlosses, signSentence });
       const currentConv = conversationRef.current;
+      const fp = `${currentConv?.id ?? 'new'}:${text}`;
+      if (!sendKeyRef.current || sendKeyRef.current.fp !== fp) {
+        sendKeyRef.current = { fp, id: crypto.randomUUID().replace(/-/g, '') };
+      }
+      const clientRequestId = sendKeyRef.current.id;
       if (!currentConv) {
         // First message of conversation
         const response = await fetch('/api/conversations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, sources, signGlosses, signSentence }),
+          body: JSON.stringify({ text, sources, signGlosses, signSentence, clientRequestId }),
+          signal: AbortSignal.timeout(15000),
         });
 
         if (!response.ok) {
@@ -229,6 +284,7 @@ export default function Home() {
 
         const data: { conversation: Conversation; message: Message } =
           await response.json();
+        sendKeyRef.current = null;
         conversationRef.current = data.conversation;
         setConversation(data.conversation);
         setMessages([data.message]);
@@ -244,7 +300,8 @@ export default function Home() {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, sources, signGlosses, signSentence }),
+            body: JSON.stringify({ text, sources, signGlosses, signSentence, clientRequestId }),
+            signal: AbortSignal.timeout(15000),
           }
         );
 
@@ -253,7 +310,8 @@ export default function Home() {
         }
 
         const newMessage: Message = await response.json();
-        setMessages((prev) => [...prev, newMessage]);
+        sendKeyRef.current = null;
+        setMessages((prev) => (prev.some((m) => m.id === newMessage.id) ? prev : [...prev, newMessage]));
         return true;
       }
     } catch {
@@ -450,6 +508,32 @@ export default function Home() {
     live: { session: activeSessionIdRef.current, connected: slrWsConnected, running: slrRunning,
       draining: slrDraining, state: segmenterState, glosses: liveGlosses.slice(-40) },
   };
+  const isTranslating = displayed.some(m => m.signTurn?.status === 'pending');
+
+  useEffect(() => {
+    const payload = {
+      recording: false,
+      translating: isTranslating,
+      speaking: isSpeaking,
+      wsConnected: slrWsConnected,
+    };
+    const serialized = JSON.stringify(payload);
+    const sendActivity = () => {
+      void fetch('/api/system-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: serialized,
+      }).catch(() => {});
+    };
+    if (serialized !== lastActivityRef.current) {
+      lastActivityRef.current = serialized;
+      sendActivity();
+    }
+    if (!isTranslating && !isSpeaking) return;
+    const keepalive = setInterval(sendActivity, 4000);
+    return () => clearInterval(keepalive);
+  }, [isTranslating, isSpeaking, slrWsConnected]);
+
   const showSlrDock = slrRunning || slrDraining;
   const showLiveCard = showSlrDock || liveGlosses.length > 0;
 
@@ -494,6 +578,7 @@ export default function Home() {
       <Header
         onOpenHistory={handleOpenHistory}
         onOpenSettings={handleOpenSettings}
+        systemStatus={systemStatus}
         phone={<button type="button" data-testid="phone-link" className="min-h-11 rounded-xl px-2 font-semibold text-teal-800 hover:bg-teal-50"
           disabled={phone.connecting}
           onClick={() => {
@@ -525,7 +610,6 @@ export default function Home() {
         onHide={() => setShowPair(false)} onCancel={phone.disconnect}/>}
       {phone.invite && !showPair && phone.mail && <p role="status" className="bg-teal-50 px-4 py-2 text-center text-teal-950">{phone.mail}</p>}
       {problem && <p role="alert" className="text-center text-red-700">{problem}</p>}
-      {phone.problem && <p role="alert" className="px-3 py-1 text-center text-red-700">{phone.problem}</p>}
       {slrError && !showSlrDock && (
         <div
           role="alert"
@@ -561,6 +645,7 @@ export default function Home() {
             signHint={signHint}
             busy={slrBusy}
             compact={isOskOpen}
+            modelInfo={modelInfo}
             onStop={() => void handleToggleSigning()}
           />
         )}
@@ -605,6 +690,7 @@ export default function Home() {
         onActiveConversationDeleted={handleActiveConversationDeleted}
         slrSettings={slrSettings}
         onSlrSettingsChange={handleSlrSettingsChange}
+        modelInfo={modelInfo}
       />
     </main>
   );

@@ -23,6 +23,7 @@
     "test:ui": "node node_modules/@playwright/test/cli.js test"
   },
   "dependencies": {
+    "chart.js": "^4.6.3",
     "next": "16.4.5",
     "nodemailer": "^10.6.7",
     "qrcode.react": "4.2.0",

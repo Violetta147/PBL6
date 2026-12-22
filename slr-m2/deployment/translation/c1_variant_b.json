@@ -1,0 +1,15 @@
+{
+  "id": "c1-lexical-variant-b",
+  "wire": "c1_lexical_v1",
+  "c1_revision": "3dfcc13c05f84bdaf90aa475ec20bfe857c33162",
+  "stream_sha256": {
+    "joint": "c45296add2bcc9d229811b3ab83bcfe29d20653081a8f5d65aed6604ce45b5db",
+    "joint_motion": "09e6a605ab500884be47eb8bce455b857e54ec05a2dca1175d6f8339ed6e4fc2"
+  },
+  "weights_sha256": "2360b304ae82f57bbbc83554bfa4159d0ff466185b7fd3bb36f4d64d119b29b8",
+  "rule": {
+    "lexical": 0.5,
+    "streams": 0.25,
+    "threshold": 0.4343030384582072
+  }
+}

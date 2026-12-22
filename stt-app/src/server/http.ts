@@ -36,11 +36,17 @@ function validateOriginHeader(request: Request, expectedOrigin: string, mutation
   }
 }
 
+export function isFunnelRequest(request: Request): boolean {
+  const host = process.env.PBL6_FUNNEL_HOST ?? '';
+  return process.env.PBL6_ADMIN_ONLY === '1' && /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(host) &&
+    request.headers.get('host') === host && request.headers.get('x-pbl6-funnel') === '1';
+}
+
 function matchesAdminHost(request: Request, mutation: boolean): boolean {
   if (process.env.PBL6_ADMIN_ONLY !== '1') return false;
   const host = request.headers.get('host');
-  if (host === 'admin:3100' && request.headers.get('x-pbl6-team') === '1') {
-    validateOriginHeader(request, 'http://admin:3100', mutation, 'Nguồn yêu cầu không hợp lệ.');
+  if (isFunnelRequest(request)) {
+    validateOriginHeader(request, 'https://' + host, mutation, 'Nguồn yêu cầu không hợp lệ.');
     return true;
   }
   const lan = process.env.PBL6_LAN_IP ?? '';

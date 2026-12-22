@@ -10,6 +10,7 @@
 app/*
 !app/layout.tsx
 !app/globals.css
+!app/favicon.ico
 !app/admin/
 !app/api/
 app/api/*

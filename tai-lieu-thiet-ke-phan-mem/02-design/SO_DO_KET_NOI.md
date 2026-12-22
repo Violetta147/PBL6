@@ -13,17 +13,15 @@ flowchart LR
     subgraph Home["Cùng một máy · homelab"]
         Admin["Web Admin"]
         TB["ThingsBoard"]
-        Store["Dịch vụ nhận và lưu hội thoại · đề xuất"]
+        Store["Dịch vụ nhận và lưu hội thoại"]
     end
 
     Pi <-->|Kết nối riêng| VPN
-    VPN <-->|Số liệu thiết bị và OTA mô hình| TB
-    VPN <-->|Web Admin hỏi, Pi trả trạng thái M2 và Vision| Admin
-    Admin -.->|Gửi yêu cầu đổi chu kỳ| TB
-    TB -.->|Web Admin đọc trạng thái áp dụng| Admin
-    VPN -.->|Pi gửi hội thoại đã được phép chia sẻ| Store
-    Store -.->|Xác nhận đã lưu cho Pi| VPN
-    Admin -.->|Đọc hội thoại đã nhận| Store
+    VPN <-->|Số liệu thiết bị, OTA và chu kỳ đồng bộ| TB
+    VPN <-->|Web Admin hỏi 18766 -> đọc 8765/8767| Admin
+    Admin <-->|Đổi & đọc trạng thái chu kỳ đồng bộ| TB
+    VPN <-->|Pi gửi hội thoại đã chia sẻ & nhận biên nhận| Store
+    Admin <-->|Đọc danh sách & lịch sử thay đổi| Store
 ```
 
 **Hình 1. Kiosk ở mạng người dùng kết nối qua Tailscale với các dịch vụ trên homelab.**
@@ -101,9 +99,9 @@ Khi Pi mất mạng, ThingsBoard giữ yêu cầu mới nhất và Web Admin hi�
 
 Các host có đuôi `.example.invalid` là địa chỉ minh họa. Khi vận hành, thay bằng host thực tế do nhóm cung cấp.
 
-Trong cấu hình thực tế, link team phục vụ tài khoản Người xem qua Internet (mẫu: `https://web-admin.example.invalid/admin`). Khi ở Wi-Fi nhà của homelab, dùng địa chỉ Web Admin trong mạng nhà (mẫu: `http://homelab-lan.example.invalid:3310/admin`). Quản trị viên ở ngoài nhà dùng đường SSH qua Tailscale bên dưới.
+Sau khi triển khai bản cập nhật #45, Quản trị viên dùng một URL Funnel HTTPS (mẫu: `https://web-admin.example.invalid/admin`). Web Admin kiểm tra phiên quản trị viên ở máy chủ. Mỗi người kích hoạt tài khoản riêng qua lời mời email. Khi ở Wi-Fi nhà của homelab, vẫn dùng được địa chỉ nội bộ (mẫu: `http://homelab-lan.example.invalid:3310/admin`).
 
-## Mở Web Admin riêng khi ở ngoài nhà
+## Đường SSH dự phòng vào Web Admin
 
 1. Kết nối Tailscale trên laptop. Mở Windows Terminal và chạy:
 
@@ -115,6 +113,67 @@ Trong cấu hình thực tế, link team phục vụ tài khoản Người xem q
 
 ## Đặt lại mật khẩu admin
 
-1. Tại [Web Admin riêng](http://127.0.0.1:3310/admin), chọn **Quên mật khẩu?**, nhập tên tài khoản admin và bấm **Gửi liên kết qua Gmail**.
-2. Mở thư từ hộp Gmail khôi phục đã gắn với tài khoản. Mở liên kết trên chính laptop đó khi cửa sổ SSH còn chạy. Liên kết dùng một lần trong 15 phút.
-3. Đặt mật khẩu mới rồi đăng nhập lại trên Web Admin riêng. Link team chỉ hỗ trợ đặt lại mật khẩu cho tài khoản Người xem.
+1. Trên Web Admin qua Funnel, chọn **Quên mật khẩu?**, nhập tên tài khoản và bấm **Gửi liên kết qua Gmail**.
+2. Mở thư trong Gmail đã gắn với tài khoản. Liên kết qua Funnel dùng một lần trong 15 phút. Nếu gửi yêu cầu bằng đường SSH dự phòng với tài khoản admin, mở liên kết trên laptop đang giữ tunnel.
+3. Đặt mật khẩu mới rồi đăng nhập lại.
+
+## Cập nhật Web Admin trên homelab sau khi được duyệt
+
+Bản đóng gói chứa cây `stt-app/` từ `6fcb60e` và bản sửa #45. Chép gói lên homelab và giải nén vào thư mục phát hành riêng, chẳng hạn `$HOME/pbl6-admin-funnel-release`. Lệnh dưới đây giữ nguyên `.env`, dự án Compose và volume hiện có. Sao lưu khi hai dịch vụ đã dừng để SQLite và WAL nhất quán.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  current="$HOME/pbl6-admin-preview"
+  release="$HOME/pbl6-admin-funnel-release/stt-app"
+  compose=(docker compose -p pbl6-admin --env-file "$current/.env" -f "$release/compose.admin.yaml")
+  "${compose[@]}" config --format json | python3 -c '
+import json, sys
+admin = json.load(sys.stdin)["services"]["admin"]["environment"]
+if admin.get("PBL6_CONVERSATION_SYNC_TOKEN"):
+    sys.exit("Dừng: đầu nhận đồng bộ đang có token.")
+'
+
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  backup="$HOME/pbl6-admin-backups/$stamp"
+  mkdir -p "$backup"
+  printf 'Mốc sao lưu và rollback: %s\n' "$stamp"
+  volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' pbl6-admin-admin-1)
+  test "$volume" = pbl6-admin_history
+  old_admin=$(docker inspect --format '{{.Image}}' pbl6-admin-admin-1)
+  old_team=$(docker inspect --format '{{.Image}}' pbl6-admin-team-1)
+  docker image tag "$old_admin" "pbl6-admin:rollback-admin-$stamp"
+  docker image tag "$old_team" "pbl6-admin:rollback-team-$stamp"
+  "${compose[@]}" build admin
+  "${compose[@]}" stop team admin
+  if ! docker run --rm --user 0:0 --network none -v "$volume:/data:ro" --entrypoint tar "$old_admin" -czf - -C /data . > "$backup/history.tar.gz" ||
+     ! tar -tzf "$backup/history.tar.gz" >/dev/null; then
+    docker start pbl6-admin-admin-1 pbl6-admin-team-1
+    exit 1
+  fi
+  "${compose[@]}" up -d --force-recreate --wait admin team
+  curl -fsS http://127.0.0.1:3310/api/health
+)
+```
+
+Sau khi lên bản, kiểm tra đăng nhập tài khoản quản trị trên cùng URL HTTPS, xác nhận biểu tượng trang và giữ đầu nhận đồng bộ tắt.
+
+Nếu bản mới không lên hoặc kiểm tra HTTPS thất bại, dùng lại mốc đã in để khôi phục hai image cũ với volume hiện có.
+
+```bash
+stamp='THAY_BANG_MOC_DA_IN'
+current="$HOME/pbl6-admin-preview"
+docker compose -p pbl6-admin --env-file "$current/.env" \
+  -f "$current/compose.admin.yaml" -f - up -d --no-build --force-recreate --wait admin team <<EOF
+services:
+  admin:
+    image: pbl6-admin:rollback-admin-$stamp
+  team:
+    image: pbl6-admin:rollback-team-$stamp
+EOF
+```
+
+## Đối chiếu trạng thái Vision và M2
+
+Homelab đọc trạng thái Pi qua monitor `pi-lab.service` ở cổng `18766`. `iot/edge.py` đọc chỉ-đọc (read-only) trạng thái nhận dạng từ `http://127.0.0.1:8765/api/state` (dịch vụ Kiosk SLR) và kiểm tra sức khỏe Vision từ `http://127.0.0.1:8767/api/vision/health`, sau đó trả về trường `vision_status` cùng thông số M2 cho `stt-app/app/api/admin/overview/route.ts`. Cách tách cổng này giúp theo dõi chính xác trên Web Admin mà không can thiệp vào dịch vụ nhận dạng đang chạy ở cổng `8765`.

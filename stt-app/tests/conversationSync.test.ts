@@ -120,16 +120,23 @@ test('lost response after commit returns duplicate acknowledgement on retry', as
   assert.equal(stored?.conversations[0].messageCount, 1);
   assert.deepEqual(stored?.messages.map(item => item.text), [a.message.text]);
   try {
-    await credentials('test-admin', 'local-test-password', 'setup', 'admin');
+    await credentials('test-admin', 'local-test-password', 'setup');
     const headers = { host: '127.0.0.1:3310', cookie: sessionCookie('test-admin').split(';')[0] };
     const response = await overview(new Request('http://127.0.0.1:3310/api/admin/overview', { headers }));
     assert.equal(response.status, 200);
     const counts = await response.json();
     assert.equal(counts.messages, 1);
     assert.equal(counts.conversations, 1);
+    assert.equal(counts.bi.kpis.conversations.value, 1);
+    assert.equal(counts.bi.kpis.messages.value, 1);
     const path = 'http://127.0.0.1:3310/api/admin/conversation-sync';
     const list = await received(new Request(path, { headers }));
     const [record] = await list.json();
+    const paged = await received(new Request(`${path}?paginated=1&q=${encodeURIComponent('thư viện')}`, { headers }));
+    assert.equal(paged.status, 200);
+    const pagedBody = await paged.json();
+    assert.equal(pagedBody.total, 1);
+    assert.equal(pagedBody.items[0].topic, 'study_admin');
     const detail = await received(new Request(`${path}?id=${record.id}`, { headers }));
     assert.equal(detail.status, 200);
     assert.deepEqual((await detail.json()).messages.map((item: { text: string }) => item.text), [a.message.text]);
@@ -259,4 +266,95 @@ test('reuse of an operation sequence with different data never overwrites the co
   assert.deepEqual(f.returned[1], [{ sequence: 1, status: 'conflict' }]);
   assert.equal(readReceivedConversations()?.messages[0].text, 'Nội dung gốc');
   assert.deepEqual((await f.receipt()).acknowledged, []);
+});
+
+test('#8 & #9: corrupt ack JSON never crashes Kiosk/worker and out-of-range ack never hides new pending ops', async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.directory, 'conversation-sync-ack.json'), '{corrupt-json');
+  const id = await f.onPi(async () => {
+    const { conversation: c } = await createConversationWithFirstMessage('Khách mới');
+    await setConversationSharing(c.id, true);
+    return c.id;
+  });
+  assert.equal(await f.sync(), 1);
+  assert.equal(readReceivedConversations()?.conversations.length, 1);
+
+  // Write an out-of-range ack sequence (99 > current stream sequence 1) and add a new message (seq 2).
+  const currentReceipt = await f.receipt();
+  await writeFile(join(f.directory, 'conversation-sync-ack.json'), JSON.stringify({
+    ...currentReceipt,
+    acknowledged: [1, 99],
+    version: undefined,
+  }));
+  await f.onPi(() => appendMessage(id, 'Tin mới sau ack lệch', ['sign']));
+  assert.equal(await f.sync(), 1);
+  assert.equal(readReceivedConversations()?.messages.length, 2);
+});
+
+test('#6 & #10: inconsistent conversation never blocks valid conversations and lockfile skips concurrent run', async t => {
+  const f = await fixture(t);
+  const bad = conversation('Phiên lỗi');
+  const good = conversation('Phiên hợp lệ');
+  // Omit bad.message from conversations.json messages array so bad is inconsistent.
+  await writeFile(join(f.directory, 'conversations.json'), JSON.stringify({
+    schemaVersion: 1,
+    conversations: [bad.thread, good.thread],
+    messages: [good.message],
+    sync: {
+      stream: randomUUID(),
+      sequence: 2,
+      pending: [change(1, bad), change(2, good)],
+    },
+  }));
+
+  // Active lockfile causes clean 0 return without HTTP request.
+  await writeFile(join(f.directory, 'conversation-sync.lock'), JSON.stringify({
+    pid: process.pid,
+    startedAt: Date.now(),
+  }));
+  assert.equal(await f.sync(), 0);
+  assert.equal(f.delivered.length, 0);
+  await rm(join(f.directory, 'conversation-sync.lock'));
+
+  // Now bad is isolated and good syncs cleanly.
+  assert.equal(await f.sync(), 1);
+  assert.deepEqual(f.delivered, [[2]]);
+  assert.deepEqual(readReceivedConversations()?.conversations.map(c => c.title), ['Phiên hợp lệ']);
+});
+
+test('view=changes returns synced create/message/rename/delete history with source & kind filters', async t => {
+  const f = await fixture(t);
+  const id = await f.onPi(async () => {
+    const { conversation: c } = await createConversationWithFirstMessage('Hỏi đường', ['sign']);
+    await setConversationSharing(c.id, true);
+    await appendMessage(c.id, 'Ở tầng 2', ['keyboard']);
+    await renameConversation(c.id, 'Hỏi đường tầng 2');
+    return c.id;
+  });
+  assert.equal(await f.sync(), 3);
+  try {
+    await credentials('test-admin', 'local-test-password', 'setup');
+    const headers = { host: '127.0.0.1:3310', cookie: sessionCookie('test-admin').split(';')[0] };
+    const base = 'http://127.0.0.1:3310/api/admin/conversation-sync?view=changes';
+
+    const allRes = await received(new Request(base, { headers }));
+    assert.equal(allRes.status, 200);
+    const allBody = await allRes.json();
+    assert.equal(allBody.total, 3);
+    assert.equal(allBody.syncStatus.totalReceipts, 3);
+    assert.equal(allBody.syncStatus.activeConversations, 1);
+
+    const signRes = await received(new Request(`${base}&source=sign`, { headers }));
+    const signBody = await signRes.json();
+    assert.equal(signBody.total, 1);
+    assert.equal(signBody.items[0].kind, 'create');
+
+    const renameRes = await received(new Request(`${base}&kind=rename`, { headers }));
+    const renameBody = await renameRes.json();
+    assert.equal(renameBody.total, 1);
+    assert.equal(renameBody.items[0].title, 'Hỏi đường tầng 2');
+  } finally {
+    database().close();
+  }
+  assert.ok(id);
 });

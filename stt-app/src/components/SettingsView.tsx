@@ -20,6 +20,7 @@ interface SettingsViewProps {
   onSettingsSaved?: () => void;
   slrSettings?: SlrSettings;
   onSlrSettingsChange?: (next: SlrSettings) => void;
+  modelInfo?: { signingModel: string | null; otaVersion: string | null } | null;
 }
 
 type TabType = 'stt' | 'slr' | 'history' | 'phone';
@@ -48,6 +49,7 @@ export function SettingsView({
   onSettingsSaved,
   slrSettings = DEFAULT_SLR_SETTINGS,
   onSlrSettingsChange,
+  modelInfo,
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<TabType>('stt');
 
@@ -743,6 +745,14 @@ export function SettingsView({
                 </span>
               </div>
 
+              <div className="rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-4" data-testid="slr-model-info">
+                <div className="text-[15px] font-bold text-[#18212B]">Mô hình nhận dạng (chỉ đọc)</div>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[13px] text-[#4F5D6B]">
+                  <span>Kiosk (:8765): <strong className="text-[#18212B]">{modelInfo?.signingModel ?? 'Chưa kết nối'}</strong></span>
+                  <span>OTA Pi (:18765): <strong className="text-[#18212B]">{modelInfo?.otaVersion ?? '—'}</strong></span>
+                </div>
+              </div>
+
               <label className="flex items-start justify-between gap-4 rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-4 cursor-pointer">
                 <div>
                   <div className="text-[17px] font-bold text-[#18212B]">
@@ -770,6 +780,14 @@ export function SettingsView({
                 Khi kết thúc lượt ký, các từ tự động xuất hiện trong hội thoại.
                 Tin nhắn từ ba từ ký hiệu trở lên sẽ được cập nhật khi có bản dịch.
               </p>
+
+              <div className="rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-4" data-testid="slr-model-info">
+                <div className="text-[15px] font-bold text-[#18212B]">Mô hình nhận dạng (chỉ đọc)</div>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[13px] text-[#4F5D6B]">
+                  <span>Kiosk (:8765): <strong className="text-[#18212B]">{modelInfo?.signingModel ?? 'Chưa kết nối'}</strong></span>
+                  <span>OTA Pi (:18765): <strong className="text-[#18212B]">{modelInfo?.otaVersion ?? '—'}</strong></span>
+                </div>
+              </div>
 
               <label className="flex items-start justify-between gap-4 rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-4 cursor-pointer">
                 <div>

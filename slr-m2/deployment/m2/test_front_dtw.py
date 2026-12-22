@@ -19,6 +19,8 @@ from deployment.m2.server import create_app
 from deployment.m2.pipeline import PoseRateLimit
 from deployment.m2.vision_backend import create_vision_app
 
+WORKSPACE = Path(os.environ.get("PBL6_REPLAY_ROOT", ROOT.parents[2]))
+
 
 @pytest.mark.parametrize("limit", [None, 20, 15, 10])
 def test_camera_pose_limit(limit):
@@ -176,7 +178,9 @@ def test_transport_gap_aborts_without_a_second_sign():
 
 
 def test_c1_resampling_irregular_clock(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT.parents[2] / "handoff/auto20-c1-pi4"))
+    if not (WORKSPACE / "handoff/auto20-c1-pi4/serve_c1_pair.py").is_file():
+        pytest.skip("Requires companion C1 replay tools")
+    monkeypatch.syspath_prepend(str(WORKSPACE / "handoff/auto20-c1-pi4"))
     from serve_c1_pair import nearest_25fps
 
     a = dict(timestamps=np.array([3., 3.07, 3.21]), frame_indices=np.arange(3),
@@ -196,7 +200,7 @@ def test_c1_resampling_irregular_clock(monkeypatch):
 
 @pytest.mark.parametrize("fps,drop", [(25, False), (10, False), (25, True)])
 def test_video_to_c1(monkeypatch, fps, drop):
-    workspace = ROOT.parents[2]
+    workspace = WORKSPACE
     clip = Path(os.environ.get("PBL6_M2_SAMPLE_CLIP", ROOT.parent/"slr-app/MVP/local_data/014159.mp4"))
     bundle = workspace / "outputs/c1_precision/bundle"
     if not clip.exists() or not (bundle/"c1-qdq-int8/c1_joint.onnx").exists():
