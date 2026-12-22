@@ -5,13 +5,13 @@
 - Tên đề tài: `Thiết bị để bàn hỗ trợ giao tiếp hai chiều sử dụng ngôn ngữ ký hiệu Việt Nam`
 - Thành viên:
 
-| Họ tên | GitHub ID |
+| Họ tên | MSSV |
 |---|---|
-| `Nguyễn Hữu Minh Quân` | `Violetta147` |
-| `Võ Hoàng Minh` | `hiMinhLaMinh` |
-| `Hà Minh Khoa` | `HaMinhKhoa` |
+| `Nguyễn Hữu Minh Quân` | `102230208` |
+| `Võ Hoàng Minh` | `102230200` |
+| `Hà Minh Khoa` | `102230193` |
 
-# Hệ thống Kiosk giao tiếp Ngôn ngữ ký hiệu Việt Nam (PBL6)
+# Thiết bị để bàn hỗ trợ giao tiếp hai chiều sử dụng ngôn ngữ ký hiệu Việt Nam (PBL6)
 
 Dự án xây dựng hệ thống Kiosk giao tiếp hai chiều giữa người khiếm thính và người nghe trên **Raspberry Pi 4**: nhận dạng **400 gloss VSL** thời gian thực (`M1 Segmenter + SL-GCN C1 INT8`), ghép câu tiếng Việt bằng **ViT5 ONNX**, phát âm thanh tiếng Việt qua **loa I2S MAX98357A**, đồng bộ trạng thái **LED RGB (`GPIO 17/27/22`)**, căn khung **Smart Camera (`GPIO 12/13`)**, quản trị dữ liệu hội thoại trên **Web Admin BI** và cập nhật mô hình từ xa có chữ ký số **Ed25519** qua **ThingsBoard**.
 
