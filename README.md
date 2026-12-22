@@ -54,4 +54,4 @@ python -m iot.system_status
 docker compose -f stt-app/compose.admin.yaml up -d --build
 ```
 
-Toàn bộ tài liệu thiết kế, kiến trúc, kiểm thử, triển khai và vận hành theo vòng đời sản phẩm được tổng hợp duy nhất tại [`tai-lieu-thiet-ke-phan-mem/`](tai-lieu-thiet-ke-phan-mem/README.md).
+Toàn bộ tài liệu thiết kế, kiến trúc, kiểm thử, triển khai và vận hành theo vòng đời sản phẩm: [`tai-lieu-thiet-ke-phan-mem/`](tai-lieu-thiet-ke-phan-mem/README.md).
