@@ -1,31 +1,71 @@
-# Realtime Lite · lite-01
+# PBL6 Realtime Lite · lite-01
 
-**60 lượt ký:** QU, MI, KH; mỗi người ký L01 → L10 ở cả hai vòng. Vòng 2 ký lại thật. Mỗi lượt chỉ ký một lần: chấm realtime và offline trên **cùng bản ghi**. Lấy đáp án từ [manifest.tsv](manifest.tsv); điền từng dòng trong [phieu-chay.tsv](phieu-chay.tsv).
+## Mục tiêu
 
-## 1. Chuẩn bị và thử máy
+So sánh tỷ lệ lỗi gloss giữa realtime và offline trên **cùng một lượt ký**. Xem chênh lệch có ổn định giữa ba người ký và giữa hai vòng hay không.
 
-- Tập chuỗi gloss trước, không tính lượt tập. Ghi mã cấu hình kèm phiên bản code, hai máy, camera, mô hình và cấu hình tách đoạn. Hai đường dùng cùng mô hình và cấu hình tách đoạn. Giữ nguyên vị trí camera, ánh sáng và cấu hình qua hai vòng; nếu buộc đổi, đặt mã mới và báo riêng.
-- Bật Vision trên laptop Minh và M2 `pi-split` trên Pi theo [hướng dẫn Pi/Vision](../../../slr-m2/deployment/m2/PI4_M22_RUNBOOK.md). Trước khi bật M2 trên Pi, đặt `PBL6_TRIAL_RECORDING_DIR` vào thư mục cục bộ; thêm `--measure-pose` vào lệnh M2 và giữ ngưỡng demo. Trên laptop, mở terminal ở `slr-m2/`, dùng môi trường Python M2 và giữ lệnh này chạy:
+Lite dùng 10 mẫu câu ký bình thường lấy từ [C1](https://github.com/Violetta147/PBL6/blob/codex/realtime-test-80-gloss/docs/kiem-thu/realtime/manifest.tsv).
 
-```text
-python -m deployment.m2.server --host 127.0.0.1 --port 8766 --inference-mode local
-```
+| Số mẫu câu | Gloss khác nhau | Vị trí gloss trong danh sách | Người ký | Vòng | Lượt ký |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 29 | 34 | 3 | 2 | 60 |
 
-- Chạy thử **Anh** (ID 0) theo mục 2, với `--expected "Anh"` và `--out anh-pilot.json`. Ghi máy có vào trạng thái đang ký, có ra gloss và có lưu đủ video cùng mốc thời gian từng frame không. Không tính lượt này. Bản ghi giữ tối đa **20 giây từ khi bật camera**, gồm cả chờ sẵn sàng và chờ chốt. Nếu không thể ký tự nhiên và lưu đủ đầu/cuối, dừng đo để kiểm tra cách ghi.
+Mỗi vòng có 30 lượt ký. Mỗi lượt có hai kết quả trên cùng bản ghi. Nếu đủ 60 lượt hợp lệ, realtime và offline đều có 204 vị trí gloss tham chiếu.
 
-## 2. Mỗi dòng phiếu = một lượt
+## Cấu trúc file
 
-1. Mở phiên mới, để vai, hông và hai tay trong khung. Đợi máy sẵn sàng → ký liền câu trong manifest theo nhịp tự nhiên → hạ tay → đợi máy chốt rồi dừng. Không sửa gloss realtime bằng tay.
-2. **Trước khi mở phiên tiếp theo**, xem `trial_recording` tại `http://PI_HOST:8765/api/state`. Chép `live-….mkv` và `live-….timestamps.json` cùng tên gốc sang **cùng một thư mục** trên laptop; không đổi tên. Offline dùng video đã lưu trước hàng chờ realtime và mốc thời gian gốc.
-3. Trong terminal thứ hai ở `slr-m2/`, chạy lệnh chấm cặp. Ví dụ dưới đây cho `QU-V1-L01`, lần 1. Thay `PI_HOST` bằng IP của Pi và `PATH_TO_MKV` bằng đường dẫn bản ghi trên laptop. Mỗi lượt đổi `--expected` theo nguyên ô gloss trong manifest và `--out` theo mã lượt, lần thử.
+[manifest.tsv](manifest.tsv) · mỗi dòng là một mẫu câu.
 
-```text
-python -m deployment.m2.inject_video_test --base-url http://127.0.0.1:8766 --live-url http://PI_HOST:8765 --video "PATH_TO_MKV" --expected "Mẹ | Cần | Uống | Nước" --out QU-V1-L01-a1.json
-```
+| Cột | Ý nghĩa |
+|---|---|
+| Mã mẫu, Mã C1 gốc | Mã mẫu trong Lite và mã tương ứng trong C1. |
+| Chuỗi gloss tham chiếu, Số gloss | Chuỗi cần ký (các gloss cách nhau bằng `\|`) và số gloss trong chuỗi. |
 
-4. Ghi mã cấu hình, trạng thái, tên bản ghi và báo cáo cặp vào phiếu. **Ký đúng, ghi đủ nhưng máy không ra gloss: vẫn ghi `Hợp lệ`.** Ký nhầm, thiết bị gián đoạn hoặc thiếu bản ghi: ghi `Không hợp lệ` và lý do; giữ dòng cũ, thêm dòng cùng mã lượt và tăng `Lần thử`. Giữ video và báo cáo có dữ liệu người ký trên máy thử.
+[phieu-chay.tsv](phieu-chay.tsv) · mỗi dòng là một lần thử.
 
-## 3. Chốt số để trình bày
+| Cột | Cách điền |
+|---|---|
+| Mã lượt, Người ký, Vòng, Thứ tự, Mã mẫu, Lần thử | Đã điền sẵn cho 60 lượt. Nếu phải ký lại, giữ mã lượt và tăng số lần thử. |
+| Mã cấu hình, Trạng thái, Ghi chú | Ghi cấu hình đã dùng; chọn `Hợp lệ` hoặc `Không hợp lệ` và ghi lý do nếu không hợp lệ. |
+| Bản ghi local, Báo cáo cặp local | Ghi tên bản ghi và file JSON của lần thử. Báo cáo cặp chứa chuỗi gloss và số lỗi của cả realtime và offline. |
 
-- Lấy **lần hợp lệ đầu tiên của mỗi mã lượt**. Trên cùng tập lượt, tính riêng từng đường: `GER (%) = 100 × tổng (sai + thiếu + thừa) / tổng số gloss tham chiếu`. Đếm từng vị trí, kể cả nhãn lặp; không lấy trung bình % theo câu. Đủ 60 lượt thì mẫu số mỗi đường là **204**.
-- Tổng hợp thủ công: `Hợp lệ __/60 | GER realtime __% | GER offline __% | realtime − offline __ điểm %`. So ba người trên cùng mẫu và vòng; so hai vòng trên cùng người, mẫu và cấu hình. Báo số cặp vòng ghép được `__/30`. Nếu chưa đủ, báo đúng số đã có. Kết quả chỉ mô tả ba người và 10 mẫu này.
+## Chuẩn bị trước khi chạy
+
+1. Trước khi đo, tích hợp **chức năng lưu bản ghi realtime** vào bản dùng để kiểm thử với thuật toán mới nhất. Kiểm tra một lượt ngắn: video phải đủ đầu và cuối, có mốc thời gian cho từng frame. Chức năng lưu bản ghi realtime hiện giữ tối đa **20 giây từ khi bật camera**, kể cả lúc chờ sẵn sàng và chờ chốt. Xác nhận giới hạn trên bản kiểm thử; nếu không thể ký tự nhiên trong giới hạn đó, dừng đo để kiểm tra.
+2. Ba người tập đúng chuỗi gloss trong manifest. Chạy thử thao tác mở phiên, lưu bản ghi và phát lại trên laptop trước khi tính điểm. Ghi lượt tập riêng.
+3. Ghi mã cấu hình cùng phiên bản code, máy chạy realtime và offline, camera, mô hình và cấu hình tách đoạn. Dùng cùng mô hình và cấu hình tách đoạn cho realtime và offline. Giữ nguyên cách đặt camera, ánh sáng và cấu hình giữa hai vòng; nếu buộc phải đổi, ghi mã cấu hình mới và báo riêng.
+
+## Lượt chẩn đoán đầu tiên trên Pi và laptop của Minh
+
+Thử gloss **Anh** (ID 0) với bộ tách đoạn dùng khi demo. Ghi ba điều: máy có vào trạng thái đang ký không, có ra gloss nào không, có lưu đủ bản ghi không. Không tính lượt này vào 60 lượt Lite.
+
+1. Bật Vision trên laptop của Minh. Trên Pi, chạy M2 ở chế độ `pi-split` với địa chỉ Vision theo [hướng dẫn Pi/Vision](../../../slr-m2/deployment/m2/PI4_M22_RUNBOOK.md). Trước khi khởi động M2, đặt `PBL6_TRIAL_RECORDING_DIR` vào thư mục cục bộ và thêm `--measure-pose` vào lệnh M2. Giữ nguyên các tùy chọn và ngưỡng đã dùng khi demo.
+2. Đứng sao cho thấy đủ vai, hông và hai tay trong khung. Mở phiên, chờ sẵn sàng, ký **Anh** một lần, hạ tay rồi kết thúc phiên.
+3. **Trước khi mở phiên tiếp theo**, lấy đường dẫn ở mục `trial_recording` của `GET /api/state` trên Pi. Chép hai file `live-….mkv` và `live-….timestamps.json` cùng tên gốc sang cùng một thư mục trên laptop của Minh. Không đổi tên file.
+4. Trên laptop của Minh, để Vision tiếp tục chạy. Dùng môi trường Python M2, mở hai terminal ở `slr-m2/`. Terminal 1 chạy M2 offline ở cổng 8766:
+
+   ```text
+   python -m deployment.m2.server --host 127.0.0.1 --port 8766 --inference-mode local
+   ```
+
+   Terminal 2 chấm cặp. Thay `PI_HOST` bằng địa chỉ Pi và `PATH_TO_MKV` bằng đường dẫn video vừa chép:
+
+   ```text
+   python -m deployment.m2.inject_video_test --base-url http://127.0.0.1:8766 --live-url http://PI_HOST:8765 --video "PATH_TO_MKV" --expected "Anh" --out anh-pilot.json
+   ```
+
+Giữ video và báo cáo có dữ liệu người ký trên thiết bị dùng để thử. Chỉ chia sẻ số liệu hoặc mô tả kết quả chẩn đoán.
+
+## Thực hiện
+
+1. Mở một phiên mới cho mỗi dòng phiếu. Chờ máy sẵn sàng, ký liền một câu theo nhịp tự nhiên rồi hạ tay. Chờ máy chốt và kết thúc phiên trong giới hạn đã kiểm tra.
+2. Ghép bản ghi, chuỗi gloss realtime chưa sửa tay và kết quả offline theo **mã lượt**. Trước phiên tiếp theo, chép hai file và chấm cặp như ở lượt chẩn đoán. Đổi `--video` sang bản ghi vừa chép, `--expected` thành nguyên ô **Chuỗi gloss tham chiếu** và `--out` theo mã lượt, lần thử. Ví dụ cho `QU-V1-L01`, lần 1: `--expected "Mẹ | Cần | Uống | Nước" --out QU-V1-L01-a1.json`. Ghi kết quả vào phiếu.
+3. **Vòng 2:** Mỗi người thực hiện lại toàn bộ danh sách theo đúng thứ tự của vòng 1.
+4. Ký nhầm, thiết bị gián đoạn hoặc bản ghi thiếu: đánh dấu `Không hợp lệ`. Lượt không hợp lệ: ghi lý do và chạy lại cùng mã lượt. Giữ dòng cũ, thêm dòng mới và tăng **Lần thử**. Nếu ký đúng và bản ghi đầy đủ mà máy không ra gloss nào, vẫn ghi `Hợp lệ`.
+
+## Tính và đọc kết quả
+
+- Chỉ tính những lượt hợp lệ có cả kết quả realtime và offline. Lấy lần hợp lệ đầu tiên của mỗi mã lượt. Tổng hợp cả buổi chưa tự động: giữ phiếu đã điền và các báo cáo cặp JSON.
+- Tính riêng cho realtime và offline: **GER (%) = 100 × tổng (gloss sai + thiếu + thừa) / tổng số vị trí gloss tham chiếu**. Đếm cả các vị trí có nhãn lặp. Báo hai GER và chênh lệch `realtime − offline` theo điểm phần trăm.
+- So ba người trên cùng mẫu và cùng vòng. So vòng 1 với vòng 2 trên cùng người, mẫu và cấu hình. Ghi số lượt hợp lệ và số cặp vòng ghép được.
+- Kết quả mô tả ba người ký, hai vòng và các câu đã thử. Phần đánh giá chênh lệch theo độ dài được theo dõi ở [issue #42](https://github.com/Violetta147/PBL6/issues/42).
