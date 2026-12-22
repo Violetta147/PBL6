@@ -14,6 +14,7 @@ import { CompanionSettings } from './CompanionSettings';
 
 interface SettingsViewProps {
   isOpen: boolean;
+  signingBusy?: boolean;
   onClose: () => void;
   activeConversationId?: string | null;
   onActiveConversationDeleted?: () => void;
@@ -43,6 +44,7 @@ function formatHistoryDate(isoString: string): string {
 
 export function SettingsView({
   isOpen,
+  signingBusy,
   onClose,
   activeConversationId,
   onActiveConversationDeleted,
@@ -744,6 +746,13 @@ export function SettingsView({
                   {slrSavedAt > 0 ? '✓ Đã lưu thay đổi' : '✓ Tự động lưu'}
                 </span>
               </div>
+
+              {signingBusy ? <p>Dừng ký để mở chế độ so sánh video.</p> : (
+                <a href="/video-comparison" className="flex min-h-12 items-center justify-between rounded-xl bg-[#273D53] px-4 text-lg font-semibold text-white">
+                  So sánh video ký hiệu
+                  <ArrowLeftIcon className="rotate-180" />
+                </a>
+              )}
 
               <div className="rounded-xl border border-[#BAC5D0] bg-[#F5F7F9] p-4" data-testid="slr-model-info">
                 <div className="text-[15px] font-bold text-[#18212B]">Mô hình nhận dạng (chỉ đọc)</div>

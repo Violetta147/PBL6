@@ -1,0 +1,17 @@
+[
+  {"id": "L01", "sentence": "Mẹ cần uống nước.", "glosses": ["Mẹ", "Cần", "Uống", "Nước"]},
+  {"id": "L02", "sentence": "Bố muốn uống trà.", "glosses": ["Bố", "Muốn", "Uống", "Trà"]},
+  {"id": "L03", "sentence": "Em đi học sớm.", "glosses": ["Em", "Đi", "Trường học", "Sớm"]},
+  {"id": "L04", "sentence": "Chị cần gọi bác sĩ.", "glosses": ["Chị", "Cần", "Gọi", "Bác sĩ"]},
+  {"id": "L05", "sentence": "Anh muốn đọc sách.", "glosses": ["Anh", "Muốn", "Đọc", "Sách"]},
+  {"id": "L06", "sentence": "Em không cần bút chì.", "glosses": ["Em", "Không cần", "Bút chì"]},
+  {"id": "L07", "sentence": "Cà phê đắng.", "glosses": ["Cà phê", "Đắng"]},
+  {"id": "L08", "sentence": "Em muốn ăn phở nóng.", "glosses": ["Em", "Muốn", "Ăn", "Phở", "Nóng"]},
+  {"id": "L09", "sentence": "Em bị đau, muốn đi khám.", "glosses": ["Em", "Đau", "Muốn", "Khám bệnh"]},
+  {"id": "L10", "sentence": "Em tìm ba lô màu xanh lá cây.", "glosses": ["Em", "Tìm", "Ba lô", "Màu xanh lá cây"]},
+  {"id": "L11", "sentence": "Xin lỗi, em đi học trễ.", "glosses": ["Xin lỗi", "Em", "Đi", "Học", "Trễ"]},
+  {"id": "L12", "sentence": "Bà ngoại mệt, cần nghỉ ngơi.", "glosses": ["Bà ngoại", "Mệt", "Cần", "Nghỉ ngơi"]},
+  {"id": "L13", "sentence": "Anh giúp em gọi taxi nhé.", "glosses": ["Anh", "Giúp đỡ", "Em", "Gọi", "Taxi"]},
+  {"id": "L14", "sentence": "Chủ nhật bố đi siêu thị.", "glosses": ["Chủ nhật", "Bố", "Đi", "Siêu thị"]},
+  {"id": "L15", "sentence": "Cảm ơn chị đã giúp em.", "glosses": ["Cảm ơn", "Chị", "Giúp đỡ", "Em"]}
+]

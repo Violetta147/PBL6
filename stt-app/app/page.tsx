@@ -685,6 +685,7 @@ export default function Home() {
       {/* Settings View */}
       <SettingsView
         isOpen={isSettingsOpen}
+        signingBusy={showSlrDock || slrBusy}
         onClose={handleCloseSettings}
         activeConversationId={conversation?.id}
         onActiveConversationDeleted={handleActiveConversationDeleted}
