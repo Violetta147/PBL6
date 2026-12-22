@@ -1,4 +1,4 @@
-# PBL6 Realtime Lite · lite-01
+# PBL6 Realtime Lite · lite-02
 
 Agent hướng dẫn từng bước cho đến khi hoàn tất, theo dõi tiến độ và kiểm tra kết quả trước khi chuyển bước. Khi được cấp quyền, agent thực hiện các bước có nhãn **[AGENT]**. Với bước cần người, agent nhắc người vận hành bố trí thiết bị, người ký thực hiện câu và người vận hành xác nhận lượt hợp lệ hay không.
 
@@ -6,13 +6,15 @@ Agent hướng dẫn từng bước cho đến khi hoàn tất, theo dõi tiến
 
 So sánh tỷ lệ lỗi gloss giữa realtime và offline trên **cùng một lượt ký**. Xem chênh lệch có ổn định giữa ba người ký và giữa hai vòng hay không.
 
-Lite dùng 10 mẫu câu ký bình thường lấy từ [C1](https://github.com/Violetta147/PBL6/blob/codex/realtime-test-80-gloss/docs/kiem-thu/realtime/manifest.tsv).
+Lite dùng 15 câu giao tiếp. Dấu **—** chỉ câu mới hoặc đã sửa, các mã còn lại trỏ tới [C1](https://github.com/Violetta147/PBL6/blob/codex/realtime-test-80-gloss/docs/kiem-thu/realtime/manifest.tsv).
 
 | Số mẫu câu | Gloss khác nhau | Vị trí gloss trong danh sách | Người ký | Vòng | Lượt ký |
 |---:|---:|---:|---:|---:|---:|
-| 10 | 29 | 34 | 3 | 2 | 60 |
+| 15 | 40 | 60 | 3 | 2 | 90 |
 
-Mỗi vòng có 30 lượt ký. Mỗi lượt có hai kết quả trên cùng bản ghi. Nếu đủ 60 lượt hợp lệ, realtime và offline mỗi bên có **34 vị trí gloss trong danh sách × 3 người ký × 2 vòng = 204 vị trí gloss tham chiếu**.
+Mỗi vòng có 45 lượt ký. Mỗi lượt có hai kết quả trên cùng bản ghi. Nếu đủ 90 lượt hợp lệ, realtime và offline mỗi bên có **60 vị trí gloss trong danh sách × 3 người ký × 2 vòng = 360 vị trí gloss tham chiếu**.
+
+Không gộp số đo lite-01 và lite-02 theo mã mẫu vì một số câu đã thay đổi. Ghi phiên bản Lite cùng mã cấu hình.
 
 ## Cấu trúc file
 
@@ -27,7 +29,7 @@ Mỗi vòng có 30 lượt ký. Mỗi lượt có hai kết quả trên cùng b�
 
 | Cột | Cách điền |
 |---|---|
-| Mã lượt, Người ký, Vòng, Thứ tự, Mã mẫu, Lần thử | Đã điền sẵn cho 60 lượt. Nếu phải ký lại, giữ mã lượt và tăng số lần thử. |
+| Mã lượt, Người ký, Vòng, Thứ tự, Mã mẫu, Lần thử | Đã điền sẵn cho 90 lượt. Nếu phải ký lại, giữ mã lượt và tăng số lần thử. |
 | Mã cấu hình, Trạng thái, Ghi chú | Ghi cấu hình đã dùng; chọn `Hợp lệ` hoặc `Không hợp lệ` và ghi lý do nếu không hợp lệ. |
 | Bản ghi local, Báo cáo cặp local | Ghi tên bản ghi và file JSON của lần thử. Báo cáo cặp chứa chuỗi gloss và số lỗi của cả realtime và offline. |
 
@@ -41,7 +43,7 @@ Mỗi vòng có 30 lượt ký. Mỗi lượt có hai kết quả trên cùng b�
 
 ## Lượt chẩn đoán đầu tiên trên Pi và laptop của Minh
 
-Thử gloss **Anh** (ID 0) với bộ tách đoạn dùng khi demo. Ghi ba điều: máy có vào trạng thái đang ký không, có ra gloss nào không, có lưu đủ bản ghi không. Không tính lượt này vào 60 lượt Lite.
+Thử gloss **Anh** (ID 0) với bộ tách đoạn dùng khi demo. Ghi ba điều: máy có vào trạng thái đang ký không, có ra gloss nào không, có lưu đủ bản ghi không. Không tính lượt này vào 90 lượt Lite.
 
 1. **[AGENT]** Bật Vision trên laptop của Minh. Trên Pi, chạy M2 ở chế độ `pi-split` với địa chỉ Vision theo [hướng dẫn Pi/Vision](../../../slr-m2/deployment/m2/PI4_M22_RUNBOOK.md). Trước khi khởi động M2, đặt `PBL6_TRIAL_RECORDING_DIR` vào thư mục cục bộ và thêm `--measure-pose` vào lệnh M2. Giữ nguyên các tùy chọn và ngưỡng đã dùng khi demo.
 2. Đứng sao cho thấy đủ vai, hông và hai tay trong khung. Mở phiên, chờ sẵn sàng, ký **Anh** một lần, hạ tay rồi kết thúc phiên.

@@ -3,9 +3,14 @@ L01	C1-CH-01	Mẹ | Cần | Uống | Nước	4
 L02	C1-CH-02	Bố | Muốn | Uống | Trà	4
 L03	C1-CH-03	Em | Đi | Trường học | Sớm	4
 L04	C1-CH-04	Chị | Cần | Gọi | Bác sĩ	4
-L05	C1-CH-05	Anh | Đọc | Sách	3
+L05	—	Anh | Muốn | Đọc | Sách	4
 L06	C1-CH-06	Em | Không cần | Bút chì	3
 L07	C1-QU-01	Cà phê | Đắng	2
-L08	C1-QU-10	Đầu bếp | Nấu | Mì gói	3
+L08	—	Em | Muốn | Ăn | Phở | Nóng	5
 L09	C1-MI-04	Em | Đau | Muốn | Khám bệnh	4
-L10	C1-KH-10	Ba lô | Màu xanh lá cây | Mới	3
+L10	—	Em | Tìm | Ba lô | Màu xanh lá cây	4
+L11	—	Xin lỗi | Em | Đi | Học | Trễ	5
+L12	—	Bà ngoại | Mệt | Cần | Nghỉ ngơi	4
+L13	—	Anh | Giúp đỡ | Em | Gọi | Taxi	5
+L14	—	Chủ nhật | Bố | Đi | Siêu thị	4
+L15	—	Cảm ơn | Chị | Giúp đỡ | Em	4
