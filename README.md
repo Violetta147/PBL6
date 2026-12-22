@@ -1,6 +1,6 @@
 # Thông tin học phần
 
-- Tên học phần: `PBL6 - Đồ án chuyên ngành`
+- Tên học phần: `PBL 6: Dự án CN kỹ thuật máy tính`
 - Lớp học phần: `23Nh14`
 - Tên đề tài: `Thiết bị để bàn hỗ trợ giao tiếp hai chiều sử dụng ngôn ngữ ký hiệu Việt Nam`
 - Thành viên:
