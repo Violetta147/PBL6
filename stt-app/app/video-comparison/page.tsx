@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeftIcon, CameraIcon, SquareIcon } from '../../src/components/Icons';
 import { fetchSlrState, signingIndicator, type SlrSnapshot } from '../../src/lib/slrClient';
 import { loadSlrSettings, resolveSlrBaseUrl } from '../../src/lib/slrSettings';
-import { align, status } from './alignment';
+import { align } from './alignment';
 import { Player } from './Player';
 import samples from './samples.json';
 import './comparison.css';
@@ -33,8 +33,6 @@ export default function Comparison() {
   const sample = samples[choice];
   const comparing = prediction !== null;
   const slots = align(sample.glosses, prediction ?? []);
-  const difference = (prediction?.length ?? 0) - sample.glosses.length;
-  const matches = slots.filter(s => status(s) === 'Khớp').length;
   const indicator = signingIndicator(true, false, snap?.segmenter_state ?? 'UNKNOWN', snap?.arms);
   const locked = !!active || busy;
 
@@ -147,13 +145,6 @@ export default function Comparison() {
         </div>
       </> :
       <Player key={sample.id + comparing} slots={slots} comparing={comparing} action={<>
-        {comparing && <div className="vc-summary" role="status">
-          <div>
-            <span>Mẫu {sample.glosses.length} · Máy {prediction.length}</span>
-            <small>{prediction.length ? matches + '/' + slots.length + ' vị trí khớp' : 'Chưa nhận được ký hiệu'}</small>
-          </div>
-          {difference !== 0 && <b>{difference < 0 ? 'Thiếu' : 'Thừa'} {Math.abs(difference)}</b>}
-        </div>}
         <button className="vc-start" onClick={toggle}><CameraIcon size={22} />{comparing ? 'Ký lại' : 'Bắt đầu ký'}</button>
       </>} />}
   </main>;

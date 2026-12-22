@@ -21,7 +21,7 @@ test('Lite previews, signs and compares raw output without translation', async (
   await page.goto('/video-comparison');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const feed = page.locator('img[src$="video_feed"]');
-  await expect(page.locator('option')).toHaveCount(15);
+  await expect(page.locator('select option')).toHaveCount(15);
   await expect(feed).toHaveCount(0);
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight);
   if (hasClips) {
@@ -37,9 +37,13 @@ test('Lite previews, signs and compares raw output without translation', async (
   await expect(page.locator('video')).toHaveCount(0);
   await button('Kết thúc ký').click();
   await expect(feed).toHaveCount(0);
-  await expect(page.getByText('2/4 vị trí khớp')).toBeVisible();
-  await expect(page.locator('.vc-summary')).toContainText('Mẫu 4 · Máy 3');
-  await expect(page.locator('.vc-summary b')).toHaveText('Thiếu 1');
+  const scrubber = page.getByRole('slider', { name: 'Tua cả câu' });
+  await expect(page.getByRole('slider')).toHaveCount(1);
+  await scrubber.fill('1500');
+  await expect(page.locator('[aria-current=step] button')).toContainText('Cần');
+  await expect(scrubber).toHaveAttribute('aria-valuetext', 'Đoạn 2/4 · Cần · 50%');
+  await scrubber.press('End');
+  await expect(page.locator('[aria-current=step] button')).toContainText('Nước');
   await button('Phát riêng Cần').click();
   await expect(page.getByText('Không có kết quả')).toBeVisible();
   if (hasClips) {
@@ -60,8 +64,6 @@ test('Lite previews, signs and compares raw output without translation', async (
   labels = ['Mẹ', 'Cần', 'Em', 'Uống', 'Nước'];
   await button('Ký lại').click();
   await button('Kết thúc ký').click();
-  await expect(page.locator('.vc-summary')).toContainText('Mẫu 4 · Máy 5');
-  await expect(page.locator('.vc-summary b')).toHaveText('Thừa 1');
   await button('Phát riêng Em').click();
   await expect(page.getByText('Ngoài câu mẫu')).toBeVisible();
   await expect(page.locator('.vc-slot[data-gap]')).toHaveCount(1);
@@ -74,8 +76,6 @@ test('Lite previews, signs and compares raw output without translation', async (
   labels = [];
   await button('Ký lại').click();
   await button('Kết thúc ký').click();
-  await expect(page.locator('.vc-summary')).toContainText('Mẫu 4 · Máy 0');
-  await expect(page.locator('.vc-summary b')).toHaveText('Thiếu 4');
   await expect(page.locator('.vc-slot[data-gap]')).toHaveCount(4);
   expect(await fits()).toBe(true);
   await button('Câu tiếp').click();

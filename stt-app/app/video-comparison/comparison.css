@@ -112,9 +112,9 @@
 }
 .vc-slot { flex: 1 0 132px; display: flex; flex-direction: column; border: 1px solid var(--line); background: white; border-radius: 12px; }
 .vc-slot[aria-current] { border-color: var(--teal); box-shadow: inset 0 0 0 1px var(--teal); background: #e1f5f1; }
-.vc-slot button { flex: 1; font-size: 1.12em; min-height: 44px; padding: 6px 6px 0; border-radius: 10px; line-height: 1.16; }
+.vc-slot button { flex: 1; font-size: 1.12em; min-height: 44px; padding: 6px; border-radius: 10px; line-height: 1.16; }
 .vc-slot small { display: block; font-size: .82em; margin-top: 2px; }
-.vc-slot input { accent-color: var(--teal); cursor: pointer; width: calc(100% - 24px); margin: 0 12px; height: 40px; }
+.vc-scrubber { accent-color: var(--teal); cursor: pointer; width: 100%; height: 40px; margin-top: -8px; flex-shrink: 0; }
 .vc-controls {
   border-radius: 16px;
   background: rgb(255 255 255 / .9);
@@ -126,9 +126,6 @@
 .vc .vc-controls .vc-speed { border-radius: 28px; color: var(--teal); min-width: 80px; }
 .vc .vc-controls :is(.vc-start,.vc-stop) { margin-left: auto; background: var(--teal); color: white; border: none; font-size: 1.12em; padding-inline: 24px; }
 .vc .vc-controls .vc-stop { background: #ac2d30; }
-.vc-summary { margin-left: auto; display: flex; align-items: center; justify-content: center; gap: 12px; line-height: 1.25; }
-.vc-summary small { display: block; font-size: .9em; color: var(--text-secondary); }
-.vc-summary b { background: #ffedd6; color: #873800; border-radius: 20px; padding: 6px 12px; white-space: nowrap; }
 .vc-slot[data-gap]:not([aria-current]) { background: #fff6ea; border-color: #d49651; }
 .vc-error { color: #922328; background: #ffeded; padding: 6px 12px; border-radius: 8px; }
 .vc-live { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: center; gap: 24px; padding: 12px; }
@@ -140,7 +137,6 @@
 @media (max-width: 900px) {
   .vc h1 { display: none; }
   .vc-controls { flex-wrap: wrap; }
-  .vc-summary { font-size: .95em; }
   .vc-pair .vc-pane { flex-direction: column; }
   .vc-pair .vc-film { height: min(68cqh, 100cqw); }
   .vc-pair .vc-caption { text-align: center; }
@@ -160,7 +156,6 @@
   .vc-pair .vc-film { height: min(55cqh, 100cqw); }
   .vc-pair .vc-caption { flex-basis: auto; }
   .vc-live { grid-template-columns: 1fr; grid-template-rows: 260px auto; }
-  .vc-summary { order: -1; width: 100%; text-align: center; }
   .vc-controls .vc-full { order: 1; }
   .vc .vc-controls .vc-start { order: 2; padding-inline: 12px; }
   .vc-cue { flex-basis: 100%; }

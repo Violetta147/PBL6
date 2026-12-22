@@ -137,7 +137,7 @@ export function Player({ slots, comparing, action }: {
         {loading && label && <div className="vc-loading" role="status">Đang tải video…</div>}
       </div>
       <div className="vc-caption">
-        <span>{side === 'expected' ? 'Mẫu VSL400' : 'Mẫu theo dự đoán'}</span>
+        <span>{side === 'expected' ? 'Mẫu VSL400' : 'Dự đoán của mô hình'}</span>
         <strong>{label ?? '—'}</strong>
         {comparing && side === 'predicted' && <b data-match={result === 'Khớp'}>{result}</b>}
       </div>
@@ -155,11 +155,29 @@ export function Player({ slots, comparing, action }: {
           <span>{s.expected ?? s.predicted}</span>
           {comparing && <small id={'diff-' + i} data-match={status(s) === 'Khớp'}>{status(s)}{s.predicted && s.expected && s.expected !== s.predicted ? ' · ' + s.predicted : ''}</small>}
         </button>
-        <input type="range" min="0" max="1000" aria-label={'Tua đoạn ' + (i + 1)}
-          value={i === index ? Math.round(progress * 1000) : i < index ? 1000 : 0}
-          onChange={e => select(i, single.current, e.target.valueAsNumber / 1000, false)} />
       </div>)}
     </div>
+    <input className="vc-scrubber" type="range" min="0" max={slots.length * 1000}
+      step="1" list="vc-gloss-boundaries" aria-label="Tua cả câu"
+      aria-valuetext={`Đoạn ${index + 1}/${slots.length} · ${slot.expected ?? slot.predicted} · ${Math.round(progress * 100)}%`}
+      value={index * 1000 + Math.round(progress * 1000)}
+      onChange={event => {
+        const value = event.target.valueAsNumber / 1000;
+        const target = Math.min(Math.floor(value), slots.length - 1);
+        select(target, target === index && single.current, value - target, false);
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' &&
+            event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        event.preventDefault();
+        const forward = event.key === 'ArrowRight' || event.key === 'ArrowUp';
+        const value = Math.max(0, Math.min(slots.length, index + progress + (forward ? 0.05 : -0.05)));
+        const target = Math.min(Math.floor(value), slots.length - 1);
+        select(target, target === index && single.current, value - target, false);
+      }} />
+    <datalist id="vc-gloss-boundaries">
+      {slots.slice(1).map((_, i) => <option key={i} value={(i + 1) * 1000} />)}
+    </datalist>
     <div className="vc-controls">
       <button aria-label="Ký hiệu trước" disabled={!index} onClick={() => select(index - 1, true)}><ArrowLeftIcon /></button>
       <button className="vc-play" onClick={() => {

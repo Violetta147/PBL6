@@ -21,7 +21,7 @@ Khi chạy bản standalone, đặt thư viện riêng trên thiết bị và đ
 1. Chọn câu, bấm **Câu tiếp** hoặc nút ngẫu nhiên. Chạm một từ để xem riêng. **Phát cả câu** chạy từ đầu. Nút tốc độ chuyển giữa 1×, 0.5× và 0.25×.
 2. Bấm **Bắt đầu ký**, chờ **Sẵn sàng ký**. Đưa tay về nghỉ để M1 chốt từng ký hiệu. Sau từ cuối, chờ máy chốt rồi bấm **Kết thúc ký**. Nếu kết thúc khi M1 còn ghi, đoạn cuối có thể bị bỏ.
 3. Bên trái phát mẫu của câu đã chọn. Bên phải phát mẫu tương ứng với nhãn thô C1 chấp nhận. Hai bên chạy theo cùng phần trăm thời lượng từng cặp. Phát cả câu lược một khung hình ở mỗi đầu và chuyển mờ trong 80 ms. Phát riêng giữ đủ khung hình.
-4. Chạm từ bất kỳ hoặc dùng hai nút mũi tên để xem từng cặp. Thanh dưới mỗi từ cho phép tua. Nếu một bên trống, xem nhãn **Thiếu** hoặc **Thừa**. **Ký lại** mở lượt mới cho chính câu đó.
+4. Chạm từ bất kỳ hoặc dùng hai nút mũi tên để xem từng cặp. Kéo thanh tua dưới dãy từ để chuyển đến vị trí bất kỳ trong câu. Nếu một bên trống, xem nhãn **Thiếu** hoặc **Thừa**. **Ký lại** mở lượt mới cho chính câu đó.
 
 ## Cách đọc
 
@@ -34,8 +34,6 @@ Ví dụ câu mẫu là **Mẹ · Cần · Uống · Nước**, máy trả **M�
 | 3 | Uống | Uống | Khớp |
 | 4 | Nước | Trà | Khác |
 
-Dòng **Mẫu 4 · Máy 3 · Thiếu 1** cho biết máy nhận ít hơn một gloss. Nếu máy trả 5 gloss, màn hình hiện **Mẫu 4 · Máy 5 · Thừa 1**. Đây là chênh lệch tổng số. Xem từng ô khi một câu vừa thiếu vừa thừa.
-
-Các cặp được căn theo khoảng cách chỉnh sửa trên nhãn gloss. Mỗi lần thay, thêm hoặc bỏ một gloss có chi phí 1. Tỷ số khớp đếm vị trí giống nhau trên tổng vị trí sau căn chỉnh, kể cả từ thừa. Hai bên đều là video mẫu. Người quan sát cần xác nhận người thử ký đúng câu trước khi quy lỗi cho mô hình.
+Các cặp được căn theo khoảng cách chỉnh sửa trên nhãn gloss. Mỗi lần thay, thêm hoặc bỏ một gloss có chi phí 1. Hai bên đều là video mẫu. Người quan sát cần xác nhận người thử ký đúng câu trước khi quy lỗi cho mô hình.
 
 Phiên so sánh dùng M1 và C1 của máy chủ đang chạy, bỏ qua sửa tay và dịch, không đưa vào lịch sử, không ghi video thử dù đã bật ghi Lite. Khi cần chấm realtime và offline trên cùng bản ghi, dùng [quy trình Lite](realtime-lite/PROTOCOL.md). Khi đổi câu Lite cần cập nhật cả [bản dùng cho Kiosk](../../stt-app/app/video-comparison/samples.json) và chạy `node --import tsx --test tests/videoComparison.test.ts` trong `stt-app`.
