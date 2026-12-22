@@ -1,5 +1,7 @@
 # PBL6 Realtime Lite · lite-01
 
+Agent hướng dẫn từng bước cho đến khi hoàn tất, theo dõi tiến độ và kiểm tra kết quả trước khi chuyển bước. Khi được cấp quyền, agent thực hiện các bước có nhãn **[AGENT]**. Với bước cần người, agent nhắc người vận hành bố trí thiết bị, người ký thực hiện câu và người vận hành xác nhận lượt hợp lệ hay không.
+
 ## Mục tiêu
 
 So sánh tỷ lệ lỗi gloss giữa realtime và offline trên **cùng một lượt ký**. Xem chênh lệch có ổn định giữa ba người ký và giữa hai vòng hay không.
@@ -30,8 +32,6 @@ Mỗi vòng có 30 lượt ký. Mỗi lượt có hai kết quả trên cùng b�
 | Bản ghi local, Báo cáo cặp local | Ghi tên bản ghi và file JSON của lần thử. Báo cáo cặp chứa chuỗi gloss và số lỗi của cả realtime và offline. |
 
 ## Chuẩn bị trước khi chạy
-
-**[AGENT]** đánh dấu thao tác có thể giao cho agent khi có quyền truy cập thiết bị hoặc file cần thiết.
 
 1. Trước khi đo, tích hợp **chức năng lưu bản ghi realtime** vào bản dùng để kiểm thử với thuật toán mới nhất. Kiểm tra một lượt ngắn: video phải đủ đầu và cuối. Chức năng lưu bản ghi realtime hiện giữ tối đa **20 giây từ khi bật camera**, kể cả lúc chờ sẵn sàng và chờ chốt. Xác nhận giới hạn trên bản kiểm thử; nếu không thể ký tự nhiên trong giới hạn đó, dừng đo để kiểm tra.
    - **[AGENT]** Đối chiếu số mốc thời gian trong file với số frame của bản ghi.
