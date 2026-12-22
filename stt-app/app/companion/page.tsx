@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import type { Message } from '../../src/contracts';
-import { LiveGlossPicker } from '../../src/components/LiveSigningCard';
+import { LiveGlosses } from '../../src/components/LiveSigningCard';
 import { PhoneRecorder } from '../../src/components/PhoneRecorder';
-import { companionRequest, useCompanion, type Control } from '../../src/lib/companion';
-import { MessageCard, MessageText } from '../../src/components/MessageCard';
+import { useCompanion } from '../../src/lib/companion';
+import { MessageCard, MessageText, TranslationStatus } from '../../src/components/MessageCard';
 import { formatUserFacingState } from '../../src/lib/slrClient';
 
 export default function CompanionPage() {
@@ -16,7 +16,7 @@ export default function CompanionPage() {
   const [limit, setLimit] = useState(120);
   const [history, setHistory] = useState(false);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+
   const phone = useCompanion(data => {
     setMessages(data.messages ?? []);
     if (data.maxRecordSeconds) setLimit(data.maxRecordSeconds);
@@ -41,15 +41,6 @@ export default function CompanionPage() {
   useEffect(() => {
     if (!phone.token) { setMessages([]); setHistory(false); }
   }, [phone.token]);
-
-  async function control(command: Control) {
-    if (busy || !phone.paired) return;
-    setBusy(true);
-    setError('');
-    try { await companionRequest('control', phone.token, command); }
-    catch { setError('Chưa gửi được thao tác. Hãy kiểm tra thiết bị chính.'); }
-    finally { setBusy(false); }
-  }
 
   const latest = messages.at(-1);
   const live = phone.live;
@@ -92,14 +83,14 @@ export default function CompanionPage() {
             <p className="mt-2 whitespace-pre-wrap break-words text-[28px] font-semibold leading-tight">
               {latest ? <MessageText message={latest}/> : 'Chờ tin nhắn đầu tiên'}
             </p>
+            {latest && <TranslationStatus message={latest}/>}
           </section>
           {live && <section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><h2 className="font-semibold">Ký hiệu</h2><p role="status" className="text-sm text-slate-600">
                 {live.connected ? formatUserFacingState(live.running, live.draining, live.state) : 'Đang kết nối lại…'}</p></div>
             </div>
-            {(live.running || live.glosses.length > 0) && <LiveGlossPicker key={live.session} glosses={live.glosses}
-              onPickCandidate={(id, candidate) => void control({ kind: 'pick', session: live.session, id, label: candidate.label_id })}
+            {(live.running || live.glosses.length > 0) && <LiveGlosses key={live.session} glosses={live.glosses}
               emptyText="Chờ ký hiệu mới…"/>}
           </section>}
         </>}

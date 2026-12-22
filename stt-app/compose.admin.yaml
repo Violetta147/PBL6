@@ -36,6 +36,14 @@ services:
       PBL6_SETUP_HASH: ${PBL6_SETUP_HASH:?Set the initial setup code SHA256}
       PBL6_TAILSCALE_IP: ${PBL6_TAILSCALE_IP:?Set the homelab Tailscale IPv4 address}
       PBL6_M2_URL: ${PBL6_M2_URL:?Set PBL6_M2_URL to the Pi M2 address}
+      PBL6_CONVERSATION_SYNC_TOKEN: ${PBL6_CONVERSATION_SYNC_TOKEN:-}
+      PBL6_CONVERSATION_SYNC_DEVICE: ${PBL6_CONVERSATION_SYNC_DEVICE:-pi}
+      PBL6_TB_URL: ${PBL6_TB_URL:-}
+      PBL6_TB_USERNAME: ${PBL6_TB_USERNAME:-}
+      PBL6_TB_PASSWORD: ${PBL6_TB_PASSWORD:-}
+      PBL6_TB_DEVICE_ID: ${PBL6_TB_DEVICE_ID:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:3310:3100"
       - "${PBL6_LAN_IP}:3310:3100"

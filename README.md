@@ -1,63 +1,57 @@
-# PBL6 · Giao tiếp bằng ký hiệu và tiếng Việt
+# Thông tin học phần
 
-Xem [luồng dữ liệu Pi và homelab](#luồng-dữ-liệu-pi-và-homelab) để biết các dịch vụ trao đổi và lưu dữ liệu ở đâu.
+- Tên học phần: `PBL6 - Đồ án chuyên ngành`
+- Lớp học phần: `23Nh14`
+- Tên đề tài: `Hệ thống Kiosk giao tiếp hai chiều Ngôn ngữ ký hiệu Việt Nam (VSL) ứng dụng Edge AI, Raspberry Pi 4 và IoT.`
+- Thành viên:
 
-## Chạy và theo dõi hệ thống
+| Họ tên | GitHub ID |
+|---|---|
+| `Nguyễn Hữu Minh Quân` | `Violetta147` |
+| `Võ Hoàng Minh` | `hiMinhLaMinh` |
+| `Hà Minh Khoa` | `HaMinhKhoa` |
 
-- [Nhận dạng ký hiệu trên Pi và máy xử lý hình ảnh](docs/M2_POSE_BENCHMARK.md)
-- [Hiệu chỉnh chuỗi gloss bằng hồ sơ 07b cố định](slr-m2/deployment/m2/PRECISION_PROFILE.md)
-- [App hội thoại](stt-app/README.md) và [hướng dẫn chạy trên Pi](stt-app/DEPLOY_PI.md)
-- [Web Admin](stt-app/README.md#web-admin) quản lý thành viên, hội thoại và cảnh báo.
-- [ThingsBoard](iot/README.md) nhận số liệu từ Pi và phân phối bản cập nhật mô hình.
+# Hệ thống Kiosk giao tiếp Ngôn ngữ ký hiệu Việt Nam (PBL6)
 
-## Luồng dữ liệu Pi và homelab
+Dự án xây dựng hệ thống Kiosk giao tiếp hai chiều giữa người khiếm thính và người nghe trên **Raspberry Pi 4**: nhận dạng **400 gloss VSL** thời gian thực (`M1 Segmenter + SL-GCN C1 INT8`), ghép câu tiếng Việt bằng **ViT5 ONNX**, phát âm thanh tiếng Việt qua **loa I2S MAX98357A**, đồng bộ trạng thái **LED RGB (`GPIO 17/27/22`)**, căn khung **Smart Camera (`GPIO 12/13`)**, quản trị dữ liệu hội thoại trên **Web Admin BI** và cập nhật mô hình từ xa có chữ ký số **Ed25519** qua **ThingsBoard**.
 
-```mermaid
-flowchart LR
-    subgraph Pi["Raspberry Pi"]
-        M["Máy nhận dạng ký hiệu M2"]
-        E["Dịch vụ gửi số liệu và cập nhật mô hình"]
-        A["App hội thoại"]
-        C["Kho hội thoại trên Pi"]
-        M -->|"Gửi kết quả nhận dạng ký hiệu"| A
-        A -->|"Lưu tin nhắn đã gửi"| C
-    end
-    subgraph Home["Homelab"]
-        W["Web Admin"]
-        H["Kho hội thoại của Web Admin"]
-        D["SQLite · Tài khoản, lịch sử thiết bị, cảnh báo"]
-        T["ThingsBoard"]
-        W -->|"Lưu hội thoại được tạo trong Web Admin"| H
-        W -->|"Ghi lịch sử và cảnh báo"| D
-    end
-    E -->|"Pi chủ động gửi số liệu"| T
-    T -->|"Báo bản cập nhật và trả gói khi Pi yêu cầu"| E
-    E -->|"Pi hỏi thông tin bản mới và yêu cầu tải gói"| T
-    W -->|"Web Admin chủ động hỏi trạng thái"| M
-    M -->|"Pi trả trạng thái M2 và Vision"| W
+## Cài đặt
+
+Yêu cầu **Python 3.11+**, **Node.js 22+** và các gói phụ thuộc cho từng phân hệ:
+
+```powershell
+# 1. Môi trường Python cho AI (slr-m2) và IoT / LED / ThingsBoard (iot)
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r slr-m2/deployment/m2/requirements-vision.txt
+pip install -r iot/requirements.txt
+
+# 2. Môi trường Node.js cho Kiosk & Web Admin (stt-app)
+cd stt-app
+npm ci
 ```
 
-**Hình 1. Luồng dữ liệu giữa Raspberry Pi và homelab.**
+## Chạy chương trình
 
-Hội thoại là một nhóm tin nhắn đã lưu. Khi người dùng bấm **Gửi câu**, câu đã chốt được thêm vào hội thoại trên Pi. Web Admin có kho hội thoại riêng cho các tin nhắn tạo tại đó. Mỗi máy chủ lưu kho của mình trong `conversations.json`. Đường M2 trả trạng thái cho Web Admin chỉ mang số liệu thiết bị.
+Chạy các lệnh sau từ thư mục gốc dự án (tùy theo nút thiết bị đang vận hành):
 
-## Các đường vào Web Admin
+```powershell
+# Nút 1 · Laptop Vision (MediaPipe Pose & Hands cho Pi)
+python -m deployment.m2.vision_backend --host 0.0.0.0 --port 8767
 
-| Đường vào | Cổng | Quyền truy cập |
-|---|---|---|
-| Link team qua Tailscale Funnel | HTTPS `443` → cổng chuyển tiếp `3311` trên homelab | Người xem |
-| Wi-Fi nhà | Cổng `3310` trên địa chỉ mạng nhà của homelab | Theo quyền tài khoản, có thể đăng nhập admin |
-| SSH qua Tailscale | SSH dùng cổng `22`. Đường SSH nối cổng `3310` trên laptop với cổng `3310` nội bộ của homelab. | Quản trị riêng |
+# Nút 2 · Raspberry Pi 4: Dịch vụ nhận dạng ký hiệu & dịch ViT5
+python -m deployment.m2.server --host 127.0.0.1 --port 8765 --mode pi-split
 
-Cả ba đường đến cùng dịch vụ Web Admin ở cổng `3100` trong Docker. Cổng `3310` trên homelab chỉ mở cho máy chủ tự truy cập và cho mạng Wi-Fi nhà.
+# Nút 2 · Raspberry Pi 4: Kiosk UI (mở tại http://127.0.0.1:3100)
+cd stt-app
+npm run dev
 
-## Chạy lại thí nghiệm TF-IDF
+# Nút 2 · Raspberry Pi 4: Telemetry ThingsBoard + OTA Ed25519 + LED trạng thái
+python -m iot.edge --folder device --vision http://127.0.0.1:8767 --kiosk-m2 http://127.0.0.1:8765
+python -m iot.system_status
 
-[Hướng dẫn TF-IDF + 1-NN](experiments/tfidf/README.md) ghi cách sinh lại bộ chuỗi gloss tổng hợp và chạy lại phép đo tìm chuỗi gần nhất.
+# Nút 3 · Homelab: Khởi chạy Web Admin BI + Funnel Gateway (Docker)
+docker compose -f stt-app/compose.admin.yaml up -d --build
+```
 
-## Tra cứu tài liệu cũ
-
-- [Bàn giao M2.2 tháng 11/2026](HANDOFF_TEAMMATE_M2_PI.md) ghi cách cài, chạy và đo thử trên Pi với máy xử lý hình ảnh.
-- [Quyết định kiến trúc tháng 11/2026](docs/PBL6_DECISION_AND_ARCHITECTURE.md) lưu phạm vi và kế hoạch tại thời điểm đó.
-
-[Bản trước khi dọn kho mã](https://github.com/Violetta147/PBL6/tree/58e45193f0ae6092916eb656647ff62a56c2138f) giữ các thí nghiệm, báo cáo, bản thử nhận dạng cũ và ghi chú của nhóm.
+Toàn bộ tài liệu thiết kế, kiến trúc, kiểm thử, triển khai và vận hành theo vòng đời sản phẩm được tổng hợp duy nhất tại [`tai-lieu-thiet-ke-phan-mem/`](tai-lieu-thiet-ke-phan-mem/README.md).

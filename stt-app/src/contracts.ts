@@ -21,6 +21,7 @@ export type Conversation = {
   createdAt: string;
   updatedAt: string;
   messageCount: number;
+  sharingEnabled?: boolean;
 };
 
 export type Message = {
@@ -31,6 +32,11 @@ export type Message = {
   sources: MessageSource[];
   signGlosses?: SignGloss[];
   signSentence?: SignSentence;
+  signTurn?: {
+    key: string;
+    status: 'literal' | 'pending' | 'translated' | 'abstain' | 'unavailable';
+    warnings?: import('./lib/signTranslation').DraftWarning[];
+  };
 };
 
 export type SignSentence = {
@@ -38,7 +44,7 @@ export type SignSentence = {
   generatedText: string;
   model: string;
   requestId: string;
-  confirmedAt: string;
+  confirmedAt?: string;
 };
 
 export type AudioDevice = {

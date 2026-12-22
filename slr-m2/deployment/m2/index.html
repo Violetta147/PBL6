@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PBL6 · SLR M2.1 Live Test Harness</title>
+  <title>PBL6 · SLR Live</title>
   <style>
     :root {
       --bg: #F5F7F9;
@@ -87,6 +87,24 @@
       align-items: center;
       flex-wrap: wrap;
     }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1.6fr;
+      gap: 6px;
+      background: var(--bg);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .metrics strong {
+      display: block;
+      color: var(--primary);
+      font-size: 21px;
+      font-variant-numeric: tabular-nums;
+    }
+    .chip small { display: block; font-weight: 500; font-size: 12px; }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
     button {
       height: 44px;
       padding: 0 16px;
@@ -146,6 +164,18 @@
       color: var(--muted);
       font-family: ui-monospace, SFMono-Regular, monospace;
     }
+    .controls select {
+      height: 40px;
+      margin-left: 6px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: white;
+      padding: 0 8px;
+      color: var(--primary);
+      font: inherit;
+    }
+    .controls [hidden] { display: none; }
+    .controls label { font-size: 13px; }
     input[type="number"] {
       width: 64px;
       height: 44px;
@@ -158,7 +188,7 @@
 </head>
 <body>
   <header>
-    <span>PBL6 · SLR M2.1 LIVE TEST (07b + 0.35s / 1.5s)</span>
+    <span>PBL6 · SLR LIVE</span>
     <span id="ws-badge" class="meta">WS: connecting...</span>
   </header>
 
@@ -168,22 +198,55 @@
         <img id="preview" src="/video_feed" alt="Live camera preview" />
         <div id="state-pill" class="state-pill">IDLE</div>
       </div>
+      <div class="metrics">
+        <div>Camera FPS<strong id="capture-fps">—</strong></div>
+        <div>Pose FPS<strong id="pose-fps">—</strong></div>
+        <div>Khung trước → sau lấy mẫu <span id="frame-id"></span>
+          <strong id="frame-counts">— → —</strong>
+        </div>
+      </div>
+      <div class="controls">
+        <label id="limit-control" hidden>Giới hạn Pose FPS
+          <select id="pose-limit">
+            <option value="">Không giới hạn</option>
+            <option value="20">20 FPS</option>
+            <option value="15">15 FPS</option>
+            <option value="10">10 FPS</option>
+          </select>
+        </label>
+        <label id="jitter-control" hidden>Trễ ngẫu nhiên
+          <select id="pose-jitter">
+            <option value="0">Tắt</option>
+            <option value="60">0–60 ms</option>
+            <option value="160">0–160 ms</option>
+          </select>
+        </label>
+        <label id="loss-control" hidden>Mất dấu mỗi 3 giây
+          <select id="pose-loss">
+            <option value="0">Tắt</option>
+            <option value="80">80 ms</option>
+            <option value="240">240 ms</option>
+            <option value="640">640 ms</option>
+          </select>
+        </label>
+        <span id="loss-count" class="meta" hidden></span>
+      </div>
       <div class="controls">
         <label class="meta">Cam:</label>
         <input id="cam-idx" type="number" value="0" min="0" max="8" />
         <button id="btn-start" class="primary">Bắt đầu phiên</button>
         <button id="btn-stop" disabled>Kết thúc phiên</button>
-        <span id="fps-meta" class="meta">FPS: 0 | Queue: 0</span>
+        <span id="fps-meta" class="meta">Queue: 0</span>
       </div>
     </section>
 
     <section class="panel">
-      <div style="font-size:13px;font-weight:700;color:var(--muted);">GLOSS TRỰC TIẾP (TỰ ĐỘNG CẮT 0.35s)</div>
+      <div style="font-size:13px;font-weight:700;color:var(--muted);">GLOSS TRỰC TIẾP</div>
       <div id="gloss-list" class="gloss-list">
         <span class="meta">Buông 2 tay 0.35s để vào READY, sau đó ký từng từ...</span>
       </div>
 
-      <div style="font-size:13px;font-weight:700;color:var(--muted);">CHUỖI ĐÃ CHỐT (NGHỈ 1.5s → SẴN SÀNG M3)</div>
+      <div style="font-size:13px;font-weight:700;color:var(--muted);">CHUỖI ĐÃ CHỐT</div>
       <div id="utterances" class="utterances">
         <span class="meta">Chưa có chuỗi nào.</span>
       </div>
@@ -197,6 +260,21 @@
     const statePill = document.getElementById('state-pill');
     const wsBadge = document.getElementById('ws-badge');
     const fpsMeta = document.getElementById('fps-meta');
+    const captureFps = document.getElementById('capture-fps');
+    const poseFps = document.getElementById('pose-fps');
+    const poseLimit = document.getElementById('pose-limit');
+    const jitter = document.getElementById('pose-jitter');
+    const loss = document.getElementById('pose-loss');
+    const lossCount = document.getElementById('loss-count');
+    const controls = [poseLimit, jitter, loss];
+    const settings = () => ({
+      pose_fps_limit: Number(poseLimit.value) || null,
+      jitter_ms: Number(jitter.value),
+      loss_ms: Number(loss.value)
+    });
+    let savingLimit = false;
+    const frameId = document.getElementById('frame-id');
+    const frameCounts = document.getElementById('frame-counts');
     const btnStart = document.getElementById('btn-start');
     const btnStop = document.getElementById('btn-stop');
     const camIdx = document.getElementById('cam-idx');
@@ -210,14 +288,39 @@
       return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
+    function counts(segment) {
+      const before = segment?.source_frames ?? segment?.quality?.frames;
+      const after = segment?.quality?.resampled_frames;
+      return (before ?? '—') + ' → ' + (after ?? '—');
+    }
+
     function renderState(s) {
       currentState = s;
       btnStart.disabled = s.running || s.draining;
       btnStop.disabled = !s.running;
+      document.getElementById('limit-control').hidden = !('pose_fps_limit' in s);
+      document.getElementById('jitter-control').hidden = !s.simulation_available;
+      document.getElementById('loss-control').hidden = !s.simulation_available;
+      for (const control of controls) control.disabled = savingLimit || s.draining;
+      if (s.running && !savingLimit) {
+        poseLimit.value = s.pose_fps_limit ?? '';
+        jitter.value = s.jitter_ms ?? 0;
+        loss.value = s.loss_ms ?? 0;
+      }
+      lossCount.hidden = !s.loss_ms;
+      lossCount.textContent = `Mất dấu giả lập: ${s.simulated_loss_frames ?? 0} khung`;
       const st = s.running ? (s.segmenter_state || 'UNKNOWN') : (s.draining ? 'DRAINING' : 'IDLE');
       statePill.textContent = st;
       camWrap.className = 'cam-wrap st-' + (s.running ? (s.segmenter_state || 'UNKNOWN') : 'UNKNOWN');
-      fpsMeta.textContent = `FPS: ${s.capture_fps || 0} | Queue: ${s.queue_depth || 0}`;
+      fpsMeta.textContent = `Queue: ${s.queue_depth || 0}`;
+      captureFps.textContent = s.running ? (s.capture_fps ?? 0).toFixed(1) : '—';
+      poseFps.textContent = s.running ? (s.pose_fps ?? 0).toFixed(1) : '—';
+      const accepted = s.glosses?.at(-1);
+      const rejected = s.incomplete_events?.findLast(e => e.status === 'rejected');
+      const latest = Number(rejected?.segment_id ?? -1) > Number(accepted?.segment_id ?? -1)
+        ? rejected : accepted;
+      frameId.textContent = latest ? '#' + latest.segment_id : '';
+      frameCounts.textContent = counts(latest);
 
       if (!s.glosses || !s.glosses.length) {
         glossList.innerHTML = '<span class="meta">Buông 2 tay 0.35s để vào READY, sau đó ký từng từ...</span>';
@@ -226,7 +329,9 @@
           const pct = Math.round((g.raw.confidence || 0) * 100);
           const low = g.raw.low_confidence;
           const label = low ? `CHƯA RÕ (${esc(g.raw.top1_label)} ${pct}%)` : `#${esc(g.segment_id)} ${esc(g.raw.top1_label)} (${pct}%)`;
-          return `<span class="chip ${low ? 'low' : ''}">${label}</span>`;
+          const frames = g.quality?.resampled_frames != null
+            ? `<small>${esc(counts(g))} khung</small>` : '';
+          return `<span class="chip ${low ? 'low' : ''}">${label}${frames}</span>`;
         }).join('');
       }
 
@@ -261,6 +366,11 @@
           currentState.segmenter_state = msg.segmenter_state;
           currentState.queue_depth = msg.queue_depth;
           currentState.capture_fps = msg.capture_fps;
+          currentState.pose_fps = msg.pose_fps;
+          currentState.pose_fps_limit = msg.pose_fps_limit;
+          currentState.jitter_ms = msg.jitter_ms;
+          currentState.loss_ms = msg.loss_ms;
+          currentState.simulated_loss_frames = msg.simulated_loss_frames;
           renderState(currentState);
         } else if (msg.type === 'gloss_result') {
           currentState.glosses = [...(currentState.glosses || []), msg.gloss];
@@ -271,6 +381,11 @@
           currentState.utterances = [...(currentState.utterances || []), msg.utterance];
           renderState(currentState);
           logLine.textContent = `Chốt chuỗi #${msg.utterance.utterance_id}: ${msg.utterance.raw_glosses.join(' ')}`;
+        } else if (msg.type === 'segment_rejected') {
+          currentState.incomplete_events = [...(currentState.incomplete_events || []), msg.segment];
+          renderState(currentState);
+          if (['no_activity', 'insufficient_activity'].includes(msg.segment.reason)) return;
+          logLine.textContent = 'Chưa nhận rõ ký hiệu. Vui lòng ký lại.';
         } else if (msg.type === 'segment_incomplete') {
           logLine.textContent = `Bỏ đoạn dở #${msg.segment.segment_id} (${msg.segment.reason})`;
         } else if (msg.type === 'session_started' || msg.type === 'session_stopped') {
@@ -281,12 +396,35 @@
       };
     }
 
+    async function changeSettings() {
+      if (!currentState.running) return;
+      savingLimit = true;
+      for (const control of controls) control.disabled = true;
+      try {
+        const res = await fetch('/api/session/pose-limit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session_id: currentState.session_id, ...settings() })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail);
+        Object.assign(currentState, data, { simulated_loss_frames: 0 });
+      } catch (error) {
+        logLine.textContent = 'Không đổi được cài đặt mô phỏng. ' + error.message;
+        await refreshState();
+      } finally {
+        savingLimit = false;
+        renderState(currentState);
+      }
+    }
+    for (const control of controls) control.addEventListener('change', changeSettings);
+
     btnStart.addEventListener('click', async () => {
       logLine.textContent = 'Đang mở camera...';
       const res = await fetch('/api/session/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ camera_index: Number(camIdx.value) || 0 })
+        body: JSON.stringify({ camera_index: Number(camIdx.value) || 0, ...settings() })
       });
       const data = await res.json();
       if (!res.ok) {

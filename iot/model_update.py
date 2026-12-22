@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -49,8 +51,97 @@ def header(version: str, model: bytes) -> bytes:
     )).encode("ascii")
 
 
+def extract_c1_pair_bundle(model_bytes: bytes, dest_dir: Path) -> dict[str, Path]:
+    allowed = {"c1_joint.onnx", "c1_joint_motion.onnx", "label_map.json"}
+    extracted: dict[str, Path] = {}
+    total_size = 0
+    with tarfile.open(fileobj=io.BytesIO(model_bytes), mode="r:gz") as tf:
+        for member in tf.getmembers():
+            name = member.name.lstrip("./")
+            if not member.isfile() or "/" in name or "\\" in name or name not in allowed or name in extracted:
+                raise ValueError(f"Unsupported OTA bundle entry: {member.name}")
+            total_size += member.size
+            if total_size > MAX_BYTES:
+                raise ValueError("Extracted OTA bundle too large")
+            stream = tf.extractfile(member)
+            if stream is None:
+                raise ValueError(f"Cannot read OTA entry: {name}")
+            data = stream.read()
+            out = dest_dir / name
+            out.write_bytes(data)
+            extracted[name] = out
+    if "c1_joint.onnx" not in extracted or "c1_joint_motion.onnx" not in extracted:
+        raise ValueError("Missing c1_joint.onnx or c1_joint_motion.onnx in OTA bundle")
+    if "label_map.json" in extracted:
+        expected = json.loads((BUNDLE / "label_map.json").read_text(encoding="utf-8"))
+        actual = json.loads(extracted["label_map.json"].read_text(encoding="utf-8"))
+        if actual != expected:
+            raise ValueError("OTA bundle label_map.json differs from 07b contract")
+    return extracted
+
+
+def _load_c1_pair(version: str, model_bytes: bytes):
+    import numpy as np
+
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    c1_dir = ROOT / "deployment" / "m2" / "c1_pair"
+    if not c1_dir.exists():
+        c1_dir = Path("/home/pi/PBL6/slr-releases/c1-pair-int8-v1")
+    if str(c1_dir) not in sys.path:
+        sys.path.insert(0, str(c1_dir))
+
+    import c1_runtime
+    from deployment.m2.classifier import LOW_CONFIDENCE_THRESHOLD, deserialize_landmark_arrays
+
+    labels_map = json.loads((BUNDLE / "label_map.json").read_text(encoding="utf-8"))
+    labels = {label_id: gloss for gloss, label_id in labels_map.items()}
+    adapter = c1_runtime.use_adapter(c1_dir)
+
+    with tempfile.TemporaryDirectory(prefix="pbl6-c1-ota-") as td:
+        files = extract_c1_pair_bundle(model_bytes, Path(td))
+        sessions = {
+            "joint": c1_runtime.open_session(files["c1_joint.onnx"], threads=2),
+            "joint_motion": c1_runtime.open_session(files["c1_joint_motion.onnx"], threads=2),
+        }
+
+    class C1PairOtaClassifier:
+        def __init__(self):
+            self.identity = {
+                "model_id": "c1-joint-joint-motion-int8",
+                "sw_version": version,
+                "onnx_sha256": digest(model_bytes),
+            }
+
+        def infer_from_arrays(self, arrays, inference_executor="pi_local"):
+            inputs = c1_runtime.make_inputs(arrays, sessions, adapter, already_repaired=False)
+            _, logits = c1_runtime.forward(sessions, inputs)
+            scores = np.exp(logits - np.max(logits))
+            scores /= scores.sum()
+            top5 = [
+                {"label": labels[int(i)], "label_id": int(i), "score": float(scores[i])}
+                for i in np.argsort(-scores, kind="stable")[:5]
+            ]
+            best = top5[0]
+            return {
+                "top1_label": best["label"],
+                "top1_id": best["label_id"],
+                "confidence": best["score"],
+                "low_confidence": best["score"] < LOW_CONFIDENCE_THRESHOLD,
+                "top5": top5,
+            }
+
+    candidate = C1PairOtaClassifier()
+    sample = deserialize_landmark_arrays((ROOT / "outputs/sample_014159_landmarks.npz").read_bytes())
+    if candidate.infer_from_arrays(sample)["top1_label"] != "Dài":
+        raise ValueError("Reference clip 014159 failed")
+    return candidate
+
+
 def load_model(version: str, model: bytes | None = None):
     # Only the device imports the recognition runtime. The publisher needs no camera or GPU.
+    if model is not None and model[:2] == b"\x1f\x8b":
+        return _load_c1_pair(version, model)
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from deployment.m2.classifier import BoneClassifier, deserialize_landmark_arrays

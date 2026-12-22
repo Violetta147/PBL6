@@ -694,7 +694,7 @@ class LinuxCameraProbeTests(unittest.TestCase):
         first_socket = fake_socket(sent, replies)
         second_socket = fake_socket(replacement_sent, replacement_replies)
         with (
-            mock.patch("deployment.m2.server.BoneClassifier", return_value=_fake_bone_classifier()),
+            mock.patch("deployment.m2.server.BoneClassifier", return_value=_fake_bone_classifier()) as new_bone,
             mock.patch("deployment.m2.remote_clients.connect", side_effect=[first_socket, second_socket]) as connect,
             mock.patch.object(RemotePoseClient, "reset"),
         ):
@@ -702,6 +702,7 @@ class LinuxCameraProbeTests(unittest.TestCase):
                 inference_mode="pi-split", vision_backend_url="http://vision.test",
                 pose_max_in_flight=2, measure_pose=True,
             )
+            self.assertEqual(new_bone.call_args.kwargs["backend"], "onnx")
             with (
                 mock.patch.object(app.state.manager, "_open_capture", return_value=capture),
                 TestClient(app) as client,

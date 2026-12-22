@@ -7,7 +7,6 @@ from dataclasses import dataclass
 import hashlib
 import io
 import json
-import logging
 import math
 import os
 import struct
@@ -23,7 +22,6 @@ import numpy as np
 
 from deployment.m1.common import DEFAULT_BUNDLE, ROOT
 
-LOGGER = logging.getLogger(__name__)
 LOW_CONFIDENCE_THRESHOLD = 0.50
 FRAME_BUNDLE_MAGIC = b"PBL6FRM1"
 POSE_SLOTS = (11, 12, 13, 14, 15, 16, 23, 24)
@@ -520,6 +518,18 @@ class VisionExtractor:
         pose_8, vis_8 = extract_pose_8(pose_res)
         return pose_8, vis_8, pose_res, hand_res, packed, time.perf_counter() - started
 
+    def missing_detection(self):
+        from types import SimpleNamespace
+        pose = SimpleNamespace(pose_landmarks=None, pose_world_landmarks=None)
+        hands = SimpleNamespace(multi_hand_landmarks=None, multi_hand_world_landmarks=None,
+                                multi_handedness=None)
+        return (*extract_pose_8(pose), pose, hands, self._extract_raw.pack_frame(pose, hands))
+
+    def phase_landmarks(self, packed, aspect):
+        """Causal shoulder normalization for TCN only. Leave buffered C1 inputs untouched."""
+        full = self._extract_raw.assemble_frames([packed], self._association, aspect)
+        return self._pilot.normalize(full, full, aspect, self._association["pose_visibility_min"])
+
     def extract_from_stream_entries(
         self,
         entries: list[StreamFrameEntry],
@@ -680,10 +690,7 @@ class BoneClassifier:
         onnx_threads: int | None = None,
         *,
         onnx_bytes: bytes | None = None,
-        precision_windows: bool = False,
     ) -> None:
-        if precision_windows and backend != "torch":
-            raise ValueError("Precision witnesses require the frozen Torch 07b backend")
         if onnx_bytes is not None and backend != "onnx":
             raise ValueError("An OTA model requires the ONNX backend")
         if backend not in ("auto", "onnx", "torch"):
@@ -691,12 +698,6 @@ class BoneClassifier:
         self.bundle = Path(bundle).resolve()
         self.low_confidence_threshold = float(low_confidence_threshold)
         self.identity = verify_bundle_utf8(self.bundle)
-        self.precision_windows = precision_windows
-        if precision_windows:
-            from deployment.m2.turn_precision import CHECKPOINT
-
-            if self.identity["checkpoint_sha256"] != CHECKPOINT:
-                raise ValueError("Precision witnesses require the pinned 07b checkpoint")
         raw_labels = self.identity.pop("labels")
         self.id_to_label: dict[int, str] = {int(v): str(k) for k, v in raw_labels.items()}
 
@@ -776,28 +777,12 @@ class BoneClassifier:
             x[valid, 0, :2] -= x[valid, 0, :2].mean(axis=0, keepdims=True)
         return np.ascontiguousarray(x[None, ...], dtype=np.float32)
 
-    def _prepare_torch_inputs(self, arrays: dict[str, np.ndarray]):
-        frozen = self._frozen
-        source = object.__new__(frozen.BoneSequenceDataset)
-        adapted = source.adapt_clip(arrays)
-        window = frozen.BoneWindowDataset([adapted], training=False)[0]
-        return [window[key].unsqueeze(0) for key in ("x", "real", "time")]
-
-    def _forward_precision_windows(self, clips: list[dict[str, np.ndarray]]) -> np.ndarray:
-        torch = self._torch
-        inputs = [torch.cat(items) for items in zip(*(self._prepare_torch_inputs(clip) for clip in clips))]
-        with self._lock, torch.inference_mode():
-            return self._model(*inputs).log_softmax(dim=-1).numpy()
-
     def infer_from_arrays(
         self,
         arrays: dict[str, np.ndarray],
         inference_executor: str = "local",
     ) -> dict[str, Any]:
-        """Build the frozen bone input and run the warm 07b model."""
-        return self._infer(arrays, inference_executor)
-
-    def _infer(self, arrays: dict[str, np.ndarray], inference_executor: str, torch_inputs=None) -> dict[str, Any]:
+        """Build 150x28x8 bone window and run warm SL-GCN 07b forward."""
         if self.runtime_backend == "onnx":
             x_np = self._prepare_bone_input(arrays)
             started = time.perf_counter()
@@ -820,19 +805,24 @@ class BoneClassifier:
             ]
         else:
             torch = self._torch
-            inputs = self._prepare_torch_inputs(arrays) if torch_inputs is None else torch_inputs
+            frozen = self._frozen
+
+            source = object.__new__(frozen.BoneSequenceDataset)
+            adapted = source.adapt_clip(arrays)
+
+            class _SingleClip:
+                def __len__(self) -> int:
+                    return 1
+
+                def __getitem__(self, _index: int) -> dict[str, Any]:
+                    return {key: value.clone() for key, value in adapted.items()}
+
+            window = frozen.BoneWindowDataset(_SingleClip(), training=False)[0]
+            inputs = [window[key].unsqueeze(0) for key in ("x", "real", "time")]
 
             started = time.perf_counter()
-            hidden = []
             with self._lock, torch.inference_mode():
-                hook = (self._model.classifier.register_forward_pre_hook(
-                    lambda _module, values: hidden.append(values[0][0].clone())
-                ) if self.precision_windows else None)
-                try:
-                    logits = self._model(*inputs)[0]
-                finally:
-                    if hook is not None:
-                        hook.remove()
+                logits = self._model(*inputs)[0]
                 if not torch.isfinite(logits).all():
                     raise ValueError("Non-finite model output")
                 scores, indices = logits.softmax(-1).topk(5)
@@ -850,7 +840,7 @@ class BoneClassifier:
         top1 = top5[0]
         source_frames = int(len(arrays["xy"]))
 
-        result = {
+        return {
             "top1_label": top1["label"],
             "top1_id": top1["label_id"],
             "confidence": top1["score"],
@@ -863,22 +853,6 @@ class BoneClassifier:
             "repeated_positions": max(0, 150 - source_frames),
             "truncated_frames": max(0, source_frames - 150),
         }
-
-        if self.precision_windows:
-            from deployment.m2.precision_windows import make_windows
-
-            result["precision_source"] = {
-                "checkpoint": self.identity["checkpoint_sha256"],
-                "usable_fraction": float(arrays["usable_mask"].mean()),
-            }
-            try:
-                with self._torch.inference_mode():
-                    result["precision_source"]["windows"] = make_windows(
-                        arrays, logits, hidden[0], top5[:3], self._forward_precision_windows
-                    )
-            except (RuntimeError, ValueError, IndexError) as error:
-                LOGGER.warning("07b alternate windows unavailable: %s", error)
-        return result
 
     def infer_from_npz_bytes(
         self,
@@ -899,15 +873,11 @@ class SLRClassifier:
         low_confidence_threshold: float = LOW_CONFIDENCE_THRESHOLD,
         *,
         crop_rescue_enabled: bool = False,
-        precision_windows: bool = False,
     ) -> None:
         self.bundle = Path(bundle).resolve()
         self.low_confidence_threshold = float(low_confidence_threshold)
         self._vision = VisionExtractor(crop_rescue_enabled=crop_rescue_enabled)
-        self._bone = BoneClassifier(
-            bundle=self.bundle, low_confidence_threshold=self.low_confidence_threshold,
-            backend="torch" if precision_windows else "auto", precision_windows=precision_windows,
-        )
+        self._bone = BoneClassifier(bundle=self.bundle, low_confidence_threshold=self.low_confidence_threshold)
         self.identity = self._bone.identity
         self.id_to_label = self._bone.id_to_label
 

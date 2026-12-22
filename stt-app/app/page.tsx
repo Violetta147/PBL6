@@ -2,13 +2,13 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { Conversation, Message, MessageSource, SignGloss, SignSentence } from '../src/contracts';
-import { Header } from '../src/components/Header';
+import { Header, type SystemStatusBadge } from '../src/components/Header';
 import { ConversationArea } from '../src/components/ConversationArea';
 import { Composer } from '../src/components/Composer';
 import { HistoryDrawer } from '../src/components/HistoryDrawer';
 import { SettingsView } from '../src/components/SettingsView';
 import { SlrDock } from '../src/components/SlrDock';
-import { toLiveGlossItem, type LiveGlossItem } from '../src/components/LiveSigningCard';
+import { useSignTurns } from '../src/lib/useSignTurns';
 import {
   loadSlrSettings,
   saveSlrSettings,
@@ -18,18 +18,17 @@ import {
   type SlrSettings,
 } from '../src/lib/slrSettings';
 import {
-  pickSlrCandidate,
   startSlrSession,
   stopSlrSession,
+  retryNotice,
   type SegmenterState,
-  type SlrTopCandidate,
   type SlrWsEvent,
 } from '../src/lib/slrClient';
 import { SentenceSigningCard } from '../src/components/SentenceSigningCard';
-import { speakSentence } from '../src/lib/slrTts';
 
 import { PairDialog } from '../src/components/PairDialog';
 import { useCompanion } from '../src/lib/companion';
+import { subscribeSpeaking, unlockAudio } from '../src/lib/slrTts';
 
 type KeyboardBridge = {
   onScreenKeyboardChange?: (listener: (visible: boolean) => void) => () => void;
@@ -52,6 +51,8 @@ export default function Home() {
   });
 
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const [sharingError, setSharingError] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [keyboardCeiling, setKeyboardCeiling] = useState<number>();
   const [isOskOpen, setIsOskOpen] = useState<boolean>(false);
@@ -70,55 +71,76 @@ export default function Home() {
   const [slrArms, setSlrArms] = useState<(string | null)[]>([null, null]);
   const [captureFps, setCaptureFps] = useState<number>(0);
   const [queueDepth, setQueueDepth] = useState<number>(0);
-  const [liveGlosses, setLiveGlosses] = useState<LiveGlossItem[]>([]);
   const [lastTiming, setLastTiming] = useState<{
     preprocessing_seconds?: number;
     inference_seconds?: number;
   } | null>(null);
-  const [ttsStatus, setTtsStatus] = useState<string>('');
   const [slrError, setSlrError] = useState<string | null>(null);
+  const [signHint, setSignHint] = useState<string | null>(null);
+  const [modelInfo, setModelInfo] = useState<{ signingModel: string | null; otaVersion: string | null } | null>(null);
+  const [systemStatus, setSystemStatus] = useState<SystemStatusBadge | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+  const lastActivityRef = useRef<string>('');
+  const sendKeyRef = useRef<{ fp: string; id: string } | null>(null);
 
   conversationRef.current = conversation;
-  const slrSettingsRef = useRef<SlrSettings>(slrSettings);
-  slrSettingsRef.current = slrSettings;
-  const liveGlossesRef = useRef<LiveGlossItem[]>(liveGlosses);
-  liveGlossesRef.current = liveGlosses;
-
-  const seenSegmentIdsRef = useRef<Set<string>>(new Set());
-  const savedSegmentIdsRef = useRef<Set<string>>(new Set());
-  const activeSessionKeyRef = useRef<string | null>(null);
-  const activeSessionIdRef = useRef<string | null>(null);
-  const [closedUtteranceIds, setClosedUtteranceIds] = useState<string[]>([]);
-  const [autoReadyIds, setAutoReadyIds] = useState<string[]>([]);
-  const [sentenceEditing, setSentenceEditing] = useState(false);
-  const closedRef = useRef<string[]>([]); closedRef.current = closedUtteranceIds;
+  const { ready, session: activeSessionIdRef, live: liveGlosses, start, recognize, close, snapshot,
+    displayed, saving, problem } = useSignTurns({
+    conversation, conversationRef, setConversation, messages, setMessages, phone, autoSpeak: slrSettings.autoSpeak,
+    onFirstMessage(id) {
+      if (autoRequested.current) return;
+      autoRequested.current = true;
+      void phone.connect({ conversationId: id, automatic: true });
+    },
+  });
 
   useEffect(() => {
     setHasMounted(true);
     setSlrSettings(loadSlrSettings());
-    try {
-      const saved = JSON.parse(localStorage.getItem('pbl6.sign.pending.v1') || 'null');
-      if (saved && Array.isArray(saved.items) && Array.isArray(saved.savedIds)) {
-        setLiveGlosses(saved.items);
-        savedSegmentIdsRef.current = new Set(saved.savedIds);
-        activeSessionIdRef.current = saved.sessionId || null;
-        setClosedUtteranceIds(saved.closedIds || []);
-        if (saved.conversationId) void fetch(`/api/conversations/${encodeURIComponent(saved.conversationId)}`)
-          .then(r => r.ok ? r.json() : null).then(data => { if (data) { setConversation(data.conversation); setMessages(data.messages); } }).catch(() => {});
-      }
-    } catch { /* Keep a fresh session when an old browser cache is invalid. */ }
+    let disposed = false;
+    const readModel = () => {
+      void fetch('/api/model-info', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => { if (!disposed && d) setModelInfo(d); })
+        .catch(() => {});
+    };
+    readModel();
+    const timer = setInterval(readModel, 15000);
+    const readSystemStatus = () => {
+      void fetch('/api/system-status', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => {
+          if (disposed || !d || typeof d !== 'object') return;
+          if (d.available === true && typeof d.state === 'string' && typeof d.label === 'string') {
+            setSystemStatus({
+              state: d.state,
+              ledColor: typeof d.ledColor === 'string' ? d.ledColor : 'off',
+              label: d.label,
+              detail: typeof d.detail === 'string' ? d.detail : undefined,
+            });
+          } else {
+            setSystemStatus(null);
+          }
+        })
+        .catch(() => {});
+    };
+    readSystemStatus();
+    const statusTimer = setInterval(readSystemStatus, 1500);
+    const unsubSpeak = subscribeSpeaking((speaking) => {
+      if (!disposed) setIsSpeaking(speaking);
+    });
+    const onGesture = () => unlockAudio();
+    window.addEventListener('pointerdown', onGesture, { once: true, passive: true });
+    window.addEventListener('keydown', onGesture, { once: true, passive: true });
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      clearInterval(statusTimer);
+      unsubSpeak();
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
   }, []);
-
-  useEffect(() => {
-    if (!hasMounted) return;
-    try {
-      localStorage.setItem('pbl6.sign.pending.v1', JSON.stringify({
-        items: liveGlosses, savedIds: [...savedSegmentIdsRef.current],
-        sessionId: activeSessionIdRef.current, closedIds: closedUtteranceIds,
-        conversationId: conversation?.id || null,
-      }));
-    } catch { setSlrError('Không lưu được bản nháp trên trình duyệt. Hãy giữ trang mở cho đến khi gửi xong.'); }
-  }, [hasMounted, liveGlosses, closedUtteranceIds, conversation?.id]);
 
   const slrBaseUrl = useMemo(
     () =>
@@ -204,6 +226,33 @@ export default function Home() {
     }
   }, [computeOskCeiling]);
 
+  async function handleSharing() {
+    const current = conversationRef.current;
+    if (!current || sharingBusy) return;
+    const sharingEnabled = current.sharingEnabled !== true;
+    if (sharingEnabled && !window.confirm(
+      'Chia sẻ toàn bộ hội thoại này và các tin nhắn tiếp theo với quản trị viên trên Web Admin? Bạn có thể tắt chia sẻ bất cứ lúc nào. Để yêu cầu xử lý nội dung đã gửi, hãy liên hệ bộ phận hỗ trợ.'
+    )) return;
+    setSharingError(null);
+    setSharingBusy(true);
+    try {
+      const response = await fetch(`/api/conversations/${encodeURIComponent(current.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sharingEnabled }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error('sharing update failed');
+      const updated: Conversation = await response.json();
+      setConversation(previous => previous?.id === updated.id
+        ? { ...previous, sharingEnabled: updated.sharingEnabled } : previous);
+    } catch {
+      setSharingError('Chưa xác nhận được thay đổi chia sẻ. Hãy mở lại hội thoại để kiểm tra.');
+    } finally {
+      setSharingBusy(false);
+    }
+  }
+
   // Send message handler (First message creates conversation; subsequent appends)
   const handleSendMessage = useCallback(async (
     text: string,
@@ -215,12 +264,18 @@ export default function Home() {
       if (phone.connecting) return false;
       if (phone.token) return phone.send({ text, sources, signGlosses, signSentence });
       const currentConv = conversationRef.current;
+      const fp = `${currentConv?.id ?? 'new'}:${text}`;
+      if (!sendKeyRef.current || sendKeyRef.current.fp !== fp) {
+        sendKeyRef.current = { fp, id: crypto.randomUUID().replace(/-/g, '') };
+      }
+      const clientRequestId = sendKeyRef.current.id;
       if (!currentConv) {
         // First message of conversation
         const response = await fetch('/api/conversations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, sources, signGlosses, signSentence }),
+          body: JSON.stringify({ text, sources, signGlosses, signSentence, clientRequestId }),
+          signal: AbortSignal.timeout(15000),
         });
 
         if (!response.ok) {
@@ -229,6 +284,7 @@ export default function Home() {
 
         const data: { conversation: Conversation; message: Message } =
           await response.json();
+        sendKeyRef.current = null;
         conversationRef.current = data.conversation;
         setConversation(data.conversation);
         setMessages([data.message]);
@@ -244,7 +300,8 @@ export default function Home() {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, sources, signGlosses, signSentence }),
+            body: JSON.stringify({ text, sources, signGlosses, signSentence, clientRequestId }),
+            signal: AbortSignal.timeout(15000),
           }
         );
 
@@ -253,7 +310,8 @@ export default function Home() {
         }
 
         const newMessage: Message = await response.json();
-        setMessages((prev) => [...prev, newMessage]);
+        sendKeyRef.current = null;
+        setMessages((prev) => (prev.some((m) => m.id === newMessage.id) ? prev : [...prev, newMessage]));
         return true;
       }
     } catch {
@@ -261,27 +319,16 @@ export default function Home() {
     }
   }, [phone.token, phone.connecting]);
 
-  const mergeGlosses = useCallback((records: LiveGlossItem[]) => {
-    setLiveGlosses(prev => {
-      const merged = [...prev];
-      for (const item of records) {
-        if (savedSegmentIdsRef.current.has(item.segmentId)) continue;
-        const i = merged.findIndex(g => g.segmentId === item.segmentId);
-        if (i < 0) merged.push(item);
-        else if (merged[i].status !== 'confirmed' || item.status === 'confirmed') merged[i] = item;
-      }
-      return merged;
-    });
-  }, []);
-
   useEffect(() => {
-    if (!hasMounted) return;
+    if (!hasMounted || !ready) return;
     let disposed = false;
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    const markClosed = (utterances: { utterance_id: string; reason: string }[]) => {
-      setClosedUtteranceIds(prev => [...new Set([...prev, ...utterances.map(u => u.utterance_id)])]);
-      setAutoReadyIds(prev => [...new Set([...prev, ...utterances.filter(u => u.reason === 'utterance_rest').map(u => u.utterance_id)])]);
+    let hintTimer: ReturnType<typeof setTimeout> | undefined;
+    const hint = (message: string | null) => {
+      clearTimeout(hintTimer);
+      setSignHint(message);
+      if (message) hintTimer = setTimeout(() => setSignHint(null), 3500);
     };
     const connect = () => {
       if (disposed) return;
@@ -294,47 +341,47 @@ export default function Home() {
         let msg: SlrWsEvent;
         try { msg = JSON.parse(String(event.data)); } catch { return; }
         if (msg.type === 'snapshot') {
+          hint(null);
           const snap = msg.snapshot;
-          if (activeSessionIdRef.current && snap.session_id && snap.session_id !== activeSessionIdRef.current && liveGlossesRef.current.length) {
-            setSlrError('Máy nhận dạng đã mở phiên khác. Bản nháp cũ vẫn được giữ, hãy xử lý trước khi bắt đầu lại.'); return;
-          }
-          activeSessionIdRef.current = snap.session_id || activeSessionIdRef.current;
-          activeSessionKeyRef.current = snap.session_id ? `${snap.session_id}:${snap.epoch}` : null;
+          snapshot(snap);
           setSlrRunning(Boolean(snap.running)); setSlrDraining(Boolean(snap.draining));
           setSlrError(snap.last_error ?? null);
           setRemaining(snap.rest_remaining_seconds ?? null);
           setSegmenterState(snap.segmenter_state ?? 'UNKNOWN'); setSlrArms(snap.arms ?? [null, null]); setCaptureFps(snap.capture_fps ?? 0); setQueueDepth(snap.queue_depth ?? 0);
-          for (const g of snap.glosses ?? []) seenSegmentIdsRef.current.add(g.segment_id);
-          mergeGlosses((snap.glosses ?? []).map(toLiveGlossItem)); markClosed(snap.utterances ?? []);
         } else if (msg.type === 'session_started') {
-          activeSessionIdRef.current = msg.session_id ?? null;
-          seenSegmentIdsRef.current.clear(); savedSegmentIdsRef.current.clear();
-          setClosedUtteranceIds([]); setAutoReadyIds([]); setTtsStatus(''); setSlrError(null);
+          hint(null);
+          start(msg.session_id ?? null);
+          setSlrError(null);
           void requestOskVisible(false); setRemaining(null); setSlrRunning(true); setSlrDraining(false); setSegmenterState('UNKNOWN'); setSlrArms([null, null]);
         } else if (msg.type === 'status') {
+          if (msg.segmenter_state === 'CAPTURING') hint(null);
           setSlrError((prev) => (prev && prev.includes('Vision Backend') ? null : prev));
           setRemaining(msg.rest_remaining_seconds ?? null);
           setSegmenterState(msg.segmenter_state ?? 'UNKNOWN'); setSlrArms(msg.arms ?? [null, null]); setQueueDepth(msg.queue_depth ?? 0); setCaptureFps(msg.capture_fps ?? 0);
+        } else if (msg.type === 'segment_rejected' || msg.type === 'segment_incomplete') {
+          if (msg.session_id && msg.session_id !== activeSessionIdRef.current) return;
+          hint(retryNotice(msg.segment.reason));
         } else if (msg.type === 'gloss_result') {
-          if (seenSegmentIdsRef.current.has(msg.gloss.segment_id)) return;
-          seenSegmentIdsRef.current.add(msg.gloss.segment_id); setLastTiming(msg.gloss.timing ?? null);
-          mergeGlosses([toLiveGlossItem(msg.gloss)]);
-        } else if (msg.type === 'gloss_corrected') {
-          if (msg.session_id === activeSessionIdRef.current) mergeGlosses([toLiveGlossItem(msg.gloss)]);
+          if (msg.session_id && msg.session_id !== activeSessionIdRef.current) return;
+          hint(null);
+          setLastTiming(msg.gloss.timing ?? null);
+          recognize(msg.gloss);
         } else if (msg.type === 'utterance_ready') {
-          mergeGlosses((msg.utterance.segments ?? []).map(toLiveGlossItem)); markClosed([msg.utterance]);
+          if (msg.session_id && msg.session_id !== activeSessionIdRef.current) return;
+          close(msg.utterance);
         } else if (msg.type === 'session_stopped') {
+          if (msg.snapshot.session_id !== activeSessionIdRef.current) return;
           setRemaining(null);
-          setSlrRunning(Boolean(msg.snapshot?.running)); setSlrDraining(Boolean(msg.snapshot?.draining));
-          mergeGlosses((msg.snapshot?.glosses ?? []).map(toLiveGlossItem)); markClosed(msg.snapshot?.utterances ?? []);
+          setSlrRunning(Boolean(msg.snapshot.running)); setSlrDraining(Boolean(msg.snapshot.draining));
+          snapshot(msg.snapshot);
         } else if (msg.type === 'error') setSlrError(msg.message || 'Lỗi từ máy chủ nhận dạng SLR.');
         else if (msg.type === 'error_cleared') setSlrError(null);
       };
     };
     const scheduleReconnect = () => { if (!disposed && reconnectTimer === null) reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 2000); };
     connect();
-    return () => { disposed = true; if (reconnectTimer) clearTimeout(reconnectTimer); ws?.close(); };
-  }, [hasMounted, slrBaseUrl, mergeGlosses, requestOskVisible]);
+    return () => { disposed = true; clearTimeout(hintTimer); if (reconnectTimer) clearTimeout(reconnectTimer); ws?.close(); };
+  }, [hasMounted, ready, slrBaseUrl, activeSessionIdRef, start, snapshot, recognize, close, requestOskVisible]);
 
   const handleSlrSettingsChange = useCallback((next: SlrSettings) => {
     const saved = saveSlrSettings(next);
@@ -348,20 +395,13 @@ export default function Home() {
     try {
       if (slrRunning || slrDraining) {
         const snap = await stopSlrSession(slrBaseUrl);
+        if (snap.session_id === activeSessionIdRef.current) snapshot(snap);
         setSlrRunning(Boolean(snap.running));
         setSlrDraining(Boolean(snap.draining));
       } else {
-        if (liveGlossesRef.current.length) {
-          setSlrError('Hãy gửi hoặc bỏ bản nháp trước khi bắt đầu phiên ký mới.');
-          return;
-        }
         void requestOskVisible(false);
-        seenSegmentIdsRef.current.clear();
-        savedSegmentIdsRef.current.clear();
-        setLiveGlosses([]);
-        setTtsStatus('');
         const snap = await startSlrSession(slrBaseUrl, slrSettings.cameraIndex);
-        activeSessionIdRef.current = snap.session_id;
+        start(snap.session_id);
         setSlrRunning(Boolean(snap.running));
         setSlrDraining(Boolean(snap.draining));
         setSegmenterState(snap.segmenter_state ?? 'UNKNOWN');
@@ -375,60 +415,25 @@ export default function Home() {
     } finally {
       setSlrBusy(false);
     }
-  }, [slrBusy, slrRunning, slrDraining, slrBaseUrl, slrSettings.cameraIndex, requestOskVisible]);
+  }, [slrBusy, slrRunning, slrDraining, slrBaseUrl, slrSettings.cameraIndex, requestOskVisible, activeSessionIdRef, start, snapshot]);
 
-  const handlePickSlrCandidate = useCallback(
-    async (segmentId: string, candidate: SlrTopCandidate) => {
-      const sessionId = activeSessionIdRef.current;
-      if (!sessionId) return;
-      setSlrError(null);
-      try {
-        const gloss = await pickSlrCandidate(
-          slrBaseUrlRef.current, sessionId, segmentId, candidate.label_id,
-          true
-        );
-        if (activeSessionIdRef.current === sessionId) {
-          setLiveGlosses((prev) => prev.map((g) => g.segmentId === segmentId ? toLiveGlossItem(gloss) : g));
-        }
-      } catch (error) {
-        if (activeSessionIdRef.current === sessionId) {
-          setSlrError(error instanceof Error ? error.message : 'Không xác nhận được từ này.');
-        }
+  const handleFinishSentence = async (utteranceId: string) => {
+    const session = activeSessionIdRef.current;
+    setSlrBusy(true);
+    try {
+      const response = await fetch(`${slrBaseUrlRef.current}/api/session/utterance/finish`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: session, utterance_id: utteranceId }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Chưa hoàn tất lượt ký.');
+      if (activeSessionIdRef.current === session) {
+        for (const turn of data.state?.utterances ?? []) if (turn.utterance_id === utteranceId) close(turn);
       }
-    },
-    []
-  );
-
-  const handleDropSlrGloss = useCallback((segmentId: string) => {
-    savedSegmentIdsRef.current.add(segmentId);
-    setLiveGlosses((prev) => prev.filter((g) => g.segmentId !== segmentId));
-  }, []);
-
-  const handleFinishSentence = useCallback(async (utteranceId: string) => {
-    if (closedRef.current.includes(utteranceId)) return;
-    const response = await fetch(`${slrBaseUrlRef.current}/api/session/utterance/finish`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: activeSessionIdRef.current, utterance_id: utteranceId }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Chưa hoàn tất lượt ký. Hãy chờ và thử lại.');
-    mergeGlosses((data.state?.glosses ?? []).map(toLiveGlossItem));
-    setClosedUtteranceIds(prev => [...new Set([...prev, utteranceId])]);
-  }, [mergeGlosses]);
-
-  const handleDiscardSentence = useCallback((ids: string[]) => {
-    for (const id of ids) savedSegmentIdsRef.current.add(id);
-    const removed = new Set(ids);
-    setLiveGlosses(prev => prev.filter(g => !removed.has(g.segmentId)));
-  }, []);
-
-  const handleSendSentence = useCallback(async (text: string, items: SignGloss[], metadata: SignSentence) => {
-    const ok = await handleSendMessage(text, ['sign'], items, metadata);
-    if (!ok) return false;
-    handleDiscardSentence(items.map(g => g.segmentId));
-    if (slrSettingsRef.current.autoSpeak) speakSentence(text, setTtsStatus);
-    return true;
-  }, [handleSendMessage, handleDiscardSentence]);
+    } catch (error) {
+      setSlrError(error instanceof Error ? error.message : 'Chưa hoàn tất lượt ký.');
+    } finally { setSlrBusy(false); }
+  };
 
   // History Drawer openers / actions
   function handleOpenHistory() {
@@ -441,8 +446,8 @@ export default function Home() {
   }
 
   async function handleSelectConversation(id: string) {
-    if (liveGlossesRef.current.length && id !== conversationRef.current?.id) {
-      setSlrError('Hãy gửi hoặc bỏ bản nháp trước khi đổi hội thoại.'); setIsHistoryOpen(false); return;
+    if ((liveGlosses.length || saving) && id !== conversationRef.current?.id) {
+      setSlrError('Hãy chờ kết thúc lượt ký trước khi đổi hội thoại.'); setIsHistoryOpen(false); return;
     }
     if (conversation && conversation.id === id) {
       setIsHistoryOpen(false);
@@ -466,8 +471,8 @@ export default function Home() {
   }
 
   function handleNewConversation() {
-    if (liveGlossesRef.current.length) {
-      setSlrError('Hãy gửi hoặc bỏ bản nháp trước khi tạo hội thoại mới.'); setIsHistoryOpen(false); return;
+    if (liveGlosses.length || saving) {
+      setSlrError('Hãy chờ kết thúc lượt ký trước khi tạo hội thoại mới.'); setIsHistoryOpen(false); return;
     }
     phone.disconnect();
     setShowPair(false);
@@ -502,15 +507,33 @@ export default function Home() {
   phone.relay.current = {
     live: { session: activeSessionIdRef.current, connected: slrWsConnected, running: slrRunning,
       draining: slrDraining, state: segmenterState, glosses: liveGlosses.slice(-40) },
-    handle(command) {
-      if (command.session !== activeSessionIdRef.current || !slrWsConnected || slrBusy || slrDraining) return;
-      if (command.kind === 'pick') {
-        const item = liveGlossesRef.current.find(g => g.segmentId === command.id);
-        const pick = item?.top3.find(c => c.label_id === command.label);
-        if (pick) void handlePickSlrCandidate(command.id, pick);
-      }
-    },
   };
+  const isTranslating = displayed.some(m => m.signTurn?.status === 'pending');
+
+  useEffect(() => {
+    const payload = {
+      recording: false,
+      translating: isTranslating,
+      speaking: isSpeaking,
+      wsConnected: slrWsConnected,
+    };
+    const serialized = JSON.stringify(payload);
+    const sendActivity = () => {
+      void fetch('/api/system-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: serialized,
+      }).catch(() => {});
+    };
+    if (serialized !== lastActivityRef.current) {
+      lastActivityRef.current = serialized;
+      sendActivity();
+    }
+    if (!isTranslating && !isSpeaking) return;
+    const keepalive = setInterval(sendActivity, 4000);
+    return () => clearInterval(keepalive);
+  }, [isTranslating, isSpeaking, slrWsConnected]);
+
   const showSlrDock = slrRunning || slrDraining;
   const showLiveCard = showSlrDock || liveGlosses.length > 0;
 
@@ -555,6 +578,7 @@ export default function Home() {
       <Header
         onOpenHistory={handleOpenHistory}
         onOpenSettings={handleOpenSettings}
+        systemStatus={systemStatus}
         phone={<button type="button" data-testid="phone-link" className="min-h-11 rounded-xl px-2 font-semibold text-teal-800 hover:bg-teal-50"
           disabled={phone.connecting}
           onClick={() => {
@@ -571,10 +595,21 @@ export default function Home() {
         onToggleSigning={() => void handleToggleSigning()}
       />
 
+      {conversation && !isOskOpen && (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 px-3">
+          {sharingError && <p role="alert" className="text-sm text-red-700">{sharingError}</p>}
+          <button type="button" aria-pressed={conversation.sharingEnabled === true} disabled={sharingBusy}
+            onClick={() => void handleSharing()}
+            className="min-h-11 rounded-lg px-2 text-sm font-semibold text-teal-900 hover:bg-teal-50 disabled:opacity-50">
+            Chia sẻ hội thoại · {conversation.sharingEnabled === true ? 'Bật' : 'Tắt'}
+          </button>
+        </div>
+      )}
+
       {phone.invite && showPair && <PairDialog invite={phone.invite} mail={phone.mail} onEmail={phone.email}
         onHide={() => setShowPair(false)} onCancel={phone.disconnect}/>}
       {phone.invite && !showPair && phone.mail && <p role="status" className="bg-teal-50 px-4 py-2 text-center text-teal-950">{phone.mail}</p>}
-      {phone.problem && <p role="alert" className="px-3 py-1 text-center text-red-700">{phone.problem}</p>}
+      {problem && <p role="alert" className="text-center text-red-700">{problem}</p>}
       {slrError && !showSlrDock && (
         <div
           role="alert"
@@ -607,41 +642,22 @@ export default function Home() {
             lastTiming={lastTiming}
             showDiagnostics={slrSettings.showDiagnostics}
             errorMessage={slrError}
+            signHint={signHint}
             busy={slrBusy}
             compact={isOskOpen}
+            modelInfo={modelInfo}
             onStop={() => void handleToggleSigning()}
           />
         )}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {showLiveCard && (
-            <div
-              className={`shrink-0 overflow-y-auto px-3 py-2 sm:px-5 min-[900px]:landscape:px-8 min-[900px]:landscape:pt-0 ${
-                sentenceEditing && isOskOpen ? 'min-h-0 flex-1' : 'max-h-[330px]'
-              }`}
-            >
-              <SentenceSigningCard
-                key={`${activeSessionIdRef.current}:${liveGlosses[0]?.utteranceId ?? 'empty'}`}
-                running={slrRunning}
-                glosses={liveGlosses}
-                autoSpeak={slrSettings.autoSpeak}
-                sessionId={activeSessionIdRef.current}
-                autoReadyIds={autoReadyIds}
-                autoCreate={slrSettings.autoSaveOnRest}
-                pendingRecognition={!closedUtteranceIds.includes(liveGlosses[0]?.utteranceId) && (slrDraining || queueDepth > 0 || segmenterState === 'CAPTURING' || segmenterState === 'END_PENDING')}
-                onFinish={handleFinishSentence}
-                onDiscard={handleDiscardSentence}
-                onSend={handleSendSentence}
-                onEditFocus={setSentenceEditing}
-                keyboardOpen={sentenceEditing && isOskOpen}
-                onHideKeyboard={() => { setSentenceEditing(false); void requestOskVisible(false); }}
-                onPickCandidate={handlePickSlrCandidate}
-                onDropGloss={handleDropSlrGloss}
-              />
+            <div className="max-h-[180px] shrink-0 overflow-y-auto px-3 py-2">
+              <SentenceSigningCard glosses={liveGlosses} onFinish={handleFinishSentence}
+                pendingRecognition={slrBusy || slrDraining || queueDepth > 0 || segmenterState === 'CAPTURING' || segmenterState === 'END_PENDING'} />
             </div>
           )}
-
-          {!(sentenceEditing && isOskOpen) && <ConversationArea signing={showLiveCard} messages={messages} className="-order-1" />}
+          <ConversationArea signing={showLiveCard} messages={displayed} className="-order-1" />
 
           {/* Shared Bottom Composer */}
           {!showLiveCard && <Composer
@@ -674,6 +690,7 @@ export default function Home() {
         onActiveConversationDeleted={handleActiveConversationDeleted}
         slrSettings={slrSettings}
         onSlrSettingsChange={handleSlrSettingsChange}
+        modelInfo={modelInfo}
       />
     </main>
   );

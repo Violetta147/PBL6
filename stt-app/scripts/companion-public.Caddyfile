@@ -1,0 +1,6 @@
+import companion-routes.Caddyfile
+
+http://join.vohoangminh.site:3180 {
+    bind 127.0.0.1
+    import phone join.vohoangminh.site
+}

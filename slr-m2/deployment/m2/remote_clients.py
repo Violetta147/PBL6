@@ -18,7 +18,7 @@ from deployment.m2.classifier import (
     encode_frames_to_bundle_bytes,
 )
 
-from deployment.m2.pose_wire import POSE_FRAME_HEADER, POSE_MEASURE, POSE_RUN_HANDS, POSE_WS_PATH
+from deployment.m2.pose_wire import POSE_FRAME_HEADER, POSE_MEASURE, POSE_RUN_HANDS, POSE_SIMULATE_LOSS, POSE_WS_PATH
 
 DEFAULT_FALLBACK_THRESHOLD_SECONDS = 0.0
 
@@ -42,6 +42,7 @@ class RemotePoseClient:
         http_client: httpx.Client | None = None,
         *,
         transport: str = "http",
+        learned_segmentation: bool = False,
     ) -> None:
         self.base_url = _clean_base_url(base_url)
         self.jpeg_quality = int(jpeg_quality)
@@ -51,6 +52,9 @@ class RemotePoseClient:
         if transport not in ("http", "websocket"):
             raise ValueError(f"Unsupported pose transport: {transport}")
         self.transport = transport
+        if learned_segmentation and transport != "websocket":
+            raise ValueError("front_dtw_v1 requires WebSocket pose")
+        self.learned_segmentation = learned_segmentation
         self._timeout = timeout
         self._socket: ClientConnection | None = None
         self._socket_session: str | None = None
@@ -67,7 +71,10 @@ class RemotePoseClient:
             self._close_socket()
             url = urlsplit(self.base_url)
             scheme = "wss" if url.scheme == "https" else "ws"
-            query = urlencode({"session_id": session_id})
+            params = {"session_id": session_id}
+            if self.learned_segmentation:
+                params["segmenter"] = "front_dtw_v1"
+            query = urlencode(params)
             self._socket = connect(
                 f"{scheme}://{url.netloc}{url.path}{POSE_WS_PATH}?{query}",
                 open_timeout=self._timeout,
@@ -97,15 +104,28 @@ class RemotePoseClient:
         ts: float | None = None,
         seq: int | None = None,
         run_hands: bool = False,
+        simulate_loss: bool = False,
         timing: dict[str, Any] | None = None,
-    ) -> tuple[list[list[float]], list[float]]:
+    ) -> tuple[list[list[float]], list[float]] | tuple[list[list[float]], list[float], list]:
+        if self.learned_segmentation:
+            if ts is None or not seq:
+                raise ValueError("front_dtw_v1 requires a timestamp and sequence number")
+            run_hands = True
         payload, params = self._prepare_frame(bgr, session_id, ts, seq, run_hands, timing)
+        if simulate_loss:
+            params["simulate_loss"] = True
         with self._lock:
             if self.transport == "websocket":
                 data = self._request_websocket(session_id, params, payload, timing)
             else:
                 data = self._request_http(params, payload, timing)
-        return self._pose_result(data, timing)
+        pose = self._pose_result(data, timing)
+        if self.learned_segmentation:
+            ticks = data.get("front_dtw_v1")
+            if not isinstance(ticks, list):
+                raise RuntimeError("Vision Backend did not return front_dtw_v1 phases")
+            return (*pose, ticks)
+        return pose
 
     def _prepare_frame(
         self, bgr: np.ndarray, session_id: str, ts: float | None, seq: int | None,
@@ -187,6 +207,8 @@ class RemotePoseClient:
         self, session_id: str, params: dict[str, Any], jpeg: bytes, timing: dict[str, Any] | None,
     ) -> tuple[ClientConnection, float]:
         flags = (POSE_RUN_HANDS if params.get("run_hands") else 0) | (POSE_MEASURE if timing is not None else 0)
+        if params.get("simulate_loss"):
+            flags |= POSE_SIMULATE_LOSS
         message = POSE_FRAME_HEADER.pack(params.get("seq", 0), params.get("ts", 0.0), flags) + jpeg
         if timing is not None and (self._socket is None or self._socket_session != session_id):
             connect_started = time.perf_counter()

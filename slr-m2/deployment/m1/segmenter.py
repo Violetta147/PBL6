@@ -50,6 +50,7 @@ class Segmenter:
         self.state = 'UNKNOWN'
         self.last = None
         self.rest_since = self.start = self.unknown_since = None
+        self._rest_unobserved = 0.
         self._reset_onset()
         self._onset_tracking_loss = None
         self.segment_id = 0
@@ -105,9 +106,12 @@ class Segmenter:
                         timestamp=timestamp, onset_started_at=onset_started_at)
         return None
 
-    def feed(self, timestamp, arms):
+    def _validate_time(self, timestamp):
         if not math.isfinite(timestamp) or timestamp < 0 or (self.last is not None and timestamp <= self.last):
             raise ValueError('Timestamps must be finite and strictly increasing')
+
+    def feed(self, timestamp, arms):
+        self._validate_time(timestamp)
         events = []
         onset_drop = self._onset_drop_event(timestamp, arms)
         if onset_drop is not None:
@@ -150,7 +154,8 @@ class Segmenter:
         if resting:
             if self.rest_since is None:
                 self.rest_since = timestamp
-            elapsed = timestamp-self.rest_since
+                self._rest_unobserved = 0.
+            elapsed = timestamp-self.rest_since-self._rest_unobserved
             if self.start is not None:
                 self.state = 'END_PENDING'
                 if elapsed + 1e-9 >= max(self.config.rest, self.config.trailing):
@@ -179,3 +184,50 @@ class Segmenter:
 
     def finish(self):
         return [self.close(self.last, 'incomplete', 'end_of_file')] if self.start is not None else []
+
+
+class TrackingSegmenter(Segmenter):
+    """Pause the C1 live clocks during pose loss, retaining the original clip boundaries."""
+
+    def feed(self, timestamp, arms):
+        self._validate_time(timestamp)
+        missing = None in arms
+        if self.last is None or timestamp - self.last > self.config.gap:
+            self.unknown_since = None
+            return super().feed(timestamp, arms)
+        if not missing and self.unknown_since is None:
+            return super().feed(timestamp, arms)
+
+        events = []
+        if self.unknown_since is None:
+            self.unknown_since = self.last
+        lost = timestamp - self.unknown_since
+        # A visible active arm contradicts pending rest even if the other arm is lost.
+        if 'active' in arms:
+            self.rest_since = None
+            if self.start is not None:
+                self.state = 'CAPTURING'
+        if lost + 1e-9 >= self.config.gap:
+            if self.start is not None:
+                events.append(self.close(timestamp, 'incomplete', 'tracking_loss'))
+        if lost > ONSET_RECOVERY_SECONDS + 1e-9:
+            if self.start is None and self.onset_since is not None:
+                events.append(dict(type='onset_dropped', utterance_id=str(self.utterance_id),
+                                   timestamp=timestamp, onset_started_at=self.onset_since))
+            self._reset_onset()
+            self.rest_since = None
+            self.state = 'UNKNOWN' if self.start is None else 'CAPTURING'
+        elif not missing:
+            if self.rest_since is not None:
+                self._rest_unobserved += lost
+            if self.start is None and self.onset_since is not None:
+                same_arm = any(old == new == 'active' for old, new in zip(self._onset_arms, arms))
+                if same_arm and self._onset_unobserved + lost <= ONSET_RECOVERY_SECONDS + 1e-9:
+                    self._onset_unobserved += lost
+                else:
+                    self._reset_onset()
+        if missing:
+            self.last = timestamp
+            return events
+        self.unknown_since = None
+        return events + super().feed(timestamp, arms)

@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { MESSAGE_SOURCES, type Conversation, type Message, type MessageSource, type SignGloss, type SignSentence } from '../contracts';
 import { AppError } from './errors';
+import { MIN_GLOSSES_FOR_TRANSLATION, VIT5_DRAFT_MODEL, type NeuralDraft } from '../lib/signTranslation';
+import { translateGlosses } from '../lib/glossTranslation';
 import { runtimePlatform } from './settings';
+import { acknowledgedSequences, readAckReceipt } from './conversation-sync-log.mjs';
 
 export type StorageData = {
   schemaVersion: 1;
@@ -21,13 +24,13 @@ type PendingChange = {
   time: string;
   messageId?: string;
   title?: string;
+  authorizedDelete?: true;
 };
-type ConversationOutbox = { stream: string; sequence: number; pending: PendingChange[] };
-
-const defaults: StorageData = {
-  schemaVersion: 1,
-  conversations: [],
-  messages: [],
+type ConversationOutbox = {
+  stream: string;
+  sequence: number;
+  pending: PendingChange[];
+  queued: Record<string, { count: number; title: string }>;
 };
 
 export function storageDirectory(): string {
@@ -88,11 +91,16 @@ export async function readStorage(): Promise<StorageData> {
     if (data.schemaVersion !== 1 || !Array.isArray(data.conversations) || !Array.isArray(data.messages)) {
       throw Error();
     }
+    const sync = data.sync;
+    // The old outbox queued all existing conversations once initialized. Keep its operation IDs.
+    if (sync && !sync.queued) sync.queued = Object.fromEntries(data.conversations.map((conversation: Conversation) => [
+      conversation.id, { count: conversation.messageCount, title: conversation.title },
+    ]));
     return {
       schemaVersion: 1,
       conversations: data.conversations,
       messages: data.messages,
-      sync: data.sync,
+      sync,
     };
   } catch {
     throw new AppError('storage_invalid', 'File dữ liệu hội thoại không hợp lệ.', 500);
@@ -125,43 +133,45 @@ function queue(outbox: ConversationOutbox, change: Omit<PendingChange, 'sequence
   outbox.pending.push({ ...change, sequence: ++outbox.sequence });
 }
 
-function enableSync(data: StorageData) {
-  if (data.sync || process.env.PBL6_QUEUE_CONVERSATIONS !== '1' || process.env.PBL6_ADMIN_ONLY === '1') return false;
-  const outbox = data.sync = { stream: randomUUID(), sequence: 0, pending: [] };
-  const titles = new Map(data.conversations.map(conversation => [conversation.id, conversation.title]));
-  const created = new Set<string>();
-  for (const message of data.messages) {
-    const id = message.conversationId;
-    const title = titles.get(id);
-    if (title === undefined) continue;
-    queue(outbox, { kind: created.has(id) ? 'message' : 'create', id, time: message.createdAt, messageId: message.id, title });
-    created.add(id);
+async function queueConversation(data: StorageData, conversation: Conversation) {
+  if (conversation.sharingEnabled !== true || process.env.PBL6_ADMIN_ONLY === '1') return;
+  const outbox = data.sync ??= { stream: randomUUID(), sequence: 0, pending: [], queued: {} };
+  // The app owns the conversation file. The worker owns the acknowledgement file.
+  const receipt = await readAckReceipt(join(storageDirectory(), 'conversation-sync-ack.json'));
+  const device = process.env.PBL6_CONVERSATION_SYNC_DEVICE ?? 'pi';
+  const acknowledged = acknowledgedSequences(receipt?.device === device ? receipt : null, outbox.stream, outbox.sequence);
+  outbox.pending = outbox.pending.filter(entry => !acknowledged.has(entry.sequence));
+
+  const { id, title } = conversation;
+  const previous = outbox.queued[id];
+  const count = previous?.count ?? 0;
+  const messages = data.messages.filter(message => message.conversationId === id).slice(count);
+  // Only final text may enter the consented sync stream. Hold later messages in order.
+  const pending = messages.findIndex(m => m.signTurn?.status === 'pending');
+  if (pending >= 0) messages.length = pending;
+  if (count === 0 && !messages.length) return;
+  messages.forEach((message, index) => {
+    queue(outbox, { kind: count + index === 0 ? 'create' : 'message', id, title,
+      time: message.createdAt, messageId: message.id });
+  });
+  if (previous && previous.title !== title) {
+    queue(outbox, { kind: 'rename', id, title, time: new Date().toISOString() });
   }
-  return true;
+  outbox.queued[id] = { count: count + messages.length, title };
 }
 
-export function initializeConversationQueue() {
+export function setConversationSharing(id: string, enabled: boolean): Promise<Conversation> {
   return serializeWrite(async () => {
     const data = await readStorage();
-    if (enableSync(data)) await writeStorageAtomic(data);
+    const conversation = data.conversations.find(item => item.id === id);
+    if (!conversation) throw new AppError('conversation_not_found', 'Không tìm thấy hội thoại.', 404);
+    if (conversation.sharingEnabled === enabled) return conversation;
+    conversation.sharingEnabled = enabled;
+    // Keep unsent operations dormant so re-consent can retry them with the same IDs.
+    await queueConversation(data, conversation);
+    await writeStorageAtomic(data);
+    return conversation;
   });
-}
-
-async function recordChange(data: StorageData, change: Omit<PendingChange, 'sequence'>) {
-  const outbox = data.sync;
-  if (!outbox || process.env.PBL6_ADMIN_ONLY === '1') return;
-  const ack = await readFile(join(storageDirectory(), 'conversation-sync-ack.json'), 'utf8').catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-    return '{}';
-  });
-  // The app owns the conversation file. The worker owns the acknowledgement file.
-  const receipt = JSON.parse(ack);
-  if (receipt.stream === outbox.stream && Number.isSafeInteger(receipt.sequence) && receipt.sequence <= outbox.sequence) {
-    const first = outbox.pending.findIndex(entry => entry.sequence > receipt.sequence);
-    outbox.pending = first < 0 ? [] : outbox.pending.slice(first);
-  }
-  if (change.kind === 'delete') outbox.pending = outbox.pending.filter(entry => entry.id !== change.id);
-  queue(outbox, change);
 }
 
 export function clearConversationsWith(clearAdmin: () => void): Promise<void> {
@@ -292,7 +302,6 @@ export function createConversationWithFirstMessage(
     const cleanSources: MessageSource[] = sanitizeSources(sources);
 
     const data = await readStorage();
-    enableSync(data);
     const now = new Date().toISOString();
     const conversationId = randomUUID();
     const messageId = randomUUID();
@@ -304,6 +313,7 @@ export function createConversationWithFirstMessage(
       createdAt: now,
       updatedAt: now,
       messageCount: 1,
+      sharingEnabled: false,
     };
 
     const message: Message = {
@@ -318,7 +328,6 @@ export function createConversationWithFirstMessage(
     data.conversations.push(conversation);
     data.messages.push(message);
 
-    await recordChange(data, { kind: 'create', id: conversationId, time: now, title, messageId });
     await writeStorageAtomic(data);
     return { conversation, message };
   });
@@ -343,8 +352,6 @@ export function appendMessage(
     if (!conv) {
       throw new AppError('conversation_not_found', 'Không tìm thấy hội thoại.', 404);
     }
-    enableSync(data);
-
     const now = new Date().toISOString();
     const messageId = randomUUID();
 
@@ -361,7 +368,67 @@ export function appendMessage(
     conv.messageCount += 1;
     data.messages.push(message);
 
-    await recordChange(data, { kind: 'message', id: conversationId, time: now, messageId });
+    await queueConversation(data, conv);
+    await writeStorageAtomic(data);
+    return message;
+  });
+}
+
+// The session and utterance identify one turn across WebSocket replay and HTTP retries.
+export function saveSignTurn(conversationId: string | null, session: string, glosses: SignGloss[]) {
+  return serializeWrite(async () => {
+    const invalid = () => new AppError('invalid_turn', 'Lượt ký không hợp lệ.', 400);
+    if (typeof session !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(session) ||
+        !Array.isArray(glosses) || !glosses.length) throw invalid();
+    const text = glosses.map(g => g?.label).join(' ').trim();
+    const items = signMessageMetadata(glosses, ['sign'], text).signGlosses!;
+    const uid = items[0].utteranceId;
+    if (items.some(g => g.utteranceId !== uid || g.labelId < 0 || g.labelId >= 400)) throw invalid();
+    const key = session + ':' + uid;
+    const data = await readStorage();
+    const previous = data.messages.find(m => m.signTurn?.key === key);
+    const id = previous?.conversationId ?? conversationId;
+    let conversation = data.conversations.find(c => c.id === id);
+    if (id !== null && !conversation) throw new AppError('conversation_not_found', 'Không tìm thấy hội thoại.', 404);
+    if (previous && conversation) return { conversation, message: previous, created: false };
+    const now = new Date().toISOString();
+    if (!conversation) {
+      conversation = { id: randomUUID(), title: extractTitle(text), createdAt: now, updatedAt: now, messageCount: 0, sharingEnabled: false };
+      data.conversations.push(conversation);
+    }
+    const message: Message = {
+      id: randomUUID(), conversationId: conversation.id, createdAt: now, sources: ['sign'],
+      text, signGlosses: items,
+      signTurn: { key, status: items.length < MIN_GLOSSES_FOR_TRANSLATION ? 'literal' : 'pending' },
+    };
+    conversation.messageCount++;
+    conversation.updatedAt = now;
+    data.messages.push(message);
+    await queueConversation(data, conversation);
+    await writeStorageAtomic(data);
+    return { conversation, message, created: true };
+  });
+}
+
+// No model or network wait inside the storage lock. A deleted or completed message stays that way.
+export function finishSignTranslation(conversationId: string, messageId: string, result: NeuralDraft) {
+  return serializeWrite(async () => {
+    const data = await readStorage();
+    const message = data.messages.find(m => m.id === messageId && m.conversationId === conversationId);
+    if (!message?.signTurn || !message.signGlosses) throw new AppError('missing_turn', 'Không tìm thấy lượt ký.', 404);
+    if (message.signTurn.status !== 'pending') return message;
+    const source = message.text;
+    const translated = result.status === 'translated';
+    const fallback = translated ? null : translateGlosses(message.signGlosses.map(g => g.labelId));
+    message.text = translated ? result.text : fallback?.text || source;
+    message.signTurn.status = translated ? 'translated' : result.status === 'abstain' ? 'abstain' : 'unavailable';
+    if (translated) message.signTurn.warnings = result.warnings;
+    message.signSentence = {
+      sourceGlossText: source, generatedText: message.text, requestId: message.id,
+      model: translated ? VIT5_DRAFT_MODEL : 'local-gloss-rules',
+    };
+    const conversation = data.conversations.find(c => c.id === conversationId);
+    if (conversation) await queueConversation(data, conversation);
     await writeStorageAtomic(data);
     return message;
   });
@@ -377,9 +444,8 @@ export function renameConversation(id: string, newTitle: string): Promise<Conver
 
     const normalized = normalizeTitle(newTitle || '');
     if (normalized && normalized !== conv.title) {
-      enableSync(data);
       conv.title = normalized;
-      await recordChange(data, { kind: 'rename', id, time: new Date().toISOString(), title: normalized });
+      await queueConversation(data, conv);
     }
     // Note: updatedAt is deliberately preserved unchanged
 
@@ -398,22 +464,24 @@ export function deleteConversations(
 
     const targetSet = new Set(ids);
     const data = await readStorage();
-    enableSync(data);
-
-    const deletedIds: string[] = [];
-    data.conversations = data.conversations.filter(c => {
-      if (targetSet.has(c.id)) {
-        deletedIds.push(c.id);
-        return false;
-      }
-      return true;
-    });
-
+    const deleted = data.conversations.filter(c => targetSet.has(c.id));
+    const deletedIds = deleted.map(c => c.id);
     const deletedSet = new Set(deletedIds);
+    data.conversations = data.conversations.filter(c => !deletedSet.has(c.id));
     data.messages = data.messages.filter(m => !deletedSet.has(m.conversationId));
 
-    const time = new Date().toISOString();
-    for (const id of deletedIds) await recordChange(data, { kind: 'delete', id, time });
+    const outbox = data.sync;
+    if (outbox) {
+      outbox.pending = outbox.pending.filter(change => !deletedSet.has(change.id));
+      const time = new Date().toISOString();
+      for (const conversation of deleted) {
+        const { id } = conversation;
+        delete outbox.queued[id];
+        if (conversation.sharingEnabled === true && process.env.PBL6_ADMIN_ONLY !== '1') {
+          queue(outbox, { kind: 'delete', id, time, authorizedDelete: true });
+        }
+      }
+    }
     await writeStorageAtomic(data);
     return { deletedIds, deletedCount: deletedIds.length };
   });

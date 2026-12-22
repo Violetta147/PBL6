@@ -6,9 +6,8 @@ export type LiveState = {
   session: string | null; connected: boolean; running: boolean; draining: boolean;
   state: string; glosses: LiveGlossItem[];
 };
-export type Control = { session: string | null; kind: 'pick'; id: string; label: number };
 type Snapshot = { paired: boolean; revision: number; conversation?: Conversation; messages?: Message[];
-  maxRecordSeconds?: number; live?: LiveState; control?: Control };
+  maxRecordSeconds?: number; live?: LiveState };
 export type Invitation = { code: string; url: string; expires: number; email: boolean; publicLink: boolean };
 type Connect = { code: string } | { secret: string } | { conversationId: string | null; automatic?: boolean };
 export class PairError extends Error {}
@@ -32,7 +31,7 @@ export function useCompanion(onChange: (data: Snapshot) => void) {
   const [mail, setMail] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [live, setLive] = useState<LiveState>();
-  const relay = useRef<{ live: LiveState; handle: (cmd: Control) => void } | null>(null);
+  const relay = useRef<{ live: LiveState } | null>(null);
   const revision = useRef(-1);
   const sequence = useRef(0);
   const active = useRef('');
@@ -94,7 +93,6 @@ export function useCompanion(onChange: (data: Snapshot) => void) {
       setProblem('');
       if (data.paired) { setPaired(true); setInvite(undefined); }
       if (data.live) setLive(data.live);
-      if (data.control) relay.current?.handle(data.control);
       if (data.revision > revision.current) {
         revision.current = data.revision;
         receive.current(data);
@@ -102,8 +100,13 @@ export function useCompanion(onChange: (data: Snapshot) => void) {
       return true;
     } catch (e) {
       if (active.current !== key) return false;
-      if (e instanceof PairError) reset();
-      setProblem(e instanceof PairError ? e.message : action === 'send' ? 'Chưa gửi được. Hãy thử lại.' : 'Đang kết nối lại…');
+      if (e instanceof PairError) {
+        const wasPaired = paired;
+        reset();
+        if (wasPaired) setProblem(e.message);
+        return false;
+      }
+      setProblem(action === 'send' ? 'Chưa gửi được. Hãy thử lại.' : 'Đang kết nối lại…');
       return false;
     }
   }

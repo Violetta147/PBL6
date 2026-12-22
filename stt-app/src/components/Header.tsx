@@ -3,10 +3,36 @@
 import React from 'react';
 import { CameraIcon } from './Icons';
 
+export interface SystemStatusBadge {
+  state: string;
+  ledColor: string;
+  label: string;
+  detail?: string;
+}
+
+const LED_DOT_STYLES: Record<string, string> = {
+  red: 'bg-red-500 border-red-200 text-red-900 bg-red-50',
+  purple: 'bg-purple-500 border-purple-200 text-purple-900 bg-purple-50',
+  blue: 'bg-blue-500 border-blue-200 text-blue-900 bg-blue-50',
+  yellow: 'bg-amber-400 border-amber-200 text-amber-900 bg-amber-50',
+  green: 'bg-emerald-500 border-emerald-200 text-emerald-900 bg-emerald-50',
+  off: 'bg-slate-400 border-slate-200 text-slate-700 bg-slate-50',
+};
+
+const LED_DOT_BG: Record<string, string> = {
+  red: 'bg-red-500',
+  purple: 'bg-purple-500',
+  blue: 'bg-blue-500',
+  yellow: 'bg-amber-400',
+  green: 'bg-emerald-500',
+  off: 'bg-slate-400',
+};
+
 interface HeaderProps {
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
   phone: React.ReactNode;
+  systemStatus?: SystemStatusBadge | null;
   isSigning?: boolean;
   isSigningBusy?: boolean;
   onToggleSigning?: () => void;
@@ -16,6 +42,7 @@ export function Header({
   onOpenHistory,
   onOpenSettings,
   phone,
+  systemStatus,
   isSigning = false,
   isSigningBusy = false,
   onToggleSigning,
@@ -36,6 +63,21 @@ export function Header({
       </div>
 
       {phone}
+      {systemStatus && (
+        <span
+          data-testid="system-status-pill"
+          title={systemStatus.detail || systemStatus.label}
+          className={`hidden min-[640px]:inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[13px] font-semibold ${
+            LED_DOT_STYLES[systemStatus.ledColor] || LED_DOT_STYLES.off
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`size-2.5 shrink-0 rounded-full ${LED_DOT_BG[systemStatus.ledColor] || LED_DOT_BG.off}`}
+          />
+          <span className="max-w-[200px] truncate">{systemStatus.label}</span>
+        </span>
+      )}
       <div className="flex shrink-0 items-center justify-end gap-1.5 select-none sm:gap-2">
         {isSigning && onToggleSigning && (
           <button

@@ -17,7 +17,6 @@ import {
 
 test('DEFAULT_SLR_SETTINGS keeps end-user defaults and hides dev diagnostics', () => {
   assert.equal(DEFAULT_SLR_SETTINGS.autoSpeak, true);
-  assert.equal(DEFAULT_SLR_SETTINGS.autoSaveOnRest, true);
   assert.equal(DEFAULT_SLR_SETTINGS.showDiagnostics, false);
   assert.equal(DEFAULT_SLR_SETTINGS.cameraIndex, 0);
   assert.equal(DEFAULT_SLR_SETTINGS.slrBaseUrl, '');
@@ -76,7 +75,6 @@ test('loadSlrSettings and saveSlrSettings degrade safely during SSR without wind
     slrBaseUrl: '  http://192.168.1.10:8765/  ',
     cameraIndex: 99,
     autoSpeak: false,
-    autoSaveOnRest: true,
     showDiagnostics: true,
   });
   assert.equal(sanitized.slrBaseUrl, 'http://192.168.1.10:8765');
@@ -88,7 +86,6 @@ test('loadSlrSettings and saveSlrSettings degrade safely during SSR without wind
     slrBaseUrl: '172.16.59.16:8765',
     cameraIndex: 0,
     autoSpeak: true,
-    autoSaveOnRest: true,
     showDiagnostics: false,
   });
   assert.equal(hostOnlySaved.slrBaseUrl, 'http://172.16.59.16:8765');

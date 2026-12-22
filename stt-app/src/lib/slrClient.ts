@@ -6,6 +6,11 @@ export interface SlrTopCandidate {
   score: number;
 }
 
+export type C1LexicalSummary = {
+  joint: [entropy: number, secondMargin: number, thirdMargin: number];
+  joint_motion: [entropy: number, secondMargin: number, thirdMargin: number];
+};
+
 export interface SlrGlossRecord {
   segment_id: string;
   utterance_id: string;
@@ -14,13 +19,13 @@ export interface SlrGlossRecord {
   movement_end: number;
   end: number;
   selected_candidate?: SlrTopCandidate;
-  context_candidate?: SlrTopCandidate;
   raw: {
     top1_label: string;
     top1_id: number;
     confidence: number;
     low_confidence: boolean;
     top5: SlrTopCandidate[];
+    c1_lexical_v1?: C1LexicalSummary;
   };
   timing?: {
     preprocessing_seconds?: number;
@@ -69,14 +74,30 @@ export type SlrWsEvent =
       capture_fps: number;
     }
   | { type: 'segment_complete'; segment: { segment_id: string }; frame_count: number }
-  | { type: 'segment_incomplete'; segment: { segment_id: string; reason?: string } }
-  | { type: 'gloss_result'; gloss: SlrGlossRecord }
+  | { type: 'segment_incomplete' | 'segment_rejected'; session_id?: string; segment: { segment_id: string; reason?: string } }
+  | { type: 'gloss_result'; session_id?: string; gloss: SlrGlossRecord }
   | { type: 'gloss_corrected'; session_id: string; gloss: SlrGlossRecord }
-  | { type: 'utterance_ready'; utterance: SlrUtteranceRecord }
+  | { type: 'utterance_ready'; session_id?: string; utterance: SlrUtteranceRecord }
   | { type: 'session_started'; source: string; session_id?: string }
   | { type: 'session_stopped'; snapshot: SlrSnapshot }
   | { type: 'error'; message: string }
   | { type: 'error_cleared' };
+
+export function retryNotice(reason?: string): string | null {
+  switch (reason) {
+    case 'tracking_loss':
+    case 'hand_tracking_loss':
+    case 'invalid_timestamps':
+    case 'insufficient_frames':
+      return 'Giữ hai tay trong khung và ký lại.';
+    case 'low_confidence':
+    case 'narrow_margin':
+    case 'stream_conflict':
+      return 'Chưa nhận rõ ký hiệu. Vui lòng ký lại.';
+    default:
+      return null;
+  }
+}
 
 export function formatUserFacingState(
   running: boolean,
@@ -173,21 +194,4 @@ export async function stopSlrSession(baseUrl: string): Promise<SlrSnapshot> {
     throw new Error(data?.detail || `Không dừng được phiên SLR (${res.status})`);
   }
   return data.state;
-}
-
-export async function pickSlrCandidate(
-  baseUrl: string, sessionId: string, segmentId: string, labelId: number, allowClosed = false
-): Promise<SlrGlossRecord> {
-  const res = await fetch(`${baseUrl}/api/session/glosses/${encodeURIComponent(segmentId)}/candidate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, label_id: labelId, allow_closed: allowClosed }),
-  });
-  const data = (await res.json().catch(() => null)) as
-    | { detail?: string; gloss?: SlrGlossRecord }
-    | null;
-  if (!res.ok || !data?.gloss) {
-    throw new Error(typeof data?.detail === 'string' ? data.detail : 'Không xác nhận được từ này.');
-  }
-  return data.gloss;
 }
