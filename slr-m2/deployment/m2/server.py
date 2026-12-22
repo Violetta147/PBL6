@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 import dataclasses
 import json
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import cv2
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -25,10 +25,20 @@ INDEX_HTML = Path(__file__).with_name("index.html")
 DEFAULT_TTS_DIR = ROOT.parent / "slr-app" / "MVP" / "local_data" / "tts"
 
 
-class StartSessionRequest(BaseModel):
+class PoseSettings(BaseModel):
+    pose_fps_limit: Literal[10, 15, 20] | None = None
+    jitter_ms: Literal[0, 60, 160] = 0
+    loss_ms: Literal[0, 80, 240, 640] = 0
+
+
+class StartSessionRequest(PoseSettings):
     camera_index: int = 0
     video_path: str | None = None
     realtime_video: bool = True
+
+
+class PoseLimitRequest(PoseSettings):
+    session_id: str
 
 
 class PickGlossCandidateRequest(BaseModel):
@@ -118,6 +128,7 @@ def _build_runtime(
     runtime_controller: Any,
     crop_rescue_enabled: bool,
     pose_transport: str,
+    learned_segmentation: bool = False,
 ) -> dict[str, Any]:
     if inference_mode not in ("local", "pi-split", "remote-fallback"):
         raise ValueError(f"Unsupported inference_mode: {inference_mode}")
@@ -140,7 +151,8 @@ def _build_runtime(
             raise ValueError(f"vision_backend_url is required when inference_mode={inference_mode!r}")
         closables: list[Any] = []
         if pose_provider is None:
-            remote_pose = RemotePoseClient(vision_backend_url, transport=pose_transport)
+            remote_pose = RemotePoseClient(vision_backend_url, transport=pose_transport,
+                                           learned_segmentation=learned_segmentation)
             closables.append(remote_pose)
             pose_provider = remote_pose.detect_pose_8
             if on_capture_start is None:
@@ -217,8 +229,13 @@ def create_app(
     measure_pose: bool = False,
     pose_transport: str = "websocket",
     pose_max_in_flight: int = 1,
+    recover_tracking: bool = False,
+    learned_segmentation: bool = False,
     event_listener: Callable[[dict[str, Any]], None] | None = None,
 ) -> FastAPI:
+    if learned_segmentation and (pose_transport != "websocket" or pose_max_in_flight != 1
+                                 or inference_mode != "pi-split"):
+        raise ValueError("front_dtw_v1 requires pi-split with one in-flight WebSocket frame")
     if pose_max_in_flight not in (1, 2):
         raise ValueError("pose_max_in_flight must be 1 or 2")
     if pose_max_in_flight == 2 and (
@@ -240,6 +257,7 @@ def create_app(
         runtime_controller=runtime_controller,
         crop_rescue_enabled=crop_rescue_enabled,
         pose_transport=pose_transport,
+        learned_segmentation=learned_segmentation,
     )
     model_identity = rt["model_identity"]
     controller = rt["controller"]
@@ -261,6 +279,8 @@ def create_app(
         on_capture_start=rt["on_capture_start"],
         measure_pose=measure_pose,
         pipelined_pose_client=rt.get("remote_pose") if pose_max_in_flight == 2 else None,
+        recover_tracking=recover_tracking,
+        learned_segmentation=learned_segmentation,
     )
     idle_jpeg = _make_idle_jpeg()
 
@@ -314,7 +334,8 @@ def create_app(
         return {
             "status": "ok",
             "schema_version": snap["schema_version"],
-            "model": dict(bone.identity) if bone is not None else model_identity,
+            "model": {**(bone.identity if bone is not None else model_identity),
+                      **({"segmenter": "front_dtw_v1"} if learned_segmentation else {})},
             "running": snap["running"],
             "draining": snap["draining"],
             "ws_clients": hub.client_count,
@@ -371,10 +392,21 @@ def create_app(
                 payload.camera_index,
                 payload.video_path,
                 payload.realtime_video,
+                payload.pose_fps_limit,
+                payload.jitter_ms,
+                payload.loss_ms,
             )
             return {"ok": True, "session_id": session_id, "state": manager.snapshot()}
         except (RuntimeError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.post("/api/session/pose-limit")
+    async def pose_limit(req: PoseLimitRequest):
+        try:
+            manager.set_pose_limit(req.session_id, req.pose_fps_limit, req.jitter_ms, req.loss_ms)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return {"pose_fps_limit": req.pose_fps_limit, "jitter_ms": req.jitter_ms, "loss_ms": req.loss_ms}
 
     @app.post("/api/session/stop")
     async def session_stop():

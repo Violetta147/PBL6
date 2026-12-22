@@ -1,0 +1,24 @@
+{
+  "version": "v1",
+  "fps": 25,
+  "input": [
+    "batch",
+    "frames",
+    56
+  ],
+  "output": [
+    "REST",
+    "PREPARE",
+    "SIGN",
+    "RETRACT",
+    "SIGN_ONSET"
+  ],
+  "history": 57,
+  "lookahead": 5,
+  "activation": "softmax first four, sigmoid last",
+  "preprocessing": "auto20.stream_features",
+  "checkpoint_sha256": "51a11f430214280acf7e0ccb8c2d25dead29fbcc23377243bbe643470a7b0504",
+  "epoch": 14,
+  "run": "front_dtw_v1",
+  "sha256": "fa3f17687c0603088894f2879cb9db5f8afcfae46d1c37ea3969594a55cc46cd"
+}

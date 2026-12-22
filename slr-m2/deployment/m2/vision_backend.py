@@ -31,7 +31,7 @@ from deployment.m2.classifier import (
 )
 
 from deployment.m2.pose_wire import (
-    MAX_POSE_FRAME_BYTES, POSE_FRAME_HEADER, POSE_MEASURE, POSE_RUN_HANDS, POSE_WS_PATH,
+    MAX_POSE_FRAME_BYTES, POSE_FRAME_HEADER, POSE_MEASURE, POSE_RUN_HANDS, POSE_SIMULATE_LOSS, POSE_WS_PATH,
 )
 MAX_CLIP_BYTES = 64 * 1024 * 1024
 ALLOWED_CLIP_EXTENSIONS = {".avi", ".mp4", ".pbl6"}
@@ -263,8 +263,15 @@ def create_vision_app(
         return await process_pose_frame(body, session_id, ts, seq, bool(run_hands), started, body_read_ms)
 
     @app.websocket(POSE_WS_PATH)
-    async def vision_pose_socket(websocket: WebSocket, session_id: str):
+    async def vision_pose_socket(websocket: WebSocket, session_id: str, segmenter: str = ""):
         await websocket.accept()
+        tcn = None
+        if segmenter:
+            if segmenter != "front_dtw_v1":
+                await websocket.close(code=1008, reason="Unsupported segmenter")
+                return
+            from deployment.m1.live_tcn import LiveTCN
+            tcn = await asyncio.to_thread(LiveTCN)
         pose_sockets[session_id] = websocket
         try:
             while True:
@@ -279,7 +286,8 @@ def create_vision_app(
                     await websocket.close(code=1009)
                     return
                 seq, ts, flags = POSE_FRAME_HEADER.unpack_from(message)
-                if not math.isfinite(ts) or flags & ~(POSE_RUN_HANDS | POSE_MEASURE):
+                allowed = POSE_RUN_HANDS | POSE_MEASURE | (POSE_SIMULATE_LOSS if tcn else 0)
+                if not math.isfinite(ts) or flags & ~allowed:
                     await websocket.close(code=1003)
                     return
                 started = time.perf_counter() if flags & POSE_MEASURE else None
@@ -292,7 +300,8 @@ def create_vision_app(
                     try:
                         result = await process_pose_frame(
                             message[POSE_FRAME_HEADER.size:], session_id,
-                            ts if seq else None, seq or None, bool(flags & POSE_RUN_HANDS), started,
+                            ts if seq else None, seq or None, bool(flags & POSE_RUN_HANDS) or tcn is not None,
+                            started, tcn=tcn, simulate_loss=bool(flags & POSE_SIMULATE_LOSS),
                         )
                     except HTTPException as exc:
                         result = {"seq": seq, "error": exc.detail}
@@ -311,6 +320,8 @@ def create_vision_app(
         run_hands: bool,
         started: float | None,
         body_read_ms: float | None = None,
+        tcn=None,
+        simulate_loss=False,
     ):
         decode_started = time.perf_counter() if started is not None else None
         buf = np.frombuffer(body, dtype=np.uint8)
@@ -347,6 +358,9 @@ def create_vision_app(
                 pose_8, vis_8, pose_res, hand_res, packed, pose_s = await run_pose(
                     stream_frame_fn, bgr, bool(run_hands), **timing_kwargs,
                 )
+                if simulate_loss:
+                    # Hide results before BOTH TCN normalization and buffered C1 extraction.
+                    pose_8, vis_8, pose_res, hand_res, packed = extractor.missing_detection()
             else:
                 pose_8, vis_8, pose_s = await run_pose(pose_runner.process_bgr, bgr, session_id)
                 pose_res = None
@@ -364,6 +378,14 @@ def create_vision_app(
                 ),
             )
             metadata = {"hands_ran": bool(run_hands), "seq": int(seq)}
+            if tcn is not None:
+                if packed is None:
+                    raise HTTPException(503, "front_dtw_v1 requires streaming pose and hands")
+                try:
+                    landmarks = extractor.phase_landmarks(packed, bgr.shape[0] / bgr.shape[1])
+                    metadata["front_dtw_v1"] = tcn.push(ts, landmarks)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
         else:
             pose_8, vis_8, pose_s = await run_pose(pose_runner.process_bgr, bgr, session_id)
             metadata = {}

@@ -9,6 +9,7 @@ import json
 import math
 import platform
 import queue
+import random
 import threading
 import time
 from pathlib import Path
@@ -19,7 +20,8 @@ import cv2
 import numpy as np
 
 from deployment.m1.common import ROOT
-from deployment.m1.segmenter import Config, Segmenter, arm_states
+from deployment.m1.segmenter import Config, Segmenter, TrackingSegmenter, arm_states
+from deployment.m1.phase_segmenter import PhaseArms, PhaseSegmenter
 from deployment.m2.classifier import POSE_SLOTS, extract_pose_8
 from deployment.m2.pose_metrics import PoseMetrics
 
@@ -34,6 +36,44 @@ TIMESTAMP_TOLERANCE = 1e-9
 LIVE_CAPTURE_FPS = 25
 MAX_PENDING_POSE_FRAMES = 1
 _extract_pose_8 = extract_pose_8
+
+
+class PoseRateLimit:
+    """Keep the first real frame per time slot without slowing camera capture."""
+
+    def __init__(self, fps=None, jitter_ms=0, loss_ms=0):
+        if fps not in (None, 10, 15, 20):
+            raise ValueError("Pose FPS must be 10, 15, 20 or unlimited")
+        self.fps = fps
+        self.jitter_ms = jitter_ms
+        self.loss_ms = loss_ms
+        self.random = random.Random(42)
+        self.loss_frames = 0
+        self.origin = None
+        self.last_slot = -1
+
+    def accept(self, timestamp):
+        if self.fps is None:
+            return True
+        if self.origin is None:
+            self.origin = timestamp
+        slot = math.floor((timestamp - self.origin) * self.fps + TIMESTAMP_TOLERANCE)
+        if slot <= self.last_slot:
+            return False
+        self.last_slot = slot
+        return True
+
+    def simulate(self, timestamp):
+        delay = self.random.uniform(0, self.jitter_ms / 1000) if self.jitter_ms else 0.
+        # Start one second into each three-second interval. Use capture time,
+        # so changing camera rate does not change the duration of the outage.
+        lost = bool(self.loss_ms and 1 <= timestamp % 3 < 1 + self.loss_ms / 1000)
+        self.loss_frames += int(lost)
+        return delay, lost
+
+    def settings(self):
+        return dict(pose_fps_limit=self.fps, jitter_ms=self.jitter_ms,
+                    loss_ms=self.loss_ms, simulated_loss_frames=self.loss_frames)
 
 
 def load_frozen_config(path: Path = FROZEN_CONFIG_PATH) -> Config:
@@ -140,6 +180,8 @@ class LiveSessionManager:
         on_capture_start: Callable[[str], None] | None = None,
         measure_pose: bool = False,
         pipelined_pose_client: RemotePoseClient | None = None,
+        recover_tracking: bool = False,
+        learned_segmentation: bool = False,
     ) -> None:
         self._classifier_fn = classifier_fn
         self._classifier_accepts_stream = _accepts_kwargs(
@@ -166,11 +208,13 @@ class LiveSessionManager:
         self._draining = False
         self._stop_event = threading.Event()
 
-        self._segmenter = Segmenter(self.config)
+        self._segmenter_type = (PhaseSegmenter if learned_segmentation else
+                                TrackingSegmenter if recover_tracking else Segmenter)
+        self._segmenter = self._segmenter_type(self.config)
         self._utterance_rest = _UtteranceRestTimer(self.config)
         self._utterance_id = 0
         self._last_manual_utterance_end = -1.0
-        self._utterance_has_segments = False
+        self._utterance_segment_count = 0
         self._ring = FrameRingBuffer(max_seconds=ring_seconds)
         # Unbounded queue for tiny control events; heavy segment jobs are capped by _pending_segments.
         self._work_queue: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -194,6 +238,7 @@ class LiveSessionManager:
         self._last_status_emit = 0.0
         self._capture_fps = 0.0
         self._pose_fps = 0.0
+        self._pose_limit = PoseRateLimit()
         self._pose_frames: deque[tuple[int, float, np.ndarray]] = deque()
         self._last_streamed_seq = 0
         self._pose_cond = threading.Condition()
@@ -258,7 +303,7 @@ class LiveSessionManager:
             return updated
 
     def _rest_remaining(self) -> float | None:
-        if not self._utterance_has_segments or not all(arm == "rest" for arm in self._arms):
+        if not self._utterance_segment_count or not all(arm == "rest" for arm in self._arms):
             return None
         return round(max(0.0, self.config.utterance_rest - self._utterance_rest._rest_seconds), 3)
 
@@ -284,6 +329,8 @@ class LiveSessionManager:
                 "queue_depth": self._pending_segments,
                 "capture_fps": round(self._capture_fps, 1),
                 "pose_fps": round(self._pose_fps, 1),
+                "simulation_available": self._segmenter_type is PhaseSegmenter,
+                **self._pose_limit.settings(),
                 "config": asdict(self.config),
                 "glosses": list(self._glosses),
                 "utterances": list(self._utterances),
@@ -291,8 +338,23 @@ class LiveSessionManager:
                 "last_error": self._last_error,
             }
 
-    def _reset_session_state(self) -> str:
+    def _new_pose_limit(self, fps, jitter_ms, loss_ms):
+        if (jitter_ms or loss_ms) and self._segmenter_type is not PhaseSegmenter:
+            raise ValueError("Mô phỏng cần front_dtw_v1.")
+        return PoseRateLimit(fps, jitter_ms, loss_ms)
+
+    def set_pose_limit(self, session_id, fps, jitter_ms=0, loss_ms=0):
         with self._state_lock:
+            if not self._running or self._draining or session_id != self._session_id:
+                raise ValueError("Phiên camera đã thay đổi.")
+            if self._pose_thread is None:
+                raise ValueError("Giới hạn FPS chỉ áp dụng cho camera trực tiếp.")
+            self._pose_limit = self._new_pose_limit(fps, jitter_ms, loss_ms)
+
+    def _reset_session_state(self, pose_fps_limit=None, jitter_ms=0, loss_ms=0) -> str:
+        limit = self._new_pose_limit(pose_fps_limit, jitter_ms, loss_ms)
+        with self._state_lock:
+            self._pose_limit = limit
             self._epoch += 1
             self._event_seq = 0
             self._session_id = f"live-{uuid.uuid4().hex[:10]}"
@@ -300,11 +362,11 @@ class LiveSessionManager:
             self.pose_metrics = None
             self._draining = False
             self._stop_event.clear()
-            self._segmenter = Segmenter(self.config)
+            self._segmenter = self._segmenter_type(self.config)
             self._utterance_rest = _UtteranceRestTimer(self.config)
             self._utterance_id = 0
             self._last_manual_utterance_end = -1.0
-            self._utterance_has_segments = False
+            self._utterance_segment_count = 0
             self._ring = FrameRingBuffer(max_seconds=self._ring_seconds)
             self._work_queue = queue.Queue()
             self._pending_segments = 0
@@ -345,11 +407,16 @@ class LiveSessionManager:
         camera_index: int = 0,
         video_path: str | None = None,
         realtime_video: bool = True,
+        pose_fps_limit: int | None = None,
+        jitter_ms: int = 0,
+        loss_ms: int = 0,
     ) -> str:
         """Start a live webcam or video-file session with non-blocking worker."""
         if self._running or self._draining:
             raise RuntimeError("A session is already active or draining")
-        session_id = self._reset_session_state()
+        if video_path and (pose_fps_limit is not None or jitter_ms or loss_ms):
+            raise ValueError("Pose FPS limits require a live camera")
+        session_id = self._reset_session_state(pose_fps_limit, jitter_ms, loss_ms)
         epoch = self._epoch
 
         self._worker_thread = threading.Thread(
@@ -431,14 +498,14 @@ class LiveSessionManager:
                 raise ValueError("Lượt này đang được hoàn tất. Hãy chờ kết quả.")
             if self._segmenter.state in ("CAPTURING", "END_PENDING"):
                 raise ValueError("Hãy buông hai tay để hoàn tất ký hiệu đang ghi trước khi kết thúc câu.")
-            if not self._utterance_has_segments:
+            if not self._utterance_segment_count:
                 raise ValueError("Chưa có ký hiệu hoàn tất trong lượt này.")
             self._last_manual_utterance_end = self._utterance_rest._last_timestamp or 0.0
             self._enqueue_work({"kind": "utterance_end", "utterance_id": utterance_id,
                                 "timestamp": self._last_manual_utterance_end,
                                 "reason": "manual"})
             self._utterance_id += 1
-            self._utterance_has_segments = False
+            self._utterance_segment_count = 0
             self._utterance_rest = _UtteranceRestTimer(self.config)
             return utterance_id
 
@@ -471,7 +538,7 @@ class LiveSessionManager:
             and (ev.get("type") != "onset_dropped"
                  or ev["onset_started_at"] > self._last_manual_utterance_end)
         ]
-        if self._utterance_rest.observe(timestamp, arms) and self._utterance_has_segments:
+        if self._utterance_rest.observe(timestamp, arms) and self._utterance_segment_count:
             ended = {
                 "type": "utterance_end",
                 "utterance_id": str(self._utterance_id),
@@ -479,7 +546,7 @@ class LiveSessionManager:
             }
             self._enqueue_work({"kind": "utterance_end", **ended})
             self._utterance_id += 1
-            self._utterance_has_segments = False
+            self._utterance_segment_count = 0
             events.append(ended)
 
         now = time.perf_counter()
@@ -495,6 +562,7 @@ class LiveSessionManager:
                     "queue_depth": self._pending_segments,
                     "capture_fps": round(self._capture_fps, 1),
                     "pose_fps": round(self._pose_fps, 1),
+                    **self._pose_limit.settings(),
                 },
             )
 
@@ -524,7 +592,7 @@ class LiveSessionManager:
                     "enqueued_at": time.perf_counter(),
                 }
             )
-            self._utterance_has_segments |= queued
+            self._utterance_segment_count += int(queued)
         elif status == "incomplete":
             with self._state_lock:
                 self._incomplete_events.append(ev)
@@ -672,12 +740,16 @@ class LiveSessionManager:
                 timing: dict[str, Any] | None = None,
             ) -> tuple[list[list[float]], list[float]]:
                 if accepts_stream:
+                    delay, lost = self._pose_limit.simulate(ts) if ts is not None else (0., False)
+                    if delay and self._stop_event.wait(delay):
+                        raise InterruptedError("Session stopped")
                     return self._pose_provider(
                         bgr,
                         session_id,
                         ts=ts,
                         seq=seq,
                         run_hands=run_hands,
+                        **({"simulate_loss": True} if lost else {}),
                         **({"timing": timing} if accepts_timing and timing is not None else {}),
                     )
                 return self._pose_provider(bgr, session_id)
@@ -732,14 +804,18 @@ class LiveSessionManager:
         try:
             if isinstance(result, Exception):
                 raise result
-            arms = arm_states(*result, self.config)
+            arms = arm_states(result[0], result[1], self.config)
+            if self._segmenter_type is PhaseSegmenter:
+                if len(result) != 3:
+                    raise RuntimeError("Missing front_dtw_v1 phases in Vision Backend response")
+                arms = PhaseArms(arms, result[2])
         except Exception as exc:
             pose_error = exc
             arms = [None, None]
 
         if metrics is not None and timing is not None:
             timing["ok"] = pose_error is None
-            timing["hands_requested"] = run_hands
+            timing["hands_requested"] = run_hands or self._segmenter_type is PhaseSegmenter
             metrics.finish(timing)
 
         emit_cleared = False
@@ -843,15 +919,16 @@ class LiveSessionManager:
                 with self._pose_cond:
                     if self._stop_event.is_set() or epoch != self._epoch:
                         break
-                    while len(self._pose_frames) >= MAX_PENDING_POSE_FRAMES:
-                        dropped_seq, _, _ = self._pose_frames.popleft()
+                    if self._pose_limit.accept(ts):
+                        while len(self._pose_frames) >= MAX_PENDING_POSE_FRAMES:
+                            dropped_seq, _, _ = self._pose_frames.popleft()
+                            if metrics is not None:
+                                metrics.drop(dropped_seq)
+                        sequence += 1
+                        self._pose_frames.append((sequence, ts, bgr))
                         if metrics is not None:
-                            metrics.drop(dropped_seq)
-                    sequence += 1
-                    self._pose_frames.append((sequence, ts, bgr))
-                    if metrics is not None:
-                        metrics.capture(sequence, now)
-                    self._pose_cond.notify_all()
+                            metrics.capture(sequence, now)
+                        self._pose_cond.notify_all()
 
                 remaining = target_interval - (time.perf_counter() - loop_start)
                 if remaining > 0.002:
@@ -880,6 +957,7 @@ class LiveSessionManager:
                 self._pipelined_pose_loop(self._pipelined_pose_client, session_id, epoch, metrics)
                 return
             fps_window: deque[float] = deque(maxlen=30)
+            observed_limit = self._pose_limit
             last_pose_err_emit = -10.0
 
             with self._pose_context(session_id) as estimate_pose:
@@ -914,6 +992,10 @@ class LiveSessionManager:
                     )
                     if arms is None:
                         return
+                    if observed_limit is not self._pose_limit:
+                        fps_window.clear()
+                        observed_limit = self._pose_limit
+                        self._pose_fps = 0.0
                     now = time.perf_counter()
                     fps_window.append(now)
                     if len(fps_window) >= 2 and fps_window[-1] > fps_window[0]:
@@ -1165,6 +1247,17 @@ class LiveSessionManager:
                         timing_info["catchup_hands_frames"] = int(pred["catchup_hands_frames"])
                     if "inference_backend" in pred:
                         timing_info["inference_backend"] = pred["inference_backend"]
+                    if pred.get("rejection_reason"):
+                        rejected = {**seg, "status": "rejected", "reason": pred["rejection_reason"],
+                                    "quality": pred["quality"], "timing": timing_info}
+                        with self._state_lock:
+                            self._incomplete_events.append(rejected)
+                            # Do not leave a countdown for a rejected-only turn, or
+                            # decrement a later turn when the FIFO is behind capture.
+                            if seg["utterance_id"] == str(self._utterance_id):
+                                self._utterance_segment_count -= 1
+                        self._emit("segment_rejected", {"segment": rejected})
+                        continue
                     record = {
                         "segment_id": seg["segment_id"],
                         "utterance_id": seg["utterance_id"],
@@ -1185,6 +1278,8 @@ class LiveSessionManager:
                     }
                     if "landmark_payload_bytes" in pred:
                         record["landmark_payload_bytes"] = pred["landmark_payload_bytes"]
+                    if pred.get("quality"):
+                        record["quality"] = pred["quality"]
                     with self._state_lock:
                         self._glosses.append(record)
                         self._pending_utterance_items.setdefault(seg["utterance_id"], []).append(record)

@@ -21,6 +21,9 @@ async function connect(page: Page) {
   await page.goto('/');
   await expect(page.getByTestId('live-signing-card')).toBeVisible();
   return {
+    reject(reason: string, session_id: string = initial.session_id) {
+      socket.send(JSON.stringify({ type: 'segment_rejected', session_id, segment: { segment_id: '1', reason } }));
+    },
     sign(t: ReturnType<typeof turn>) {
       for (const gloss of t.segments) socket.send(JSON.stringify({ type: 'gloss_result', gloss }));
     },
@@ -32,6 +35,22 @@ async function connect(page: Page) {
     },
   };
 }
+
+test('rejected signs prompt a retry without adding a word', async ({ page }) => {
+  const live = await connect(page);
+  const hint = page.getByTestId('slr-retry');
+  live.reject('low_confidence', 'stale-session');
+  live.reject('no_activity');
+  await expect(hint).toHaveCount(0);
+  live.reject('hand_tracking_loss');
+  await expect(hint).toContainText('Giữ hai tay');
+  live.reject('narrow_margin');
+  await expect(hint).toContainText('Vui lòng ký lại');
+  await expect(page.getByTestId('message-text')).toHaveCount(0);
+  live.sign(turn('1', 1));
+  await expect(hint).toHaveCount(0);
+  await expect(page.getByTestId('live-signing-card')).toContainText('Mẹ');
+});
 
 test('live signing and subsequent messages continue while translations finish out of order', async ({ page }, info) => {
   await page.setViewportSize({ width: 1024, height: 600 });

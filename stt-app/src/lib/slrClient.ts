@@ -68,7 +68,7 @@ export type SlrWsEvent =
       capture_fps: number;
     }
   | { type: 'segment_complete'; segment: { segment_id: string }; frame_count: number }
-  | { type: 'segment_incomplete'; segment: { segment_id: string; reason?: string } }
+  | { type: 'segment_incomplete' | 'segment_rejected'; session_id?: string; segment: { segment_id: string; reason?: string } }
   | { type: 'gloss_result'; session_id?: string; gloss: SlrGlossRecord }
   | { type: 'gloss_corrected'; session_id: string; gloss: SlrGlossRecord }
   | { type: 'utterance_ready'; session_id?: string; utterance: SlrUtteranceRecord }
@@ -76,6 +76,22 @@ export type SlrWsEvent =
   | { type: 'session_stopped'; snapshot: SlrSnapshot }
   | { type: 'error'; message: string }
   | { type: 'error_cleared' };
+
+export function retryNotice(reason?: string): string | null {
+  switch (reason) {
+    case 'tracking_loss':
+    case 'hand_tracking_loss':
+    case 'invalid_timestamps':
+    case 'insufficient_frames':
+      return 'Giữ hai tay trong khung và ký lại.';
+    case 'low_confidence':
+    case 'narrow_margin':
+    case 'stream_conflict':
+      return 'Chưa nhận rõ ký hiệu. Vui lòng ký lại.';
+    default:
+      return null;
+  }
+}
 
 export function formatUserFacingState(
   running: boolean,

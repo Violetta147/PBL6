@@ -19,6 +19,7 @@ interface SlrDockProps {
   } | null;
   showDiagnostics: boolean;
   errorMessage?: string | null;
+  signHint?: string | null;
   busy?: boolean;
   compact?: boolean;
   onStop: () => void;
@@ -37,6 +38,7 @@ export function SlrDock({
   lastTiming,
   showDiagnostics,
   errorMessage,
+  signHint,
   busy = false,
   compact = false,
   onStop,
@@ -90,7 +92,9 @@ export function SlrDock({
         className="flex flex-wrap items-center justify-center gap-x-3 rounded-xl border px-3 py-2 text-center min-[900px]:landscape:shrink-0"
         style={{ backgroundColor: status.background, borderColor: status.border, color: status.color }}>
         <span data-testid="slr-user-status" className="text-[20px] font-bold leading-snug sm:text-[22px]">{status.label}</span>
-        <span className={`text-[14px] leading-snug ${compact ? 'hidden' : ''}`}>{remaining != null && wsConnected ? 'Ký tiếp để nối câu' : status.detail}</span>
+        {signHint && running && wsConnected && !errorMessage
+          ? <span data-testid="slr-retry" className="text-base font-medium leading-snug">{signHint}</span>
+          : <span className={`text-[14px] leading-snug ${compact ? 'hidden' : ''}`}>{remaining != null && wsConnected ? 'Ký tiếp để nối câu' : status.detail}</span>}
       </section>
       </div>
 
