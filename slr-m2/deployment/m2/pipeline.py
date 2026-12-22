@@ -25,6 +25,7 @@ from deployment.m1.segmenter import Config, Segmenter, TrackingSegmenter, arm_st
 from deployment.m1.phase_segmenter import PhaseArms, PhaseSegmenter
 from deployment.m2.classifier import POSE_SLOTS, extract_pose_8
 from deployment.m2.pose_metrics import PoseMetrics
+from deployment.m2.remote_clients import ExtractionUnavailable
 
 if TYPE_CHECKING:
     from deployment.m2.remote_clients import RemotePoseClient
@@ -1320,6 +1321,12 @@ class LiveSessionManager:
                         )
                     else:
                         pred = self._classifier_fn(item["frames"], item["timestamps"])
+                    with self._state_lock:
+                        recovered = (self._last_error or "").startswith("Classifier error:")
+                        if recovered:
+                            self._last_error = None
+                    if recovered:
+                        self._emit("error_cleared", {"source": "classifier"})
                     end_to_display = time.perf_counter() - item["enqueued_at"]
                     timing_info: dict[str, Any] = {
                         "preprocessing_seconds": pred.get("preprocessing_seconds", 0.0),
@@ -1382,6 +1389,15 @@ class LiveSessionManager:
                     for uid in remaining_ids:
                         self._finalize_utterance(uid, item.get("timestamp", 0.0), reason="session_stop")
                     break
+            except ExtractionUnavailable:
+                # A per-attempt failure belongs in the segment history, not
+                # the sticky connection status used by the kiosk and LED.
+                failed = {**item["segment"], "status": "incomplete", "reason": "vision_request_failed"}
+                with self._state_lock:
+                    self._incomplete_events.append(failed)
+                    if failed["utterance_id"] == str(self._utterance_id):
+                        self._utterance_segment_count -= 1
+                self._emit("segment_incomplete", {"segment": failed})
             except Exception as error:
                 with self._state_lock:
                     self._last_error = f"Classifier error: {error}"

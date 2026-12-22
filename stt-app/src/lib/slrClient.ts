@@ -83,8 +83,10 @@ export type SlrWsEvent =
   | { type: 'error'; message: string }
   | { type: 'error_cleared' };
 
-export function retryNotice(reason?: string): string | null {
+export function retryNotice(reason?: string, segmentId?: string): string | null {
   switch (reason) {
+    case 'vision_request_failed':
+      return `Không nhận được dữ liệu cho ký hiệu${segmentId ? ' #' + segmentId : ''} sau khi thử lại. Vui lòng ký lại.`;
     case 'tracking_loss':
     case 'hand_tracking_loss':
     case 'invalid_timestamps':
