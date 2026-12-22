@@ -1,57 +1,75 @@
 # PBL6 Realtime Lite · lite-01
 
+Agent hướng dẫn từng bước cho đến khi hoàn tất, theo dõi tiến độ và kiểm tra kết quả trước khi chuyển bước. Khi được cấp quyền, agent thực hiện các bước có nhãn **[AGENT]**. Với bước cần người, agent nhắc người vận hành bố trí thiết bị, người ký thực hiện câu và người vận hành xác nhận lượt hợp lệ hay không.
+
 ## Mục tiêu
 
 So sánh tỷ lệ lỗi gloss giữa realtime và offline trên **cùng một lượt ký**. Xem chênh lệch có ổn định giữa ba người ký và giữa hai vòng hay không.
 
-Lite dùng 10 mẫu câu ký bình thường lấy từ C1. Cả ba người ký cùng danh sách. Trong Lite, mã mẫu ổn định là `L01`–`L10`. Mã C1 trong [manifest.tsv](manifest.tsv) dùng để truy nguồn. Chuỗi trong manifest Lite là đáp án chấm trực tiếp.
+Lite dùng 10 mẫu câu ký bình thường lấy từ [C1](https://github.com/Violetta147/PBL6/blob/codex/realtime-test-80-gloss/docs/kiem-thu/realtime/manifest.tsv).
 
 | Số mẫu câu | Gloss khác nhau | Vị trí gloss trong danh sách | Người ký | Vòng | Lượt ký |
 |---:|---:|---:|---:|---:|---:|
 | 10 | 29 | 34 | 3 | 2 | 60 |
 
-Mỗi vòng có 30 lượt ký. Mỗi lượt có hai kết quả trên cùng bản ghi. Nếu đủ 60 lượt hợp lệ, mỗi đường có 204 vị trí gloss tham chiếu.
+Mỗi vòng có 30 lượt ký. Mỗi lượt có hai kết quả trên cùng bản ghi. Nếu đủ 60 lượt hợp lệ, realtime và offline mỗi bên có **34 vị trí gloss trong danh sách × 3 người ký × 2 vòng = 204 vị trí gloss tham chiếu**.
+
+## Cấu trúc file
+
+[manifest.tsv](manifest.tsv) · mỗi dòng là một mẫu câu.
+
+| Cột | Ý nghĩa |
+|---|---|
+| Mã mẫu, Mã C1 gốc | Mã mẫu trong Lite và mã tương ứng trong C1. |
+| Chuỗi gloss tham chiếu, Số gloss | Chuỗi cần ký (các gloss cách nhau bằng `\|`) và số gloss trong chuỗi. |
+
+[phieu-chay.tsv](phieu-chay.tsv) · mỗi dòng là một lần thử.
+
+| Cột | Cách điền |
+|---|---|
+| Mã lượt, Người ký, Vòng, Thứ tự, Mã mẫu, Lần thử | Đã điền sẵn cho 60 lượt. Nếu phải ký lại, giữ mã lượt và tăng số lần thử. |
+| Mã cấu hình, Trạng thái, Ghi chú | Ghi cấu hình đã dùng; chọn `Hợp lệ` hoặc `Không hợp lệ` và ghi lý do nếu không hợp lệ. |
+| Bản ghi local, Báo cáo cặp local | Ghi tên bản ghi và file JSON của lần thử. Báo cáo cặp chứa chuỗi gloss và số lỗi của cả realtime và offline. |
 
 ## Chuẩn bị trước khi chạy
 
-1. Ba người tập đúng chuỗi gloss đã ghi. Chạy thử thao tác mở phiên, lưu bản ghi và phát lại trên laptop trước khi tính điểm. Ghi lượt tập riêng.
-2. Ghi mã cấu hình cùng phiên bản code, máy chạy realtime và offline, camera, mô hình và cấu hình tách đoạn. Giữ cùng mô hình và cấu hình tách đoạn giữa hai đường. Giữ cách đặt camera, ánh sáng và cấu hình giữa hai vòng. Nếu bắt buộc đổi, ghi mã cấu hình mới và báo riêng.
-3. Kiểm tra một lượt ngắn có đủ video và mốc thời gian từng frame. Bản thử hiện giữ tối đa 20 giây kể từ khi bật camera, gồm cả lúc đợi sẵn sàng và đợi chốt. Nếu không thể ký tự nhiên trong giới hạn đó, tạm dừng đo để xác minh cách lưu.
-4. Dùng công cụ ghi hình, phát lại và chấm từng cặp trên nhánh Lite để chạy một lượt chẩn đoán trước khi thu số liệu. Phần tổng hợp cả buổi chưa tự động.
+1. Trước khi đo, tích hợp **chức năng lưu bản ghi realtime** vào bản dùng để kiểm thử với thuật toán mới nhất. Kiểm tra một lượt ngắn: video phải đủ đầu và cuối. Chức năng lưu bản ghi realtime hiện giữ tối đa **20 giây từ khi bật camera**, kể cả lúc chờ sẵn sàng và chờ chốt. Xác nhận giới hạn trên bản kiểm thử; nếu không thể ký tự nhiên trong giới hạn đó, dừng đo để kiểm tra.
+   - **[AGENT]** Đối chiếu số mốc thời gian trong file với số frame của bản ghi.
+2. Ba người tập đúng chuỗi gloss trong manifest. Chạy thử thao tác mở phiên, lưu bản ghi và phát lại trên laptop trước khi tính điểm. Ghi lượt tập riêng.
+3. **[AGENT]** Ghi mã cấu hình cùng phiên bản code, máy chạy realtime và offline, camera, mô hình và cấu hình tách đoạn. Đối chiếu để realtime và offline dùng cùng mô hình và cấu hình tách đoạn.
+4. Giữ nguyên cách đặt camera, ánh sáng và cấu hình giữa hai vòng; nếu buộc phải đổi, ghi mã cấu hình mới và báo riêng.
 
-## Lượt chẩn đoán đầu tiên trên Pi và laptop Minh
+## Lượt chẩn đoán đầu tiên trên Pi và laptop của Minh
 
-Lượt này thử riêng gloss **Anh** (ID 0) với bộ tách đoạn đang dùng để demo. Ghi lại máy có vào trạng thái đang ký hay không, có ra gloss nào không và có lưu đủ bản ghi không. Lượt này không nằm trong 60 lượt Lite.
+Thử gloss **Anh** (ID 0) với bộ tách đoạn dùng khi demo. Ghi ba điều: máy có vào trạng thái đang ký không, có ra gloss nào không, có lưu đủ bản ghi không. Không tính lượt này vào 60 lượt Lite.
 
-1. Trên Pi, chạy M2 chế độ `pi-split` với địa chỉ Vision trên laptop Minh theo [hướng dẫn Pi/Vision](../../../slr-m2/deployment/m2/PI4_M22_RUNBOOK.md). Thêm cờ `--measure-pose` và đặt `PBL6_TRIAL_RECORDING_DIR` vào thư mục cục bộ trước khi khởi động M2. Giữ các tùy chọn và ngưỡng đã dùng khi demo.
-2. Đứng đủ vai, hông và hai tay trong khung. Mở phiên mới, đợi sẵn sàng, ký **Anh** một lần, hạ tay rồi dừng. Giữ toàn bộ phiên dưới 20 giây để bản ghi còn đủ đầu và cuối.
-3. Trước khi mở phiên ký khác, lấy hai file cùng tên gốc từ Pi sang cùng một thư mục trên laptop Minh: `live-….mkv` và `live-….timestamps.json`. Giữ nguyên tên file. Đường dẫn bản ghi của phiên vừa dừng nằm trong mục `trial_recording` của `GET /api/state` trên Pi.
-4. Trên laptop Minh, mở thêm M2 offline ở cổng 8766, cạnh Vision đang dùng cho Pi. Chạy hai lệnh dưới đây từ `slr-m2/`, trong hai cửa sổ terminal. Thay `PI_HOST` bằng địa chỉ Pi và `PATH_TO_MKV` bằng đường dẫn video vừa chép. Dùng môi trường Python của M2.
+1. **[AGENT]** Bật Vision trên laptop của Minh. Trên Pi, chạy M2 ở chế độ `pi-split` với địa chỉ Vision theo [hướng dẫn Pi/Vision](../../../slr-m2/deployment/m2/PI4_M22_RUNBOOK.md). Trước khi khởi động M2, đặt `PBL6_TRIAL_RECORDING_DIR` vào thư mục cục bộ và thêm `--measure-pose` vào lệnh M2. Giữ nguyên các tùy chọn và ngưỡng đã dùng khi demo.
+2. Đứng sao cho thấy đủ vai, hông và hai tay trong khung. Mở phiên, chờ sẵn sàng, ký **Anh** một lần, hạ tay rồi kết thúc phiên.
+3. **[AGENT]** Trước khi mở phiên tiếp theo, lấy đường dẫn ở mục `trial_recording` của `GET /api/state` trên Pi. Chép hai file `live-….mkv` và `live-….timestamps.json` cùng tên gốc sang cùng một thư mục trên laptop của Minh. Không đổi tên file.
+4. **[AGENT]** Trên laptop của Minh, để Vision tiếp tục chạy. Dùng môi trường Python M2, mở hai terminal ở `slr-m2/`. Terminal 1 chạy M2 offline ở cổng 8766:
 
-```text
-python -m deployment.m2.server --host 127.0.0.1 --port 8766 --inference-mode local
-python -m deployment.m2.inject_video_test --base-url http://127.0.0.1:8766 --live-url http://PI_HOST:8765 --video "PATH_TO_MKV" --expected "Anh" --out anh-pilot.json
-```
+   ```text
+   python -m deployment.m2.server --host 127.0.0.1 --port 8766 --inference-mode local
+   ```
 
-Giữ video và báo cáo có dữ liệu người ký trên thiết bị dùng để thử. Chia sẻ kết quả chẩn đoán bằng số liệu hoặc mô tả.
+   **[AGENT]** Terminal 2 chấm cặp. Thay `PI_HOST` bằng địa chỉ Pi và `PATH_TO_MKV` bằng đường dẫn video vừa chép:
+
+   ```text
+   python -m deployment.m2.inject_video_test --base-url http://127.0.0.1:8766 --live-url http://PI_HOST:8765 --video "PATH_TO_MKV" --expected "Anh" --out anh-pilot.json
+   ```
+
+Giữ video và báo cáo có dữ liệu người ký trên thiết bị dùng để thử. Chỉ chia sẻ số liệu hoặc mô tả kết quả chẩn đoán.
 
 ## Thực hiện
 
-1. Mở một phiên mới cho mỗi dòng trong [phieu-chay.tsv](phieu-chay.tsv). Chờ máy sẵn sàng. Ký liền một câu theo nhịp tự nhiên rồi hạ tay. Cho máy thời gian chốt và kết thúc phiên theo giới hạn ghi hình đã kiểm tra.
-2. Ghép bản ghi, chuỗi kết quả realtime chưa sửa tay và kết quả offline theo **mã lượt**. Offline dùng đúng video đã lưu trước hàng chờ realtime và mốc thời gian gốc. Hai đường cùng chấm theo chuỗi gloss tham chiếu.
-3. Vòng 2 là **ký lại thật**. Mỗi người lặp cùng danh sách và thứ tự của vòng 1. Bản offline của vòng 2 lấy video realtime của chính vòng 2.
-4. Nếu ký nhầm, thiết bị gián đoạn hoặc bản ghi thiếu, ghi `Không hợp lệ` và lý do. Giữ dòng đó và thêm dòng cùng mã lượt với số lần thử tăng lên. Khi tổng hợp, dùng lần hợp lệ đầu tiên cho mỗi mã lượt. Nếu người ký làm đúng và bản ghi đầy đủ mà máy không nhận được gloss nào, vẫn giữ lượt đó để chấm.
-
-### Điền phiếu
-
-| Cột | Điền gì |
-|---|---|
-| Mã lượt, Người ký, Vòng, Thứ tự, Mã mẫu, Lần thử | Điền sẵn cho kế hoạch chính. |
-| Mã cấu hình, Trạng thái, Ghi chú | Ghi cấu hình, đánh dấu `Hợp lệ` hoặc `Không hợp lệ` sau khi chạy và ghi lý do nếu cần. |
-| Bản ghi local, Báo cáo cặp local | Tên bản ghi và tên báo cáo của đúng mã lượt. Báo cáo cặp giữ hai chuỗi đầu ra và số lỗi của từng đường. Video và báo cáo có dữ liệu người ký lưu cục bộ. |
+1. Mở một phiên mới cho mỗi dòng phiếu. Chờ máy sẵn sàng, ký liền một câu theo nhịp tự nhiên rồi hạ tay. Chờ máy chốt và kết thúc phiên trong giới hạn đã kiểm tra.
+2. **[AGENT]** Ghép bản ghi, chuỗi gloss realtime chưa sửa tay và kết quả offline theo **mã lượt**. Trước phiên tiếp theo, chép hai file và chấm cặp như ở lượt chẩn đoán. Đổi `--video` sang bản ghi vừa chép, `--expected` thành nguyên ô **Chuỗi gloss tham chiếu** và `--out` theo mã lượt, lần thử. Ví dụ cho `QU-V1-L01`, lần 1: `--expected "Mẹ | Cần | Uống | Nước" --out QU-V1-L01-a1.json`. Ghi tên bản ghi và báo cáo cặp vào phiếu.
+3. **Vòng 2:** Mỗi người thực hiện lại toàn bộ danh sách theo đúng thứ tự của vòng 1.
+4. Ký nhầm, thiết bị gián đoạn hoặc bản ghi thiếu: đánh dấu `Không hợp lệ`. Lượt không hợp lệ: ghi lý do và chạy lại cùng mã lượt. Giữ dòng cũ, thêm dòng mới và tăng **Lần thử**. Nếu ký đúng và bản ghi đầy đủ mà máy không ra gloss nào, vẫn ghi `Hợp lệ`.
 
 ## Tính và đọc kết quả
 
-- Mỗi đường lấy tổng số gloss **sai, thiếu, thừa** chia cho tổng số vị trí gloss tham chiếu trên **cùng tập lượt hợp lệ**. Báo tỷ lệ lỗi từng đường và chênh lệch `realtime − offline` theo điểm phần trăm. Các nhãn lặp được tính ở từng vị trí chúng xuất hiện.
-- So ba người trên các mẫu chung và cùng vòng. So vòng 1 với vòng 2 trên cùng người, mẫu và cấu hình. Ghi số lượt hợp lệ và số cặp vòng ghép được.
+- **[AGENT]** Chỉ tính những lượt hợp lệ có cả kết quả realtime và offline. Lấy lần hợp lệ đầu tiên của mỗi mã lượt. Tổng hợp cả buổi chưa tự động: giữ phiếu đã điền và các báo cáo cặp JSON.
+- **[AGENT]** Tính riêng cho realtime và offline: **GER (%) = 100 × tổng (gloss sai + thiếu + thừa) / tổng số vị trí gloss tham chiếu**. Đếm cả các vị trí có nhãn lặp. Báo hai GER và chênh lệch `realtime − offline` theo điểm phần trăm.
+- **[AGENT]** So ba người trên cùng mẫu và cùng vòng. So vòng 1 với vòng 2 trên cùng người, mẫu và cấu hình. Ghi số lượt hợp lệ và số cặp vòng ghép được.
 - Kết quả mô tả ba người ký, hai vòng và các câu đã thử. Phần đánh giá chênh lệch theo độ dài được theo dõi ở [issue #42](https://github.com/Violetta147/PBL6/issues/42).
