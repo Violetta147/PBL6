@@ -12,7 +12,7 @@ Lite dùng 10 mẫu câu ký bình thường lấy từ [C1](https://github.com/
 |---:|---:|---:|---:|---:|---:|
 | 10 | 29 | 34 | 3 | 2 | 60 |
 
-Mỗi vòng có 30 lượt ký. Mỗi lượt có hai kết quả trên cùng bản ghi. Nếu đủ 60 lượt hợp lệ, realtime và offline đều có 204 vị trí gloss tham chiếu.
+Mỗi vòng có 30 lượt ký. Mỗi lượt có hai kết quả trên cùng bản ghi. Nếu đủ 60 lượt hợp lệ, realtime và offline mỗi bên có **34 vị trí gloss trong danh sách × 3 người ký × 2 vòng = 204 vị trí gloss tham chiếu**.
 
 ## Cấu trúc file
 
