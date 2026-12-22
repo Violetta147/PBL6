@@ -2,7 +2,7 @@
 
 - Tên học phần: `PBL6 - Đồ án chuyên ngành`
 - Lớp học phần: `23Nh14`
-- Tên đề tài: `Hệ thống Kiosk giao tiếp hai chiều Ngôn ngữ ký hiệu Việt Nam (VSL) ứng dụng Edge AI, Raspberry Pi 4 và IoT.`
+- Tên đề tài: `Thiết bị để bàn hỗ trợ giao tiếp hai chiều sử dụng ngôn ngữ ký hiệu Việt Nam`
 - Thành viên:
 
 | Họ tên | GitHub ID |
