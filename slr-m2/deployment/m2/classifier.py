@@ -518,6 +518,18 @@ class VisionExtractor:
         pose_8, vis_8 = extract_pose_8(pose_res)
         return pose_8, vis_8, pose_res, hand_res, packed, time.perf_counter() - started
 
+    def missing_detection(self):
+        from types import SimpleNamespace
+        pose = SimpleNamespace(pose_landmarks=None, pose_world_landmarks=None)
+        hands = SimpleNamespace(multi_hand_landmarks=None, multi_hand_world_landmarks=None,
+                                multi_handedness=None)
+        return (*extract_pose_8(pose), pose, hands, self._extract_raw.pack_frame(pose, hands))
+
+    def phase_landmarks(self, packed, aspect):
+        """Causal shoulder normalization for TCN only. Leave buffered C1 inputs untouched."""
+        full = self._extract_raw.assemble_frames([packed], self._association, aspect)
+        return self._pilot.normalize(full, full, aspect, self._association["pose_visibility_min"])
+
     def extract_from_stream_entries(
         self,
         entries: list[StreamFrameEntry],

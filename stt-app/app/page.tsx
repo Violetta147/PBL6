@@ -20,6 +20,7 @@ import {
 import {
   startSlrSession,
   stopSlrSession,
+  retryNotice,
   type SegmenterState,
   type SlrWsEvent,
 } from '../src/lib/slrClient';
@@ -75,6 +76,7 @@ export default function Home() {
     inference_seconds?: number;
   } | null>(null);
   const [slrError, setSlrError] = useState<string | null>(null);
+  const [signHint, setSignHint] = useState<string | null>(null);
   const [modelInfo, setModelInfo] = useState<{ signingModel: string | null; otaVersion: string | null } | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatusBadge | null>(null);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
@@ -322,6 +324,12 @@ export default function Home() {
     let disposed = false;
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let hintTimer: ReturnType<typeof setTimeout> | undefined;
+    const hint = (message: string | null) => {
+      clearTimeout(hintTimer);
+      setSignHint(message);
+      if (message) hintTimer = setTimeout(() => setSignHint(null), 3500);
+    };
     const connect = () => {
       if (disposed) return;
       try { ws = new WebSocket(`${toWsUrl(slrBaseUrl)}/ws/live`); }
@@ -333,6 +341,7 @@ export default function Home() {
         let msg: SlrWsEvent;
         try { msg = JSON.parse(String(event.data)); } catch { return; }
         if (msg.type === 'snapshot') {
+          hint(null);
           const snap = msg.snapshot;
           snapshot(snap);
           setSlrRunning(Boolean(snap.running)); setSlrDraining(Boolean(snap.draining));
@@ -340,15 +349,21 @@ export default function Home() {
           setRemaining(snap.rest_remaining_seconds ?? null);
           setSegmenterState(snap.segmenter_state ?? 'UNKNOWN'); setSlrArms(snap.arms ?? [null, null]); setCaptureFps(snap.capture_fps ?? 0); setQueueDepth(snap.queue_depth ?? 0);
         } else if (msg.type === 'session_started') {
+          hint(null);
           start(msg.session_id ?? null);
           setSlrError(null);
           void requestOskVisible(false); setRemaining(null); setSlrRunning(true); setSlrDraining(false); setSegmenterState('UNKNOWN'); setSlrArms([null, null]);
         } else if (msg.type === 'status') {
+          if (msg.segmenter_state === 'CAPTURING') hint(null);
           setSlrError((prev) => (prev && prev.includes('Vision Backend') ? null : prev));
           setRemaining(msg.rest_remaining_seconds ?? null);
           setSegmenterState(msg.segmenter_state ?? 'UNKNOWN'); setSlrArms(msg.arms ?? [null, null]); setQueueDepth(msg.queue_depth ?? 0); setCaptureFps(msg.capture_fps ?? 0);
+        } else if (msg.type === 'segment_rejected' || msg.type === 'segment_incomplete') {
+          if (msg.session_id && msg.session_id !== activeSessionIdRef.current) return;
+          hint(retryNotice(msg.segment.reason));
         } else if (msg.type === 'gloss_result') {
           if (msg.session_id && msg.session_id !== activeSessionIdRef.current) return;
+          hint(null);
           setLastTiming(msg.gloss.timing ?? null);
           recognize(msg.gloss);
         } else if (msg.type === 'utterance_ready') {
@@ -365,7 +380,7 @@ export default function Home() {
     };
     const scheduleReconnect = () => { if (!disposed && reconnectTimer === null) reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 2000); };
     connect();
-    return () => { disposed = true; if (reconnectTimer) clearTimeout(reconnectTimer); ws?.close(); };
+    return () => { disposed = true; clearTimeout(hintTimer); if (reconnectTimer) clearTimeout(reconnectTimer); ws?.close(); };
   }, [hasMounted, ready, slrBaseUrl, activeSessionIdRef, start, snapshot, recognize, close, requestOskVisible]);
 
   const handleSlrSettingsChange = useCallback((next: SlrSettings) => {
@@ -627,6 +642,7 @@ export default function Home() {
             lastTiming={lastTiming}
             showDiagnostics={slrSettings.showDiagnostics}
             errorMessage={slrError}
+            signHint={signHint}
             busy={slrBusy}
             compact={isOskOpen}
             modelInfo={modelInfo}

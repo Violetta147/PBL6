@@ -1,5 +1,104 @@
 # M2.2 Deployment Runbook — LAN Vision Backend ↔ Raspberry Pi 4B Edge
 
+## Bản thử nghiệm C1 INT8 trên máy phát triển
+
+Launcher `serve_c1_pair.py` trong gói bàn giao AUTO20 mặc định bật `front_dtw_v1`
+(epoch 14), phục hồi theo dõi và từ chối dự đoán. Đây là bản thử trên Mac. Pi vẫn
+chạy bản đã triển khai trước đó.
+
+Từ thư mục gốc `PBL6_Revamped`, chạy một trong các lệnh sau. Hai dịch vụ chỉ lắng
+nghe trên loopback của Mac. Không cần khởi động `start-demo.sh` hay kết nối với Pi.
+
+```bash
+bash deployment/start-local-c1.sh --smoke
+bash deployment/start-local-c1.sh
+bash deployment/start-local-c1.sh --native-fps
+C1_LOCAL_PORT=18775 bash deployment/start-local-c1.sh
+C1_LOCAL_PORT=18785 bash deployment/start-local-c1.sh
+bash deployment/start-local-c1.sh --arms-only
+bash deployment/start-local-c1.sh --legacy
+```
+
+`--smoke` kiểm tra khởi động rồi dừng cả hai dịch vụ. Với các lệnh còn lại, mở
+[trang SLR](http://127.0.0.1:18765) và bật camera. Buông tay tới READY, ký, rồi
+trở về tư thế nghỉ và chờ kết quả trước khi dừng. Ctrl+C dừng cả hai dịch vụ.
+`--arms-only` dùng quy tắc cánh tay với hai bộ lọc. `--legacy` dùng C1 cũ.
+Mặc định và với `--arms-only`, launcher cục bộ truyền `--resample-25` cho C1.
+Sau khi kiểm tra chất lượng trên các khung gốc và sửa các khoảng mất ngắn, C1
+chọn khung gần nhất mỗi 40 ms tính từ khung đầu, giữ nguyên các mặt nạ của
+khung đã chọn và đánh số lại trước khi tính joint và joint-motion. Không kéo
+dài qua mốc cuối. `--native-fps` giữ TCN và hai bộ lọc, bỏ bước lấy mẫu lại.
+Xem `model.c1_resampling` (`nearest_25fps` hoặc `native`) tại `/api/health`.
+Mỗi kết quả trong `/api/state` có `source_frames` gốc và khi lấy mẫu lại có
+`quality.resampled_frames` (tối đa 150). Đặt `C1_LOCAL_PORT` nếu cổng cũ đang
+bận. Cổng Vision bằng cổng SLR cộng 2.
+
+Ba tùy chọn dưới camera có thể thay đổi ngay trong phiên. Ban đầu cả ba đều tắt.
+
+- **Giới hạn Pose FPS** giữ khung đầu tiên trong mỗi khoảng 1/20, 1/15 hoặc
+  1/10 giây. Tốc độ xử lý thực tế có thể thấp hơn. Camera vẫn chạy bình thường.
+- **Trễ ngẫu nhiên** thêm thời gian chờ đều trong khoảng 0–60 hoặc 0–160 ms
+  trước khi gửi từng khung tới Vision. Khung chờ cũ có thể bị thay thế khi
+  camera chạy nhanh hơn. Giữ nguyên thời điểm thu hình.
+- **Mất dấu mỗi 3 giây** ẩn cả pose và hai tay trong 80, 240 hoặc 640 ms,
+  bắt đầu ở giây 1, 4, 7… của phiên. Bộ đếm ghi số khung giả lập mất dấu từ
+  lần đổi cài đặt gần nhất. Số khung thực tế phụ thuộc thời điểm lấy mẫu.
+
+Hai tùy chọn cuối dùng với TCN. Nên đổi giữa hai ký hiệu để dễ so sánh.
+
+Dưới khung camera, Camera FPS là tốc độ thu hình và Pose FPS là tốc độ xử lý
+pose thực tế trong phiên. Chỉ số trước → sau lấy mẫu cập nhật khi có kết quả
+cho từng đoạn. Dấu gạch ngang bên phải cho biết chưa chạy lấy mẫu lại, ví dụ
+khi bộ lọc loại đoạn do mất dấu tay. Mỗi gloss cũng giữ số khung của đoạn đó.
+
+Vision trên cổng 18767 chỉ chạy TCN khi WebSocket yêu cầu `segmenter=front_dtw_v1`.
+Mỗi kết nối giữ lịch sử riêng, chạy Pose và Hands mỗi khung, chuẩn hóa theo vai
+từng khung rồi lấy mẫu gần nhất theo đồng hồ 25 Hz. Đồ thị ONNX và mã tính 56
+đặc trưng nằm trong `deployment/m1/front_dtw_v1/`. Lệnh xuất lại từ gốc dự án là
+`python training/segmenter/export_live.py "$RUN" deployment/pbl6-vsl-gloss-sentence-flow/slr-m2/deployment/m1/front_dtw_v1`.
+`RUN` phải chứa `best.pt`, `auto20.py` và `tcn.py` của đúng lần huấn luyện.
+
+Khi cả hai đầu khoảng trống có đủ điểm vai, khuỷu và cổ tay, TCN cho phép
+lấy mẫu gần nhất tối đa 2,75 lần trung vị của 9 khoảng thời gian trước đó,
+giới hạn trong 150–300 ms. Mã -2 báo khoảng giao khung quá dài, -1 báo mất
+điểm. Sau khi đã đạt READY, M1 giữ trạng thái qua gián đoạn dưới 500 ms.
+Khoảng mất dấu trên 150 ms vẫn xóa bằng chứng bắt đầu và kết thúc đang chờ.
+Mất dấu 500 ms vẫn hủy đoạn đang ghi. C1 luôn kiểm tra trên khung thực.
+
+M1 đọc pha trễ 5 khung (200 ms), dùng thời điểm gốc để cắt đoạn. Cần thấy SIGN
+và nghỉ ổn định 350 ms. Giữ cả PREPARE, SIGN, RETRACT, tối đa 300 ms trước
+và 200 ms sau chuyển động. C1 vẫn chuẩn hóa trên toàn đoạn. Không tách hai từ
+liên tiếp khi chưa về REST. Mất kết nối hoặc thiếu pha không tạo dự đoán dự phòng.
+Mã Vision và máy chủ SLR phải cùng hỗ trợ giao thức này.
+
+Chạy từ thư mục `slr-m2` với biến `C1_RELEASE` trỏ tới bản thử chứa launcher, hai tệp
+ONNX, nhãn và adapter. Lệnh kiểm tra không khởi động máy chủ.
+
+```bash
+python "$C1_RELEASE/serve_c1_pair.py" --check outputs/sample_014159_landmarks.npz
+python -m pytest -q -rs deployment/m1/test_segmenter.py deployment/m2/test_reliability.py deployment/m2/test_front_dtw.py
+```
+
+Mẫu 014159 cần trả về Dài (95). Dùng `--legacy` với launcher để đối chiếu C1 cũ.
+Máy chủ 07b thông thường vẫn dùng chính sách tách đoạn ban đầu.
+
+- Khi mất pose tối đa 150 ms giữa hai lần quan sát, M1 tạm dừng đếm thời gian.
+  TCN có thể dùng cổ tay từ Hands khi Pose mất cổ tay. Với `--arms-only`, nếu
+  đang bắt đầu ký, cần thấy lại cùng tay hoạt động. Khoảng mất dài hơn làm mất
+  xác nhận bắt đầu hoặc kết thúc. Khi mất theo dõi tới 500 ms, đoạn đang ghi bị hủy.
+- Sau khi đóng đoạn, chỉ tính tay hoạt động có cổ tay và ít nhất 11/21 điểm quan sát
+  được, loại điểm nội suy và liên kết mơ hồ. Cần ít nhất ba khung có bằng chứng.
+  Không thay dữ liệu đầu vào, cấu hình tách đoạn hay trọng số C1.
+- Mỗi đoạn đủ điều kiện chạy một lần mỗi luồng. Từ chối khi điểm cao nhất dưới 0,50
+  hoặc chênh lệch hai điểm đầu dưới 0,15. Yêu cầu ít nhất 0,80 khi độ phủ tay dưới
+  35%, khoảng trống vượt 500 ms hoặc hai luồng chọn nhãn khác nhau và cùng đạt 0,60.
+  Các điểm softmax chưa được hiệu chuẩn trên webcam.
+- WebSocket phát `segment_rejected` với `segment.reason`, `quality` và `timing`.
+  Xem lại trong `incomplete_events` của `/api/state` với `status=rejected`.
+  Đoạn bị từ chối không tạo `gloss_result`, không được đưa vào câu, dịch hoặc đọc.
+  Giao diện bỏ qua cử động nền và đề nghị ký lại khi mất theo dõi hoặc dự đoán mơ hồ.
+  Nhánh dự phòng chạy bộ phân loại khác trên Vision không sử dụng bộ lọc C1.
+
 > **Hướng dẫn tổng hợp cho đồng đội (Clone, Firewall, SSH, TightVNC, Launch):** Xem [HANDOFF_TEAMMATE_M2_PI.md](../../../HANDOFF_TEAMMATE_M2_PI.md).
 
 Kiến trúc phân tải **1A** sau Bước 5:
