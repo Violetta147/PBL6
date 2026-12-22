@@ -383,6 +383,21 @@ def create_app(
             raise HTTPException(status_code=404, detail="TTS audio not found")
         return FileResponse(audio_path, media_type="audio/mpeg")
 
+    @app.post("/api/comparison/start")
+    async def comparison_start(camera_index: int = 0):
+        try:
+            await asyncio.to_thread(manager.start_camera_session, camera_index, comparison=True)
+        except (RuntimeError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return manager.snapshot()
+
+    @app.post("/api/comparison/stop")
+    async def comparison_stop(session_id: str):
+        try:
+            return await asyncio.to_thread(manager.stop_session, comparison_id=session_id)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
     @app.post("/api/session/start")
     async def session_start(req: StartSessionRequest | None = None):
         payload = req or StartSessionRequest()
@@ -461,9 +476,11 @@ def create_app(
     async def ws_live(websocket: WebSocket):
         await hub.connect(websocket)
         try:
-            await websocket.send_text(
-                json.dumps({"type": "snapshot", "snapshot": manager.snapshot()}, ensure_ascii=False)
-            )
+            snap = manager.snapshot()
+            if snap["comparison"]:
+                snap.update(session_id=None, running=False, draining=False, glosses=[], utterances=[],
+                            segmenter_state="UNKNOWN", arms=[], incomplete_events=[], last_error=None)
+            await websocket.send_text(json.dumps({"type": "snapshot", "snapshot": snap}, ensure_ascii=False))
             while True:
                 # Keep connection alive; ignore client ping/text payloads.
                 await websocket.receive_text()

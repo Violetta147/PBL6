@@ -243,6 +243,7 @@ class LiveSessionManager:
         self._epoch = 0
         self._event_seq = 0
         self._session_id: str | None = None
+        self._comparison = False
         self._running = False
         self._draining = False
         self._stop_event = threading.Event()
@@ -294,6 +295,9 @@ class LiveSessionManager:
                 "wall_time": time.time(),
                 **payload,
             }
+            # Comparison trials must never enqueue messages on connected conversation clients.
+            if self._comparison:
+                return event
         if self._on_event is not None:
             try:
                 self._on_event(event)
@@ -309,6 +313,8 @@ class LiveSessionManager:
         self, session_id: str, segment_id: str, label_id: int, *, allow_closed: bool = False
     ) -> dict[str, Any]:
         with self._state_lock:
+            if self._comparison:
+                raise ValueError("Không sửa kết quả so sánh.")
             if session_id != self._session_id:
                 raise ValueError("Phiên ký đã thay đổi.")
             for index, record in enumerate(self._glosses):
@@ -372,6 +378,7 @@ class LiveSessionManager:
                 **self._pose_limit.settings(),
                 "config": asdict(self.config),
                 "glosses": list(self._glosses),
+                "comparison": self._comparison,
                 "utterances": list(self._utterances),
                 "incomplete_events": list(self._incomplete_events),
                 "last_error": self._last_error,
@@ -391,9 +398,12 @@ class LiveSessionManager:
                 raise ValueError("Giới hạn FPS chỉ áp dụng cho camera trực tiếp.")
             self._pose_limit = self._new_pose_limit(fps, jitter_ms, loss_ms)
 
-    def _reset_session_state(self, pose_fps_limit=None, jitter_ms=0, loss_ms=0) -> str:
+    def _reset_session_state(self, pose_fps_limit=None, jitter_ms=0, loss_ms=0, *, comparison=False) -> str:
         limit = self._new_pose_limit(pose_fps_limit, jitter_ms, loss_ms)
         with self._state_lock:
+            if self._running or self._draining:
+                raise RuntimeError("A session is already active or draining")
+            self._comparison = comparison
             self._pose_limit = limit
             self._epoch += 1
             self._event_seq = 0
@@ -451,13 +461,14 @@ class LiveSessionManager:
         pose_fps_limit: int | None = None,
         jitter_ms: int = 0,
         loss_ms: int = 0,
+        *, comparison: bool = False,
     ) -> str:
         """Start a live webcam or video-file session with non-blocking worker."""
         if self._running or self._draining:
             raise RuntimeError("A session is already active or draining")
         if video_path and (pose_fps_limit is not None or jitter_ms or loss_ms):
             raise ValueError("Pose FPS limits require a live camera")
-        session_id = self._reset_session_state(pose_fps_limit, jitter_ms, loss_ms)
+        session_id = self._reset_session_state(pose_fps_limit, jitter_ms, loss_ms, comparison=comparison)
         epoch = self._epoch
 
         self._worker_thread = threading.Thread(
@@ -656,9 +667,13 @@ class LiveSessionManager:
         self._work_queue.put_nowait(item)
         return True
 
-    def stop_session(self, wait_timeout: float = 120.0) -> dict[str, Any]:
+    def stop_session(self, wait_timeout: float = 120.0, *, comparison_id: str | None = None) -> dict[str, Any]:
         """Stop capturing, mark open movement incomplete, drain already-completed segments, keep history."""
         with self._state_lock:
+            if comparison_id is not None and (not self._comparison or self._session_id != comparison_id):
+                raise ValueError("Phiên ký đã thay đổi.")
+            if comparison_id is not None and self._draining:
+                raise ValueError("Đang hoàn tất phiên ký.")
             if not self._running and not self._draining:
                 return self.snapshot()
             self._running = False
@@ -680,7 +695,7 @@ class LiveSessionManager:
             pose_thread.join(timeout=5.0)
 
         recording_dir = os.environ.get("PBL6_TRIAL_RECORDING_DIR")
-        if recording_dir and capture_thread is not None and capture_thread.name == "m2-capture-reader":
+        if recording_dir and not self._comparison and capture_thread is not None and capture_thread.name == "m2-capture-reader":
             path = Path(recording_dir) / f"{self._session_id}.mkv"
             try:
                 if capture_thread.is_alive() or self._last_error:

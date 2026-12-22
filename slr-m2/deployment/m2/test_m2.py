@@ -257,6 +257,37 @@ class M2PipelineTests(unittest.TestCase):
 
 
 class M2ServerContractTests(unittest.TestCase):
+    def test_comparison_isolated_from_conversation_and_stale_stop(self):
+        classifier, _ = _fake_classifier_factory([("Anh", 0, 0.99)], delay=0)
+        app = create_app(classifier_fn=classifier, preload_model=False)
+        manager = app.state.manager
+        events = []
+        manager._on_event = events.append
+        with TestClient(app) as client:
+            manager._camera_reader_loop = lambda *_: manager._capture_open_event.set()
+            manager._pose_consumer_loop = lambda *_: None
+            started = client.post("/api/comparison/start?camera_index=1").json()
+            self.assertTrue(started["comparison"])
+            sid = started["session_id"]
+            for step in range(42):
+                arms = ["active", "rest"] if 10 <= step < 25 else ["rest", "rest"]
+                manager.feed_step(step / 10, arms, frame=_dummy_frame(step))
+            self.assertEqual(events, [])
+            with client.websocket_connect("/ws/live") as ws:
+                self.assertFalse(ws.receive_json()["snapshot"]["running"])
+            url = "/api/comparison/stop"
+            self.assertEqual(client.post(url, params={"session_id": "old"}).status_code, 409)
+            self.assertTrue(manager.snapshot()["running"])
+            final = client.post(url, params={"session_id": sid}).json()
+            self.assertFalse(final["running"])
+            self.assertEqual([g["raw"]["top1_label"] for g in final["glosses"]], ["Anh"])
+            self.assertIsNone(final["trial_recording"])
+            self.assertEqual(events, [])
+            normal = manager.start_manual_session()
+            self.assertEqual(client.post(url, params={"session_id": normal}).status_code, 409)
+            self.assertTrue(events)
+            manager.stop_session()
+
     def test_manual_finish_waits_for_fifo_keeps_capture_and_supports_next_sentence(self):
         classify, _ = _fake_classifier_factory([("Dài", 95, 0.99)], delay=0.05)
         app = create_app(classifier_fn=classify, preload_model=False)
