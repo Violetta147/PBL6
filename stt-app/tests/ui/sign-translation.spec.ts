@@ -21,6 +21,10 @@ async function connect(page: Page) {
   await page.goto('/');
   await expect(page.getByTestId('live-signing-card')).toBeVisible();
   return {
+    incomplete() {
+      socket.send(JSON.stringify({ type: 'segment_incomplete', session_id: initial.session_id,
+        segment: { segment_id: '35', reason: 'vision_request_failed' } }));
+    },
     reject(reason: string, session_id: string = initial.session_id) {
       socket.send(JSON.stringify({ type: 'segment_rejected', session_id, segment: { segment_id: '1', reason } }));
     },
@@ -45,6 +49,9 @@ test('rejected signs prompt a retry without adding a word', async ({ page }) => 
   live.reject('hand_tracking_loss');
   await expect(hint).toContainText('Giữ hai tay');
   live.reject('narrow_margin');
+  await expect(hint).toContainText('Vui lòng ký lại');
+  live.incomplete();
+  await expect(hint).toContainText('ký hiệu #35 sau khi thử lại');
   await expect(hint).toContainText('Vui lòng ký lại');
   await expect(page.getByTestId('message-text')).toHaveCount(0);
   live.sign(turn('1', 1));

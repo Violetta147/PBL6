@@ -360,7 +360,7 @@ export default function Home() {
           setSegmenterState(msg.segmenter_state ?? 'UNKNOWN'); setSlrArms(msg.arms ?? [null, null]); setQueueDepth(msg.queue_depth ?? 0); setCaptureFps(msg.capture_fps ?? 0);
         } else if (msg.type === 'segment_rejected' || msg.type === 'segment_incomplete') {
           if (msg.session_id && msg.session_id !== activeSessionIdRef.current) return;
-          hint(retryNotice(msg.segment.reason));
+          hint(retryNotice(msg.segment.reason, msg.segment.segment_id));
         } else if (msg.type === 'gloss_result') {
           if (msg.session_id && msg.session_id !== activeSessionIdRef.current) return;
           hint(null);

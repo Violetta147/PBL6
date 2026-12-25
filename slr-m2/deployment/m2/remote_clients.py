@@ -282,6 +282,10 @@ class RemotePoseClient:
                 self._client.close()
 
 
+class ExtractionUnavailable(RuntimeError):
+    """A single segment could not be retrieved from Vision."""
+
+
 class SplitClassifierClient:
     """Runs Stage A on LAN Vision Backend and Stage B on Pi (with automatic slow-forward fallback)."""
 
@@ -311,6 +315,7 @@ class SplitClassifierClient:
         self._client = http_client or httpx.Client(timeout=timeout)
 
         self._lock = threading.Lock()
+        self._timeout = timeout
         self._fallback_active = mode == "remote-fallback"
         self._consecutive_slow = 0
         self._fallback_reason: str | None = (
@@ -393,6 +398,29 @@ class SplitClassifierClient:
         )
         return pred
 
+    def _extract(self, path, **kwargs):
+        # Only these read-only extractions are safe to replay. Never retry
+        # local inference, classifier endpoints or stateful pose updates.
+        url = f"{self.vision_backend_url}/api/vision/{path}"
+        if path == "extract-segment" and self._owns_client:
+            kwargs["timeout"] = min(self._timeout, 3.0)
+        transient = (httpx.NetworkError, httpx.RemoteProtocolError, httpx.TimeoutException)
+        try:
+            response = self._client.post(url, **kwargs)
+            if response.status_code not in (502, 503, 504):
+                return response
+        except transient:
+            pass
+        try:
+            # A separate pool forces a new TCP connection after a stale keepalive.
+            with httpx.Client(timeout=min(self._timeout, 3.0)) as fresh:
+                response = fresh.post(url, **kwargs)
+            if response.status_code in (502, 503, 504):
+                raise ExtractionUnavailable(f"{path}: HTTP {response.status_code}")
+            return response
+        except transient as exc:
+            raise ExtractionUnavailable(f"{path}: {type(exc).__name__}") from exc
+
     def classify_segment(
         self,
         frames: list[np.ndarray],
@@ -434,8 +462,8 @@ class SplitClassifierClient:
                     self._last_network_seconds = network_seconds
                 return result
 
-            resp = self._client.post(
-                f"{self.vision_backend_url}/api/vision/extract-segment",
+            resp = self._extract(
+                "extract-segment",
                 json=payload,
             )
             resp.raise_for_status()
@@ -482,8 +510,8 @@ class SplitClassifierClient:
             return result
 
         started = time.perf_counter()
-        resp = self._client.post(
-            f"{self.vision_backend_url}/api/vision/extract-landmarks",
+        resp = self._extract(
+            "extract-landmarks",
             params={"ext": ext},
             content=clip_bytes,
             headers={"Content-Type": "application/octet-stream"},
