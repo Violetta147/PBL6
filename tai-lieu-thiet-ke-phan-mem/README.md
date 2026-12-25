@@ -1,53 +1,25 @@
-# Tài liệu Thiết kế Phần mềm · PBL6 (Toàn bộ Vòng đời Sản phẩm)
+# Tài liệu PBL 6
 
-Thư mục duy nhất lưu trữ toàn bộ tài liệu kỹ thuật, thiết kế, hướng dẫn triển khai, kiểm thử và vận hành của dự án **Hệ thống Kiosk giao tiếp Ngôn ngữ ký hiệu Việt Nam (PBL6)**, tổ chức theo **6 giai đoạn / 20 bước vòng đời phát triển phần mềm**:
+**Thiết bị để bàn hỗ trợ giao tiếp hai chiều sử dụng ngôn ngữ ký hiệu Việt Nam**
 
-```text
-01-plan → 02-design → 03-build → 04-test → 05-deploy → 06-maintain
-```
+Tại quầy, một người ký trước camera; thiết bị hiện câu tiếng Việt để người đối diện đọc hoặc nghe. Khi người đối diện trả lời, người ký đọc lời đáp trên màn hình. Từ “hai chiều” ở đây chỉ cuộc trao đổi giữa hai người, không có nghĩa là thiết bị dịch văn bản thành video ký hiệu.
 
----
+## Từ tình huống sử dụng đến yêu cầu
 
-## Bản đồ Tài liệu theo 6 Giai đoạn
+1. [Bài toán và phạm vi](01-plan/PRODUCT_BRIEF.md): thiết bị giúp ai, trong tình huống nào?
+2. [Luồng giao tiếp](01-plan/BUSINESS_FLOWS.md): mỗi người làm gì, nhìn thấy gì và xử lý thế nào khi một lượt không thành công?
+3. [Đặc tả yêu cầu](01-plan/SPEC.md): hành vi nào có thể quan sát, và dựa vào đâu để nghiệm thu?
+4. [Đối chiếu yêu cầu với phép thử](04-test/REQUIREMENTS_VERIFICATION.md): đâu là bằng chứng trong kho mã, đâu còn phải đo trên thiết bị?
 
-### 01 · PLAN (Định nghĩa sản phẩm, Nghiệp vụ & Phạm vi)
-- [PRODUCT_BRIEF_AND_SPEC.md](01-plan/PRODUCT_BRIEF_AND_SPEC.md) — Bài toán, Actor, Business Flows, Phạm vi MVP/Out-of-scope & Tiêu chí nghiệm thu (Steps 01–04).
-- **Lưu trữ kế hoạch giai đoạn đầu:**
-  - [09_PRODUCT_ACCOUNTS_DATA_AND_DASHBOARD_DISCOVERY.md](01-plan/luu-tru/09_PRODUCT_ACCOUNTS_DATA_AND_DASHBOARD_DISCOVERY.md)
-  - [10_PIPELINE_DATA_AND_PRODUCT_DESIGN.md](01-plan/luu-tru/10_PIPELINE_DATA_AND_PRODUCT_DESIGN.md)
-  - [11_SENTENCE_APP_TRIAL.md](01-plan/luu-tru/11_SENTENCE_APP_TRIAL.md)
-  - [12_CHATGPT_SUBSCRIPTION_ASSESSMENT.md](01-plan/luu-tru/12_CHATGPT_SUBSCRIPTION_ASSESSMENT.md)
+## Thiết kế và vận hành
 
-### 02 · DESIGN (Kiến trúc, Dữ liệu, API, UI/UX & Phần cứng)
-- [ARCHITECTURE_AND_API.md](02-design/ARCHITECTURE_AND_API.md) — Kiến trúc tổng thể Pi 4 ↔ Vision Laptop ↔ Homelab, schema SQLite, hợp đồng API & bảo mật (Steps 05–09).
-- [CONNECT_SYSTEM_STATUS_LED.md](02-design/CONNECT_SYSTEM_STATUS_LED.md) — Kiến trúc hợp nhất 8 trạng thái Kiosk & đèn LED RGB (`GPIO 17/27/22`).
-- [DESIGN_WEB_ADMIN.md](02-design/DESIGN_WEB_ADMIN.md) — Hệ thống thiết kế giao diện & BI cho Web Admin.
-- [SO_DO_KET_NOI.md](02-design/SO_DO_KET_NOI.md) — Sơ đồ kết nối mạng Tailscale Funnel, LAN & SSH tunnel.
-- **Lưu trữ thiết kế & báo cáo tiến độ cũ:**
-  - [PBL6_DECISION_AND_ARCHITECTURE.md](02-design/luu-tru/PBL6_DECISION_AND_ARCHITECTURE.md)
-  - [ui_ux_slr_end_controls.pdf](02-design/luu-tru/ui_ux_slr_end_controls.pdf)
-  - [PBL6_Tien_do_Embedded_EdgeAI_2026-10-29.pptx](02-design/luu-tru/PBL6_Tien_do_Embedded_EdgeAI_2026-10-29.pptx)
+| Giai đoạn | Tài liệu |
+|---|---|
+| 01 · Lập kế hoạch | [Các phương án đã khảo sát](01-plan/luu-tru/) |
+| 02 · Thiết kế | [Kiến trúc](02-design/ARCHITECTURE.md) · [Thiết kế chi tiết](02-design/DESIGN.md) · [Mô hình dữ liệu](02-design/ERD.md) · [Hợp đồng giao tiếp](02-design/API_CONTRACT.md) · [Đặc tả HTTP (OpenAPI)](02-design/openapi.yaml) · [Mô hình đe dọa](02-design/THREAT_MODEL.md) · [Lựa chọn công nghệ](02-design/TECH_STACK_AND_ADR.md) |
+| 03 · Hiện thực | [Nhận dạng và tạo câu](03-build/ai-m1-m2-vit5/) · [Ứng dụng trên thiết bị và web](03-build/kiosk-web-admin/) · [Phần cứng và giám sát](03-build/iot-hardware/) |
+| 04 · Kiểm thử | [Quy trình thử trực tiếp](../docs/kiem-thu/realtime-lite/PROTOCOL.md) · [Báo cáo kiểm thử](04-test/TEST_REPORT_AND_QA.md) · [Thử nghiệm mô hình](04-test/) |
+| 05 · Triển khai | [Cài đặt trên Pi](05-deploy/DEPLOY_PI.md) · [Vận hành các dịch vụ](05-deploy/HUONG_DAN_VAN_HANH.md) |
+| 06 · Bảo trì | [Bàn giao mô hình trên Pi](06-maintain/HANDOFF_TEAMMATE_M2_PI.md) · [Màn hình, bàn phím và các ghi chú bàn giao](06-maintain/) |
 
-### 03 · BUILD (Hướng dẫn từng phân hệ AI, Kiosk, Web Admin & IoT)
-- **AI (M1 Segmenter, M2 C1 INT8, ViT5):**
-  - [M1_README.md](03-build/ai-m1-m2-vit5/M1_README.md) · [M1_HANDOFF.md](03-build/ai-m1-m2-vit5/M1_HANDOFF.md)
-  - [C1_PAIR_README.md](03-build/ai-m1-m2-vit5/C1_PAIR_README.md)
-  - [TRANSLATION_VIT5_README.md](03-build/ai-m1-m2-vit5/TRANSLATION_VIT5_README.md) · [GLOSS_TRANSLATION.md](03-build/ai-m1-m2-vit5/GLOSS_TRANSLATION.md)
-- **Kiosk & Web Admin (`stt-app`):**
-  - [STT_APP_README.md](03-build/kiosk-web-admin/STT_APP_README.md) · [STT_APP_AGENTS.md](03-build/kiosk-web-admin/STT_APP_AGENTS.md)
-- **IoT & Phần cứng (ThingsBoard, Servo Pan-Tilt, LED RGB):**
-  - [IOT_THINGSBOARD_README.md](03-build/iot-hardware/IOT_THINGSBOARD_README.md)
-  - [pi4-bench/README.md](03-build/iot-hardware/pi4-bench/README.md) · [QUAN.md](03-build/iot-hardware/pi4-bench/QUAN.md) · [SMART_CAMERA.md](03-build/iot-hardware/pi4-bench/SMART_CAMERA.md) · [archive_loop.md](03-build/iot-hardware/pi4-bench/archive_loop.md)
-  - [smart-camera-bench/README.md](03-build/iot-hardware/smart-camera-bench/README.md) · [PI_HANDOFF.md](03-build/iot-hardware/smart-camera-bench/PI_HANDOFF.md)
-
-### 04 · TEST (Kiểm chứng Chất lượng, Benchmark & Bảo mật)
-- [TEST_REPORT_AND_QA.md](04-test/TEST_REPORT_AND_QA.md) — Tổng hợp kiểm thử đa tầng (Python unit, Node/TS integration, Playwright UI, OTA Ed25519, Smart Camera & bảo mật Funnel).
-- [M2_POSE_BENCHMARK.md](04-test/M2_POSE_BENCHMARK.md) · [TFIDF_EXPERIMENT.md](04-test/TFIDF_EXPERIMENT.md)
-
-### 05 · DEPLOY (Triển khai Pi 4, Vision Laptop & Homelab)
-- [HUONG_DAN_VAN_HANH.md](05-deploy/HUONG_DAN_VAN_HANH.md) — Hướng dẫn vận hành nhanh Web Admin, ThingsBoard, Dozzle, Pi Kiosk, Loa I2S & Sao lưu.
-- [DEPLOY_PI.md](05-deploy/DEPLOY_PI.md) · [PI4_M22_RUNBOOK.md](05-deploy/PI4_M22_RUNBOOK.md)
-
-### 06 · MAINTAIN (Xử lý sự cố, Bàn giao & Cải tiến)
-- [PI_KIOSK_KEYBOARD.md](06-maintain/PI_KIOSK_KEYBOARD.md) · [PI_TOUCHSCREEN_ROTATION.md](06-maintain/PI_TOUCHSCREEN_ROTATION.md)
-- [HANDOFF_TEAMMATE_M2_PI.md](06-maintain/HANDOFF_TEAMMATE_M2_PI.md) · [HANDOFF_GLOSS_SENTENCE_20261123.md](06-maintain/HANDOFF_GLOSS_SENTENCE_20261123.md)
+Web quản trị, giám sát và cập nhật từ xa phục vụ người vận hành. Để mô tả trải nghiệm giao tiếp trong báo cáo, hãy bắt đầu từ hai người ở quầy, không bắt đầu từ màn hình quản trị.

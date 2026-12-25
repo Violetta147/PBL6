@@ -1,0 +1,1129 @@
+openapi: "3.1.0"
+info:
+  title: "PBL6 | Giao tiếp hai chiều bằng ngôn ngữ ký hiệu Việt Nam"
+  version: "1.0.0"
+  description: "Hợp đồng HTTP của luồng nhận ký hiệu, trả lời bằng văn bản hoặc giọng nói, lưu hội thoại và chia sẻ có lựa chọn. Kiosk, M2 và Homelab là những dịch vụ khác nhau; các địa chỉ .invalid chỉ minh họa ranh giới. Đây không phải danh mục toàn bộ API vận hành. Giới hạn và các giao thức không phải HTTP được mô tả trong API_CONTRACT.md."
+tags:
+  - {"name":"Kiosk","description":"Lưu và phát nội dung trên thiết bị."}
+  - {"name":"M2","description":"Vòng đời phiên camera, đoạn ký và ứng viên."}
+  - {"name":"Companion","description":"Điện thoại ghép với một kiosk."}
+  - {"name":"Homelab","description":"Bản hội thoại mà Pi được phép gửi và giao diện đọc của quản trị viên."}
+paths:
+  /api/conversations:
+    get:
+      tags: ["Kiosk"]
+      operationId: listConversations
+      summary: "Xem danh sách hội thoại đã lưu tại thiết bị"
+      description: "Mặc định trả danh sách; query và filterDays áp dụng ở chế độ này. Nếu paginated=1, dùng q để tìm trong chế độ phân trang. Không trộn với bản sao Homelab."
+      servers: [{"url":"https://kiosk.example.invalid","description":"Địa chỉ minh họa của kiosk."}]
+      parameters:
+        - {name: query, in: query, schema: {type: string}, description: "Từ khóa ở chế độ danh sách."}
+        - {name: filterDays, in: query, schema: {type: integer, minimum: 1}, description: "Chỉ lấy hội thoại cũ hơn số ngày đã chọn."}
+        - {name: paginated, in: query, schema: {type: string, enum: ["1"]}}
+        - {name: q, in: query, schema: {type: string}, description: "Từ khóa khi phân trang."}
+        - {name: page, in: query, schema: {type: integer}}
+        - {name: pageSize, in: query, schema: {type: integer}}
+      responses:
+        "200":
+          description: "Danh sách thường hoặc trang hội thoại có phân loại."
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - {type: array, items: {$ref: "#/components/schemas/Conversation"}}
+                  - type: object
+                    required: [items, total, page, pageSize, totalPages, generatedAt]
+                    properties:
+                      items: {type: array, items: {$ref: "#/components/schemas/Conversation"}}
+                      total: {type: integer}
+                      page: {type: integer}
+                      pageSize: {type: integer}
+                      totalPages: {type: integer}
+                      generatedAt: {type: string, format: date-time}
+        "403":
+          description: "Nguồn không hợp lệ."
+          content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    post:
+      tags: ["Kiosk"]
+      operationId: "createConversation"
+      summary: "Mở hội thoại bằng tin nhắn đầu tiên"
+      description: "Nội dung không được chỉ gồm khoảng trắng. Chia sẻ mặc định tắt; nguồn mặc định keyboard. Hai lần ghi giống nhau chỉ được khử trùng với clientRequestId hợp lệ còn trong bộ nhớ."
+      servers:
+        -
+          url: "https://kiosk.example.invalid"
+          description: "Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/NewMessage"}
+      responses:
+        "201":
+          description: "Hội thoại và tin nhắn vừa lưu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Created"}
+        "400":
+          description: "Dữ liệu yêu cầu không hợp lệ."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "403":
+          description: "Nguồn hoặc quyền thao tác không phù hợp."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "413":
+          description: "Nội dung vượt giới hạn."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "500":
+          description: "Không thể đọc hoặc ghi dữ liệu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+  /api/conversations/{id}:
+    get:
+      tags: ["Kiosk"]
+      operationId: "getConversation"
+      summary: "Đọc lại một hội thoại"
+      description: "Trả tin nhắn theo thời gian tạo; đối tượng hội thoại còn có topic và topicLabel do bộ phân loại cấp."
+      servers:
+        -
+          url: "https://kiosk.example.invalid"
+          description: "Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema: {"type":"string"}
+          description: "Mã hội thoại cục bộ."
+      responses:
+        "200":
+          description: "Hội thoại và các tin nhắn."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Detail"}
+        "403":
+          description: "Nguồn hoặc quyền thao tác không phù hợp."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "404":
+          description: "Không tìm thấy tài nguyên."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "500":
+          description: "Không thể đọc hoặc ghi dữ liệu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+    patch:
+      tags: ["Kiosk"]
+      operationId: "editConversation"
+      summary: "Đổi tên hoặc thay quyền chia sẻ cho một hội thoại"
+      description: "Mỗi lần chỉ thực hiện một việc. Nếu đã thiết lập quản trị, đổi tên cần phiên đăng nhập; đổi cờ chia sẻ chỉ thực hiện tại kiosk. Tắt cờ không xóa bản Homelab đã nhận."
+      servers:
+        -
+          url: "https://kiosk.example.invalid"
+          description: "Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema: {"type":"string"}
+          description: "Mã hội thoại cục bộ."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                -
+                  type: "object"
+                  required: ["title"]
+                  properties:
+                    title: {"type":"string"}
+                  additionalProperties: false
+                -
+                  type: "object"
+                  required: ["sharingEnabled"]
+                  properties:
+                    sharingEnabled: {"type":"boolean"}
+                  additionalProperties: false
+      responses:
+        "200":
+          description: "Hội thoại sau khi xử lý."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Conversation"}
+        "400":
+          description: "Dữ liệu yêu cầu không hợp lệ."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "401":
+          description: "Chưa xác thực."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "403":
+          description: "Nguồn hoặc quyền thao tác không phù hợp."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "404":
+          description: "Không tìm thấy tài nguyên."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "413":
+          description: "Nội dung vượt giới hạn."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+  /api/conversations/{id}/messages:
+    post:
+      tags: ["Kiosk"]
+      operationId: "appendMessage"
+      summary: "Lưu thêm tin nhắn"
+      description: "Thêm vào hội thoại đã tồn tại; tin nhắn ký có thể kèm chuỗi gloss nguồn."
+      servers:
+        -
+          url: "https://kiosk.example.invalid"
+          description: "Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema: {"type":"string"}
+          description: "Mã hội thoại cục bộ."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/NewMessage"}
+      responses:
+        "201":
+          description: "Tin nhắn đã lưu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Message"}
+        "400":
+          description: "Dữ liệu yêu cầu không hợp lệ."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "403":
+          description: "Nguồn hoặc quyền thao tác không phù hợp."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "404":
+          description: "Không tìm thấy tài nguyên."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "413":
+          description: "Nội dung vượt giới hạn."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "500":
+          description: "Không thể đọc hoặc ghi dữ liệu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+  /api/sign-translation:
+    post:
+      tags: ["Kiosk"]
+      operationId: "draftSentence"
+      summary: "Xin câu tiếng Việt từ chuỗi mã gloss"
+      description: "Không lưu câu vào lịch sử. Dưới bốn gloss trả skipped; khi không có bản dịch, phía gọi cần phân biệt trạng thái với một câu rỗng."
+      servers:
+        -
+          url: "https://kiosk.example.invalid"
+          description: "Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: "object"
+              required: ["ids"]
+              properties:
+                ids:
+                  type: "array"
+                  items: {"type":"integer","minimum":0,"maximum":399}
+                  minItems: 1
+                  maxItems: 100
+      responses:
+        "200":
+          description: "Trạng thái và câu nếu có."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/NeuralDraft"}
+        "400":
+          description: "Dữ liệu yêu cầu không hợp lệ."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "403":
+          description: "Nguồn hoặc quyền thao tác không phù hợp."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "413":
+          description: "Nội dung vượt giới hạn."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+  /api/tts:
+    post:
+      tags: ["Kiosk"]
+      operationId: "speakText"
+      summary: "Đọc văn bản tiếng Việt thành tiếng"
+      description: "Trả dữ liệu âm thanh, không phải đường dẫn; giới hạn 500 ký tự sau khi chuẩn hóa khoảng trắng."
+      servers:
+        -
+          url: "https://kiosk.example.invalid"
+          description: "Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: "object"
+              required: ["text"]
+              properties:
+                text: {"type":"string"}
+      responses:
+        "200":
+          description: "Luồng âm thanh để phát."
+          headers:
+            X-TTS-Engine:
+              schema:
+                type: "string"
+                enum: ["piper","edge-tts"]
+          content:
+            audio/mpeg:
+              schema: {"type":"string","format":"binary"}
+            audio/wav:
+              schema: {"type":"string","format":"binary"}
+        "400":
+          description: "Dữ liệu yêu cầu không hợp lệ."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "403":
+          description: "Nguồn hoặc quyền thao tác không phù hợp."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "404":
+          description: "Không tìm thấy tài nguyên."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "413":
+          description: "Nội dung vượt giới hạn."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "503":
+          description: "Dịch vụ phụ trợ không sẵn sàng."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+  /api/state:
+    get:
+      tags: ["M2"]
+      operationId: "getSigningState"
+      summary: "Lấy trạng thái nhận dạng hiện tại"
+      description: "Giao diện dùng ảnh chụp trạng thái này khi kết nối lại; không phải lịch sử hội thoại."
+      servers:
+        - {"url":"https://m2.example.invalid","description":"Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."}
+      responses:
+        "200":
+          description: "Trạng thái M2."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Snapshot"}
+  /api/session/start:
+    post:
+      tags: ["M2"]
+      operationId: "startSigning"
+      summary: "Bắt đầu phiên nhận dạng"
+      description: "Không gửi thân: dùng camera và thiết lập mặc định; video_path chỉ dành cho đầu vào tệp ở máy chạy M2."
+      servers:
+        - {"url":"https://m2.example.invalid","description":"Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: "object"
+              properties:
+                camera_index: {"type":"integer","default":0}
+                video_path:
+                  type: ["string","null"]
+                realtime_video: {"type":"boolean","default":true}
+                pose_fps_limit:
+                  enum: [10,15,20,null]
+                jitter_ms:
+                  enum: [0,60,160]
+                loss_ms:
+                  enum: [0,80,240,640]
+      responses:
+        "200":
+          description: "Mã phiên và trạng thái."
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required: ["ok","session_id","state"]
+                properties:
+                  ok: {"type":"boolean"}
+                  session_id: {"type":"string"}
+                  state: {"$ref":"#/components/schemas/Snapshot"}
+        "409":
+          description: "Trạng thái hiện tại không cho phép thao tác."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/M2Error"}
+        "422":
+          description: "Dữ liệu không khớp mô hình yêu cầu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/M2Error"}
+  /api/session/utterance/finish:
+    post:
+      tags: ["M2"]
+      operationId: "finishSigningTurn"
+      summary: "Chốt lượt ký đang chọn"
+      description: "Đợi kết quả của lượt chỉ định, không chốt toàn bộ phiên. Nếu đợi quá hạn, bản nháp chưa bị xóa."
+      servers:
+        - {"url":"https://m2.example.invalid","description":"Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: "object"
+              required: ["session_id","utterance_id"]
+              properties:
+                session_id: {"type":"string"}
+                utterance_id: {"type":"string"}
+      responses:
+        "200":
+          description: "Lượt đã chốt xuất hiện trong trạng thái."
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required: ["ok","utterance_id","state"]
+                properties:
+                  ok: {"type":"boolean"}
+                  utterance_id: {"type":"string"}
+                  state: {"$ref":"#/components/schemas/Snapshot"}
+        "409":
+          description: "Trạng thái hiện tại không cho phép thao tác."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/M2Error"}
+        "422":
+          description: "Dữ liệu không khớp mô hình yêu cầu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/M2Error"}
+        "504":
+          description: "Quá thời gian chờ lượt ký."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/M2Error"}
+  /api/session/glosses/{segment_id}/candidate:
+    post:
+      tags: ["M2"]
+      operationId: "chooseGlossCandidate"
+      summary: "Chọn lại nhãn ứng viên của một đoạn"
+      description: "Mã đoạn trên đường dẫn và mã phiên trong thân phải chỉ đúng đoạn cần sửa. Bản ghi trả về dùng cách đặt tên của M2, không phải kiểu SignGloss của kho kiosk."
+      servers:
+        - {"url":"https://m2.example.invalid","description":"Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."}
+      parameters:
+        -
+          name: "segment_id"
+          in: "path"
+          required: true
+          schema: {"type":"string"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: "object"
+              required: ["session_id","label_id"]
+              properties:
+                session_id: {"type":"string"}
+                label_id: {"type":"integer"}
+                allow_closed: {"type":"boolean","default":false}
+      responses:
+        "200":
+          description: "Bản ghi gloss sau khi chọn."
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required: ["gloss"]
+                properties:
+                  gloss: {"type":"object"}
+        "409":
+          description: "Trạng thái hiện tại không cho phép thao tác."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/M2Error"}
+        "422":
+          description: "Dữ liệu không khớp mô hình yêu cầu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/M2Error"}
+  /api/session/stop:
+    post:
+      tags: ["M2"]
+      operationId: "stopSigning"
+      summary: "Dừng phiên nhận dạng"
+      description: "Dừng bộ thu của M2 và trả trạng thái sau xử lý; không xóa hội thoại đã lưu tại kiosk."
+      servers:
+        - {"url":"https://m2.example.invalid","description":"Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."}
+      responses:
+        "200":
+          description: "Trạng thái sau khi dừng."
+          content:
+            application/json:
+              schema:
+                type: "object"
+                required: ["ok","state"]
+                properties:
+                  ok: {"type":"boolean"}
+                  state: {"$ref":"#/components/schemas/Snapshot"}
+  /api/companion:
+    post:
+      tags: ["Companion"]
+      operationId: "useCompanion"
+      summary: "Dùng điện thoại trong cùng cuộc hội thoại với kiosk"
+      description: "Một đường dẫn, nhiều thao tác phân biệt bằng action. invite → Invitation hoặc skipped; pair → token; sync/send → CompanionState; audio → Transcript; disconnect → ok; turn → Created và created; translate → Message. Bảng trong API_CONTRACT.md nêu nguồn gọi, dạng dữ liệu và ràng buộc cho từng thao tác."
+      servers:
+        -
+          url: "https://kiosk.example.invalid"
+          description: "Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."
+      parameters:
+        -
+          name: "action"
+          in: "query"
+          required: true
+          schema:
+            type: "string"
+            enum: ["invite","pair","send","audio","sync","disconnect","turn","translate"]
+          description: "Các thao tác thuộc phạm vi SRS. Thân yêu cầu và quyền thay đổi theo action; xem API_CONTRACT.md."
+        -
+          name: "X-Pair-Token"
+          in: "header"
+          required: false
+          schema: {"type":"string"}
+          description: "Khóa kiosk hoặc điện thoại của lần ghép hiện tại; bắt buộc cho send/audio/sync/disconnect."
+        -
+          name: "X-Revision"
+          in: "header"
+          required: false
+          schema: {"type":"string"}
+          description: "Với sync, gửi revision đã biết để tránh tải lại lịch sử."
+      requestBody:
+        required: false
+        description: "JSON theo action; ứng dụng cũng gửi JSON dưới dạng text/plain. Riêng audio dùng multipart/form-data với đúng một phần file."
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - {"$ref":"#/components/schemas/Invite"}
+                - {"$ref":"#/components/schemas/Pair"}
+                - {"$ref":"#/components/schemas/NewMessage"}
+                - {"$ref":"#/components/schemas/Turn"}
+                - {"$ref":"#/components/schemas/Translate"}
+                -
+                  type: "object"
+                  properties:
+                    live: {"$ref":"#/components/schemas/Live"}
+          text/plain:
+            schema: {"type":"string","description":"Văn bản JSON, cùng cấu trúc trên."}
+          multipart/form-data:
+            schema:
+              type: "object"
+              required: ["file"]
+              properties:
+                file: {"type":"string","format":"binary","description":"WAV, MP3 hoặc FLAC, tối đa 20 MiB."}
+      responses:
+        "200":
+          description: "Kết quả tương ứng với action."
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - {"$ref":"#/components/schemas/Invitation"}
+                  -
+                    type: "object"
+                    required: ["skipped"]
+                    properties:
+                      skipped: {"type":"boolean"}
+                  -
+                    type: "object"
+                    required: ["token"]
+                    properties:
+                      token: {"type":"string"}
+                  - {"$ref":"#/components/schemas/CompanionState"}
+                  - {"$ref":"#/components/schemas/Transcript"}
+                  -
+                    type: "object"
+                    required: ["ok"]
+                    properties:
+                      ok: {"type":"boolean"}
+                  -
+                    type: "object"
+                    required: ["conversation","message","created"]
+                    properties:
+                      conversation: {"$ref":"#/components/schemas/Conversation"}
+                      message: {"$ref":"#/components/schemas/Message"}
+                      created: {"type":"boolean"}
+                  - {"$ref":"#/components/schemas/Message"}
+        "400":
+          description: "Dữ liệu yêu cầu không hợp lệ."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "403":
+          description: "Nguồn hoặc quyền thao tác không phù hợp."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "404":
+          description: "Không tìm thấy tài nguyên."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "409":
+          description: "Trạng thái hiện tại không cho phép thao tác."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "413":
+          description: "Nội dung vượt giới hạn."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "500":
+          description: "Không thể đọc hoặc ghi dữ liệu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+  /api/admin/conversation-sync:
+    post:
+      tags: ["Homelab"]
+      operationId: "receiveConversationChanges"
+      summary: "Nhận các thay đổi hội thoại đã được phép chia sẻ"
+      description: "Chỉ đầu nhận ở chế độ quản trị; thiết bị phải khớp cấu hình và được xác thực. Lô JSON tối đa 160 KiB, gồm 1–12 thao tác theo sequence tăng chặt. Đọc results của từng thao tác, không xem HTTP 200 là xác nhận cả lô."
+      servers:
+        -
+          url: "https://homelab.example.invalid"
+          description: "Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/Batch"}
+      responses:
+        "200":
+          description: "Biên nhận của từng sequence."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Receipt"}
+        "400":
+          description: "Dữ liệu yêu cầu không hợp lệ."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "401":
+          description: "Chưa xác thực."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "404":
+          description: "Không tìm thấy tài nguyên."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "413":
+          description: "Nội dung vượt giới hạn."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "415":
+          description: "Kiểu nội dung không được hỗ trợ."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "500":
+          description: "Không thể đọc hoặc ghi dữ liệu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+      security:
+        -
+          DeviceBearer: []
+    get:
+      tags: ["Homelab"]
+      operationId: "inspectReceivedConversations"
+      summary: "Xem hội thoại mà Homelab đã nhận"
+      description: "Không có id: danh sách, hoặc trang kết quả nếu paginated=1, hoặc nhật ký nếu view=changes. Có id: lấy chi tiết bằng row_id của Homelab, không dùng UUID ở Pi. Các trường lọc chuyên sâu của dashboard nằm ngoài phạm vi tài liệu."
+      servers:
+        -
+          url: "https://homelab.example.invalid"
+          description: "Địa chỉ minh họa; thay bằng địa chỉ của dịch vụ trong cấu hình thực tế."
+      parameters:
+        -
+          name: "id"
+          in: "query"
+          required: false
+          schema: {"type":"string"}
+        -
+          name: "paginated"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            enum: ["1"]
+        -
+          name: "view"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            enum: ["changes"]
+        -
+          name: "page"
+          in: "query"
+          required: false
+          schema: {"type":"integer"}
+        -
+          name: "pageSize"
+          in: "query"
+          required: false
+          schema: {"type":"integer"}
+      responses:
+        "200":
+          description: "Danh sách, chi tiết hoặc trang dữ liệu kèm thống kê đồng bộ."
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  -
+                    type: "array"
+                    items: {"$ref":"#/components/schemas/Conversation"}
+                  - {"$ref":"#/components/schemas/Detail"}
+                  -
+                    type: "object"
+                    required: ["items","syncStatus"]
+                    properties:
+                      items:
+                        type: "array"
+                        items: {"type":"object"}
+                      syncStatus: {"$ref":"#/components/schemas/SyncStatus"}
+        "401":
+          description: "Chưa xác thực."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "403":
+          description: "Nguồn hoặc quyền thao tác không phù hợp."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "404":
+          description: "Không tìm thấy tài nguyên."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+        "500":
+          description: "Không thể đọc hoặc ghi dữ liệu."
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ApiError"}
+      security:
+        -
+          AdminHttps: []
+        -
+          AdminHttp: []
+components:
+  securitySchemes:
+    DeviceBearer: {"type":"http","scheme":"bearer","description":"Thông tin xác thực riêng cho luồng nhận từ thiết bị."}
+    AdminHttps: {"type":"apiKey","in":"cookie","name":"__Host-pbl6_admin","description":"Cookie phiên ở đường HTTPS."}
+    AdminHttp: {"type":"apiKey","in":"cookie","name":"pbl6_admin","description":"Cookie phiên ở cấu hình cục bộ tương ứng."}
+  schemas:
+    ApiError:
+      type: "object"
+      required: ["error"]
+      properties:
+        error:
+          type: "object"
+          required: ["code","message"]
+          properties:
+            code: {"type":"string"}
+            message: {"type":"string"}
+    M2Error:
+      type: "object"
+      required: ["detail"]
+      properties:
+        detail:
+          anyOf:
+            - {"type":"string"}
+            -
+              type: "array"
+              items: {"type":"object"}
+    Conversation:
+      type: "object"
+      required: ["id","title","createdAt","updatedAt","messageCount"]
+      properties:
+        id: {"type":"string"}
+        title: {"type":"string"}
+        createdAt: {"type":"string","format":"date-time"}
+        updatedAt: {"type":"string","format":"date-time"}
+        messageCount: {"type":"integer"}
+        sharingEnabled: {"type":"boolean"}
+    Gloss:
+      type: "object"
+      required: ["segmentId","utteranceId","label","labelId","originalLabel","status","top3"]
+      properties:
+        segmentId: {"type":"string"}
+        utteranceId: {"type":"string"}
+        label: {"type":"string"}
+        labelId: {"type":"integer"}
+        originalLabel: {"type":"string"}
+        status:
+          type: "string"
+          enum: ["recognized","unconfirmed","confirmed"]
+        top3:
+          type: "array"
+          items:
+            type: "object"
+            required: ["label","label_id","score"]
+            properties:
+              label: {"type":"string"}
+              label_id: {"type":"integer"}
+              score: {"type":"number","minimum":0,"maximum":1}
+          maxItems: 3
+    SignSentence:
+      type: "object"
+      required: ["sourceGlossText","generatedText","model","requestId"]
+      properties:
+        sourceGlossText: {"type":"string"}
+        generatedText: {"type":"string"}
+        model: {"type":"string"}
+        requestId: {"type":"string"}
+        confirmedAt: {"type":"string","format":"date-time"}
+    Message:
+      type: "object"
+      required: ["id","conversationId","text","createdAt","sources"]
+      properties:
+        id: {"type":"string"}
+        conversationId: {"type":"string"}
+        text: {"type":"string"}
+        createdAt: {"type":"string","format":"date-time"}
+        sources:
+          type: "array"
+          items:
+            type: "string"
+            enum: ["voice","keyboard","sign","external"]
+        signGlosses:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Gloss"}
+        signSentence: {"$ref":"#/components/schemas/SignSentence"}
+        signTurn:
+          type: "object"
+          required: ["key","status"]
+          properties:
+            key: {"type":"string"}
+            status:
+              type: "string"
+              enum: ["literal","pending","translated","abstain","unavailable"]
+            warnings:
+              type: "array"
+              items:
+                type: "string"
+                enum: ["signed-time","extra-time","signed-negation"]
+    NewMessage:
+      type: "object"
+      required: ["text"]
+      properties:
+        text: {"type":"string","minLength":1}
+        sources:
+          type: "array"
+          items:
+            type: "string"
+            enum: ["voice","keyboard","sign","external"]
+        clientRequestId: {"type":"string"}
+        signGlosses:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Gloss"}
+        signSentence: {"$ref":"#/components/schemas/SignSentence"}
+    Created:
+      type: "object"
+      required: ["conversation","message"]
+      properties:
+        conversation: {"$ref":"#/components/schemas/Conversation"}
+        message: {"$ref":"#/components/schemas/Message"}
+    Detail:
+      type: "object"
+      required: ["conversation","messages"]
+      properties:
+        conversation: {"$ref":"#/components/schemas/Conversation"}
+        messages:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Message"}
+    NeuralDraft:
+      anyOf:
+        -
+          type: "object"
+          required: ["status","text","warnings"]
+          properties:
+            status:
+              type: "string"
+              enum: ["translated"]
+            text: {"type":"string"}
+            warnings:
+              type: "array"
+              items:
+                type: "string"
+                enum: ["signed-time","extra-time","signed-negation"]
+        -
+          type: "object"
+          required: ["status"]
+          properties:
+            status:
+              type: "string"
+              enum: ["skipped","disabled","unavailable","abstain"]
+    Snapshot:
+      type: "object"
+      required: ["session_id","running","draining","segmenter_state","glosses","utterances"]
+      properties:
+        session_id:
+          type: ["string","null"]
+        running: {"type":"boolean"}
+        draining: {"type":"boolean"}
+        segmenter_state: {"type":"string"}
+        glosses:
+          type: "array"
+          items: {"type":"object"}
+        utterances:
+          type: "array"
+          items: {"type":"object"}
+      description: "Các trường mà giao diện dùng để khôi phục phiên; dịch vụ còn trả thông tin chẩn đoán."
+    Invite:
+      type: "object"
+      required: ["conversationId"]
+      properties:
+        conversationId:
+          type: ["string","null"]
+        automatic: {"type":"boolean"}
+    Pair:
+      anyOf:
+        -
+          type: "object"
+          required: ["code"]
+          properties:
+            code: {"type":"string"}
+        -
+          type: "object"
+          required: ["secret"]
+          properties:
+            secret: {"type":"string"}
+    Turn:
+      type: "object"
+      required: ["conversationId","session","glosses"]
+      properties:
+        conversationId:
+          type: ["string","null"]
+        session: {"type":"string"}
+        glosses:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Gloss"}
+          minItems: 1
+        c1:
+          type: "array"
+          items: {}
+    Translate:
+      type: "object"
+      required: ["conversationId","messageId"]
+      properties:
+        conversationId: {"type":"string"}
+        messageId: {"type":"string"}
+    Invitation:
+      type: "object"
+      required: ["token","code","url","expires","email","publicLink"]
+      properties:
+        token: {"type":"string"}
+        code: {"type":"string"}
+        url: {"type":"string"}
+        expires: {"type":"integer"}
+        email: {"type":"boolean"}
+        publicLink: {"type":"boolean"}
+    Live:
+      type: "object"
+      required: ["session","connected","running","draining","state","glosses"]
+      properties:
+        session:
+          type: ["string","null"]
+        connected: {"type":"boolean"}
+        running: {"type":"boolean"}
+        draining: {"type":"boolean"}
+        state: {"type":"string"}
+        glosses:
+          type: "array"
+          items: {"type":"object"}
+    CompanionState:
+      type: "object"
+      required: ["paired","revision"]
+      properties:
+        paired: {"type":"boolean"}
+        revision: {"type":"integer"}
+        conversation: {"$ref":"#/components/schemas/Conversation"}
+        messages:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Message"}
+        maxRecordSeconds: {"type":"integer"}
+        live: {"$ref":"#/components/schemas/Live"}
+    Transcript:
+      type: "object"
+      required: ["sessionId","fileName","text","status","provider","language","model","requestId","audioSeconds","requestMs"]
+      properties:
+        sessionId: {"type":"string"}
+        fileName: {"type":"string"}
+        text: {"type":"string"}
+        status:
+          type: "string"
+          enum: ["completed","completed_empty"]
+        provider:
+          type: "string"
+          enum: ["deepgram"]
+        language:
+          type: "string"
+          enum: ["vi"]
+        model:
+          type: "string"
+          enum: ["nova-3","nova-2"]
+        requestId:
+          type: ["string","null"]
+        audioSeconds:
+          type: ["number","null"]
+        requestMs: {"type":"number"}
+        partial: {"type":"boolean"}
+    WireMessage:
+      type: "object"
+      required: ["id","text","createdAt","sources"]
+      properties:
+        id: {"type":"string","format":"uuid"}
+        text: {"type":"string","minLength":1,"maxLength":2000}
+        createdAt: {"type":"string","format":"date-time"}
+        sources:
+          type: "array"
+          items:
+            type: "string"
+            enum: ["voice","keyboard","sign","external"]
+          minItems: 1
+          maxItems: 4
+    SyncChange:
+      oneOf:
+        -
+          type: "object"
+          required: ["sequence","id","time","kind","title","createdAt","message"]
+          properties:
+            sequence: {"type":"integer","minimum":1}
+            id: {"type":"string","format":"uuid"}
+            time: {"type":"string","format":"date-time"}
+            kind:
+              type: "string"
+              enum: ["create"]
+            title: {"type":"string","minLength":1,"maxLength":80}
+            createdAt: {"type":"string","format":"date-time"}
+            message: {"$ref":"#/components/schemas/WireMessage"}
+        -
+          type: "object"
+          required: ["sequence","id","time","kind","message"]
+          properties:
+            sequence: {"type":"integer","minimum":1}
+            id: {"type":"string","format":"uuid"}
+            time: {"type":"string","format":"date-time"}
+            kind:
+              type: "string"
+              enum: ["message"]
+            message: {"$ref":"#/components/schemas/WireMessage"}
+        -
+          type: "object"
+          required: ["sequence","id","time","kind","title"]
+          properties:
+            sequence: {"type":"integer","minimum":1}
+            id: {"type":"string","format":"uuid"}
+            time: {"type":"string","format":"date-time"}
+            kind:
+              type: "string"
+              enum: ["rename"]
+            title: {"type":"string","minLength":1,"maxLength":80}
+        -
+          type: "object"
+          required: ["sequence","id","time","kind"]
+          properties:
+            sequence: {"type":"integer","minimum":1}
+            id: {"type":"string","format":"uuid"}
+            time: {"type":"string","format":"date-time"}
+            kind:
+              type: "string"
+              enum: ["delete"]
+    Batch:
+      type: "object"
+      required: ["device","stream","batchId","changes"]
+      properties:
+        device: {"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"}
+        stream: {"type":"string","format":"uuid"}
+        batchId: {"type":"string","format":"uuid"}
+        changes:
+          type: "array"
+          items: {"$ref":"#/components/schemas/SyncChange"}
+          minItems: 1
+          maxItems: 12
+    Receipt:
+      type: "object"
+      required: ["device","stream","batchId","results"]
+      properties:
+        device: {"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"}
+        stream: {"type":"string","format":"uuid"}
+        batchId: {"type":"string","format":"uuid"}
+        results:
+          type: "array"
+          items:
+            type: "object"
+            required: ["sequence","status"]
+            properties:
+              sequence: {"type":"integer"}
+              status:
+                type: "string"
+                enum: ["saved","duplicate","conflict","missing_conversation","blocked"]
+    SyncStatus:
+      type: "object"
+      required: ["lastReceivedAt","totalReceipts","activeConversations","deletedConversations"]
+      properties:
+        lastReceivedAt:
+          type: ["string","null"]
+        totalReceipts: {"type":"integer"}
+        activeConversations: {"type":"integer"}
+        deletedConversations: {"type":"integer"}
