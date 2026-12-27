@@ -91,6 +91,8 @@ class C1Pair:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", type=Path, help="Only classify the deployment reference NPZ")
+    parser.add_argument("--pose-max-in-flight", type=int, choices=(1, 2), default=2,
+                        help="Number of in-flight WebSocket pose frames (1 or 2)")
     args = parser.parse_args()
     # The kiosk service runs with slr-m2 as its working directory.
     sys.path.insert(0, str(Path.cwd()))
@@ -115,7 +117,7 @@ def main():
                                        fallback_threshold_seconds=0)
     app = create_app(runtime_controller=controller, inference_mode="pi-split",
                      vision_backend_url=vision_url, utterance_rest=4.0,
-                     pose_transport="websocket", pose_max_in_flight=1)
+                     pose_transport="websocket", pose_max_in_flight=args.pose_max_in_flight)
     uvicorn.run(app, host="127.0.0.1", port=8765)
 
 

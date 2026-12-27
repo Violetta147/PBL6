@@ -261,3 +261,31 @@ def test_video_to_c1(monkeypatch, fps, drop):
         assert gloss["quality"]["resampled_frames"] == (gloss["source_frames"]-1)*25//fps + 1
         print("Dài", gloss["raw"]["confidence"], gloss["source_frames"], "frames")
         json.dumps(snap, allow_nan=False)
+
+
+def test_pipelined_front_dtw_in_flight_two():
+    app = create_app(
+        inference_mode="pi-split",
+        vision_backend_url="http://testserver",
+        learned_segmentation=True,
+        pose_transport="websocket",
+        pose_max_in_flight=2,
+        preload_model=False,
+    )
+    assert app.state.manager._pipelined_pose_client is not None
+    client = RemotePoseClient("http://testserver", transport="websocket", learned_segmentation=True)
+    fake_ws = __import__("unittest.mock").mock.MagicMock()
+    replies = [
+        json.dumps({"seq": 1, "pose": [[0.1, 0.2]] * 8, "visibility": [0.9] * 8, "front_dtw_v1": [[0.04, 0]]}),
+        json.dumps({"seq": 2, "pose": [[0.2, 0.3]] * 8, "visibility": [0.8] * 8, "front_dtw_v1": [[0.08, 1]]}),
+    ]
+    fake_ws.recv.side_effect = replies
+    with patch("deployment.m2.remote_clients.connect", return_value=fake_ws):
+        bgr = np.zeros((16, 16, 3), np.uint8)
+        d1 = client.send_pose_frame(bgr, "s1", ts=0.04, seq=1, run_hands=False, timing=None)
+        d2 = client.send_pose_frame(bgr, "s1", ts=0.08, seq=2, run_hands=False, timing=None)
+        r1 = client.receive_pose("s1", 1, d1, None, wait_seconds=0.1)
+        r2 = client.receive_pose("s1", 2, d2, None, wait_seconds=0.1)
+    assert r1[2] == [[0.04, 0]]
+    assert r2[2] == [[0.08, 1]]
+    client.close()

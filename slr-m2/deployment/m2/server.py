@@ -233,9 +233,9 @@ def create_app(
     learned_segmentation: bool = False,
     event_listener: Callable[[dict[str, Any]], None] | None = None,
 ) -> FastAPI:
-    if learned_segmentation and (pose_transport != "websocket" or pose_max_in_flight != 1
+    if learned_segmentation and (pose_transport != "websocket" or pose_max_in_flight not in (1, 2)
                                  or inference_mode != "pi-split"):
-        raise ValueError("front_dtw_v1 requires pi-split with one in-flight WebSocket frame")
+        raise ValueError("front_dtw_v1 requires pi-split with 1 or 2 in-flight WebSocket frames")
     if pose_max_in_flight not in (1, 2):
         raise ValueError("pose_max_in_flight must be 1 or 2")
     if pose_max_in_flight == 2 and (
