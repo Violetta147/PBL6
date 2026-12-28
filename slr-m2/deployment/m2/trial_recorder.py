@@ -4,36 +4,42 @@ from __future__ import annotations
 
 import hashlib
 import json
-import queue
 import threading
+from collections import deque
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 
-class TrialRecorder:
-    """One producer, one writer, and one close/finish owner per camera session."""
+MAX_TRIAL_FRAME_BYTES = 2 * 1024**3
 
-    def __init__(self, path: Path, fps: float) -> None:
+
+class TrialRecorder:
+    """Retain camera frames during capture and export only after recognition drains."""
+
+    def __init__(self, path: Path, fps: float, *, max_bytes: int = MAX_TRIAL_FRAME_BYTES) -> None:
         self._path = path
         self._staging = path.with_name(f".{path.stem}.partial{path.suffix}")
         self._fps = fps
-        self._frames: queue.Queue[tuple[float, np.ndarray]] = queue.Queue(maxsize=13)
-        self._closed = threading.Event()
+        self._frames: deque[tuple[float, np.ndarray]] = deque()
+        self._frame_bytes = 0
+        self._max_bytes = max_bytes
+        self._closed = False
         self._lock = threading.Lock()
         self._error: str | None = None
         self._written = 0
-        self._worker = threading.Thread(target=self._run, name="m2-trial-recorder", daemon=True)
-        self._worker.start()
 
     def offer(self, timestamp: float, frame: np.ndarray) -> None:
-        if self._closed.is_set() or self._error is not None:
-            return
-        try:
-            self._frames.put_nowait((timestamp, frame))
-        except queue.Full:
-            self.fail("Trial recording queue is full. The recording is incomplete.")
+        with self._lock:
+            if self._closed or self._error is not None:
+                return
+            if self._frame_bytes + frame.nbytes > self._max_bytes:
+                self._error = "Trial recording RAM limit exceeded. The recording is incomplete."
+                return
+            # The live camera supplies a fresh frame and its other consumers only read it.
+            self._frames.append((timestamp, frame))
+            self._frame_bytes += frame.nbytes
 
     def fail(self, reason: str) -> None:
         with self._lock:
@@ -41,10 +47,21 @@ class TrialRecorder:
                 self._error = reason
 
     def close(self) -> None:
-        self._closed.set()
+        with self._lock:
+            self._closed = True
 
-    def finish(self, timeout: float) -> dict:
-        self._worker.join(timeout=timeout)
+    def finish(self, timeout: float = 300.0) -> dict:
+        with self._lock:
+            self._closed = True
+            frames, self._frames = self._frames, deque()
+            self._frame_bytes = 0
+            if self._error is not None:
+                return {"error": self._error}
+            if not frames:
+                return {"error": "No camera frames were captured."}
+        worker = threading.Thread(target=self._run, args=(frames,), name="m2-trial-recorder", daemon=True)
+        worker.start()
+        worker.join(timeout=timeout)
         with self._lock:
             if self._written == 0 and self._error is None:
                 self._error = "Trial recording did not finish in time."
@@ -79,9 +96,9 @@ class TrialRecorder:
             except OSError:
                 pass
 
-    def _run(self) -> None:
+    def _run(self, frames: deque[tuple[float, np.ndarray]]) -> None:
         try:
-            timestamps, digests = self._write()
+            timestamps, digests = self._write(frames)
             if self._error is not None:
                 return
             self._verify(digests)
@@ -92,21 +109,17 @@ class TrialRecorder:
         except (OSError, ValueError, cv2.error) as error:
             self.fail(f"Cannot save trial recording: {error}")
         finally:
+            frames.clear()
             if not self._written:
                 self._discard(self._staging)
 
-    def _write(self) -> tuple[list[float], list[bytes]]:
+    def _write(self, frames: deque[tuple[float, np.ndarray]]) -> tuple[list[float], list[bytes]]:
         writer = None
         timestamps: list[float] = []
         digests: list[bytes] = []
         try:
-            while self._error is None:
-                try:
-                    timestamp, frame = self._frames.get(timeout=0.05)
-                except queue.Empty:
-                    if self._closed.is_set() and self._frames.empty():
-                        break
-                    continue
+            while frames and self._error is None:
+                timestamp, frame = frames.popleft()
                 if writer is None:
                     height, width = frame.shape[:2]
                     self._staging.parent.mkdir(parents=True, exist_ok=True)

@@ -695,15 +695,18 @@ class LiteObservationTests(unittest.TestCase):
             manager.stop_session()
 
     def test_recorder_preserves_frames_and_timestamps_over_twenty_seconds(self):
-        timestamps = [0.02, 0.09, 20.41, 25.81]
-        frames = [np.full((32, 32, 3), value, np.uint8) for value in (12, 111, 18, 90)]
+        timestamps = [0.02, *(index * 0.04 for index in range(1, 15)), 20.41, 25.81]
+        frames = [np.full((32, 32, 3), index * 7, np.uint8) for index in range(len(timestamps))]
         with TemporaryDirectory() as directory:
             video = Path(directory) / "live-test.mkv"
-            recorder = TrialRecorder(video, 25)
-            for timestamp, frame in zip(timestamps, frames):
-                recorder.offer(timestamp, frame)
-            recorder.close()
-            self.assertEqual(recorder.finish(5), {"video": str(video), "frames": len(frames)})
+            with mock.patch("deployment.m2.trial_recorder.cv2.VideoWriter", wraps=cv2.VideoWriter) as writer:
+                recorder = TrialRecorder(video, 25)
+                for timestamp, frame in zip(timestamps, frames):
+                    recorder.offer(timestamp, frame)
+                recorder.close()
+                writer.assert_not_called()
+                self.assertEqual(recorder.finish(5), {"video": str(video), "frames": len(frames)})
+                writer.assert_called_once()
             sidecar = video.with_suffix(".timestamps.json")
             self.assertEqual(json.loads(sidecar.read_text(encoding="utf-8")), timestamps)
             reader = cv2.VideoCapture(str(video))
@@ -716,27 +719,18 @@ class LiteObservationTests(unittest.TestCase):
             finally:
                 reader.release()
 
-    def test_queue_overflow_is_recording_error_and_next_recording_works(self):
+    def test_ram_limit_is_recording_error_and_next_recording_works(self):
         frame = np.zeros((32, 32, 3), np.uint8)
         with TemporaryDirectory() as directory:
             video = Path(directory) / "live-overflow.mkv"
-            writable = threading.Event()
-            original_write = TrialRecorder._write
-
-            def delayed_write(recorder):
-                writable.wait(timeout=3)
-                return original_write(recorder)
-
-            with mock.patch.object(TrialRecorder, "_write", delayed_write):
-                recorder = TrialRecorder(video, 25)
-                try:
-                    for index in range(14):
-                        recorder.offer(index / 25, frame)
-                    recorder.close()
-                finally:
-                    writable.set()
-                self.assertIn("queue is full", recorder.finish(5)["error"])
-                self.assertEqual(list(Path(directory).iterdir()), [])
+            recorder = TrialRecorder(video, 25, max_bytes=frame.nbytes)
+            recorder.offer(0.1, frame)
+            recorder.offer(0.2, frame)
+            recorder.close()
+            with mock.patch("deployment.m2.trial_recorder.cv2.VideoWriter") as writer:
+                self.assertIn("RAM limit exceeded", recorder.finish(5)["error"])
+                writer.assert_not_called()
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
             next_video = Path(directory) / "live-next.mkv"
             next_recorder = TrialRecorder(next_video, 25)
@@ -1131,8 +1125,21 @@ class LinuxCameraProbeTests(unittest.TestCase):
             time.sleep(0.14)
             return [[0.5, 0.5, 0.0]] * 8, [0.95] * 8
 
+        order = []
+        release_c1 = threading.Event()
+        original_export = TrialRecorder._run
+
+        def classify(*_args, **_kwargs):
+            release_c1.wait(timeout=2)
+            order.append("C1")
+            return {"rejection_reason": "probe", "quality": {}}
+
+        def export(recorder, frames):
+            order.append("FFV1")
+            original_export(recorder, frames)
+
         service = LiveSessionManager(
-            classifier_fn=lambda *_a, **_k: {},
+            classifier_fn=classify,
             pose_provider=slow_pose,
             ring_seconds=0.25,
         )
@@ -1159,14 +1166,28 @@ class LinuxCameraProbeTests(unittest.TestCase):
             TemporaryDirectory() as directory,
             mock.patch.dict(os.environ, {"PBL6_TRIAL_RECORDING_DIR": directory}),
             mock.patch.object(service, "_open_capture", return_value=_FastFakeCap()),
+            mock.patch.object(TrialRecorder, "_run", export),
         ):
             service.start_camera_session(camera_index=0)
             time.sleep(0.7)
-            snap = service.stop_session(wait_timeout=5.0)
+            service._enqueue_work({
+                "kind": "segment",
+                "segment": {"segment_id": "1", "utterance_id": "0", "start": 0.5, "end": 0.6},
+                "frames": [dummy_frame],
+                "timestamps": [0.5],
+                "enqueued_at": time.perf_counter(),
+            })
+            release = threading.Timer(0.2, release_c1.set)
+            release.start()
+            try:
+                snap = service.stop_session(wait_timeout=5.0)
+            finally:
+                release.cancel()
             recording = snap["trial_recording"]
             timestamps = json.loads(Path(recording["video"]).with_suffix(".timestamps.json").read_text(encoding="utf-8"))
             ring_frames, ring_times = service._ring.slice(0.0, 10.0)
 
+        self.assertEqual(order, ["C1", "FFV1"])
         self.assertFalse(snap["running"])
         self.assertEqual(recording["frames"], len(timestamps))
         self.assertGreater(len(timestamps), len(ring_frames))

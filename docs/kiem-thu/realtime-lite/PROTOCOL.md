@@ -35,7 +35,7 @@ Không gộp số đo lite-01 và lite-02 theo mã mẫu vì một số câu đ�
 
 ## Chuẩn bị trước khi chạy
 
-1. Trước khi đo, tích hợp **chức năng lưu bản ghi realtime** vào bản dùng để kiểm thử với thuật toán mới nhất. Kiểm tra một lượt ngắn: video phải đủ đầu và cuối. Bản dùng bộ ghi độc lập phải lưu đủ từ lúc camera bắt đầu đến lúc bấm Dừng, kể cả phiên dài hơn 20 giây. Trước khi lấy lượt tính điểm, xác nhận một lượt dài hơn 20 giây có đủ đầu và cuối, số frame khớp số timestamp và replay đọc được. Nếu mục trial_recording báo lỗi, ghi lại lý do và quay lại lượt đó sau khi xử lý.
+1. Trước khi đo, tích hợp **chức năng lưu bản ghi realtime** vào bản dùng để kiểm thử với thuật toán mới nhất. Kiểm tra một lượt ngắn: video phải đủ đầu và cuối. Bộ ghi giữ frame và timestamp gốc trong RAM, tối đa 2 GiB mỗi phiên. Sau khi bấm Dừng và C1 xử lý xong, Pi nén FFV1 và kiểm tra video trước khi báo sẵn sàng replay. Bản quay phải đủ từ lúc camera bắt đầu đến lúc bấm Dừng, kể cả phiên dài hơn 20 giây. Trước khi lấy lượt tính điểm, xác nhận một lượt dài hơn 20 giây có đủ đầu và cuối, số frame khớp số timestamp và replay đọc được. Nếu mục trial_recording báo lỗi, ghi lại lý do và quay lại lượt đó sau khi xử lý.
    - **[AGENT]** Đối chiếu số mốc thời gian trong file với số frame của bản ghi.
 2. Ba người tập đúng chuỗi gloss trong manifest. Chạy thử thao tác mở phiên, lưu bản ghi và phát lại trên laptop trước khi tính điểm. Ghi lượt tập riêng.
 3. **[AGENT]** Ghi mã cấu hình cùng phiên bản code, máy chạy realtime và offline, camera, mô hình và cấu hình tách đoạn. Đối chiếu để realtime và offline dùng cùng mô hình và cấu hình tách đoạn.

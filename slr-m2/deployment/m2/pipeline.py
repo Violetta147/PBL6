@@ -678,10 +678,13 @@ class LiveSessionManager:
         # Push deterministic end sentinel so FIFO worker drains all queued segments first.
         self._work_queue.put({"kind": "session_end", "timestamp": self._segmenter.last or 0.0})
 
-        deadline = time.monotonic() + wait_timeout
         if worker_thread is not None and worker_thread.is_alive() and worker_thread is not threading.current_thread():
-            worker_thread.join(timeout=max(0.0, deadline - time.monotonic()))
-        recording = recorder.finish(max(0.0, deadline - time.monotonic())) if recorder is not None else None
+            worker_thread.join(timeout=wait_timeout)
+        recording = None
+        if recorder is not None:
+            if worker_thread is not None and worker_thread.is_alive():
+                recorder.fail("Recognition did not finish before trial video export.")
+            recording = recorder.finish()
 
         with self._state_lock:
             self._trial_recording = recording
