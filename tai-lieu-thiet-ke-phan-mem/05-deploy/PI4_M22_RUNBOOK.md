@@ -268,6 +268,22 @@ PBL6_STT_RUNTIME_OS=linux HOSTNAME=0.0.0.0 PORT=3100 ~/.local/node/bin/node ~/PB
 
 ---
 
+### 3.4 Kiosk Chromium dành cho bộ Lite
+
+Kiosk Lite dùng Chromium qua XWayland với bộ dựng phần mềm. Dùng cấu hình này trên Pi labwc đã xác minh đường X11 hiển thị được giao diện. Launcher đợi Web UI ở cổng 3100 sẵn sàng và giữ hồ sơ Chromium Lite trong `~/.cache/pbl6-lite-kiosk`.
+
+Từ gốc repo trên Pi, cài user service và mục khởi động cùng phiên desktop.
+
+```bash
+systemctl --user stop pbl6-lite-kiosk.service  # chỉ chạy nếu đang có phiên kiosk cũ
+install -Dm644 slr-m2/deployment/m2/pbl6-lite-kiosk.service ~/.config/systemd/user/pbl6-lite-kiosk.service
+install -Dm644 slr-m2/deployment/m2/pbl6-lite-kiosk.desktop ~/.config/autostart/pbl6-lite-kiosk.desktop
+systemctl --user daemon-reload
+systemctl --user start pbl6-lite-kiosk.service
+```
+
+Với bộ Lite, gọi `pi_start.sh --no-kiosk` khi cần khởi động stack dùng chung để phiên desktop chỉ mở Chromium Lite. Xác nhận giao diện xuất hiện và nút **Bắt đầu ký** sẵn sàng trước khi ký. Để chạy lại riêng Chromium, dùng `systemctl --user restart pbl6-lite-kiosk.service`.
+
 ## 4. Đường OTA cập nhật model `best.pt` sau này
 
 `BoneClassifier` kiểm tra SHA-256 trước khi nạp mô hình. Khi phát hành checkpoint `07b` mới cho Pi 4B, thay thư mục:

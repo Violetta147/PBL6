@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=PBL6 Lite kiosk
+Exec=/usr/bin/systemctl --user start pbl6-lite-kiosk.service
