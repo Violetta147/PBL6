@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from queue import Empty, Queue
 import subprocess
 import sys
@@ -33,6 +34,7 @@ from deployment.m2.pipeline import LiveSessionManager
 from deployment.m2.pose_wire import POSE_FRAME_HEADER, POSE_MEASURE
 from deployment.m2.remote_clients import RemotePoseClient, SplitClassifierClient
 from deployment.m2.server import create_app
+from deployment.m2.trial_recorder import TrialRecorder
 from deployment.m2.vision_backend import create_vision_app
 
 SAMPLE_CLIP = Path(os.environ.get("PBL6_M2_SAMPLE_CLIP", ROOT.parent / "slr-app/MVP/local_data/014159.mp4"))
@@ -665,6 +667,83 @@ class M2RealSplitParityTests(unittest.TestCase):
         )
 
 
+class LiteObservationTests(unittest.TestCase):
+    def test_state_preserves_rescue_flag_for_accepted_rejected_and_unclassified_segments(self):
+        accepted = dict(top1_label="Nước", top1_id=1, confidence=0.91, low_confidence=False, top5=[],
+                        crop_rescue=True)
+        rejected = dict(top1_label="Uống", top1_id=2, confidence=0.31, rejection_reason="low_confidence",
+                        quality={}, crop_rescue=False)
+        app = create_app(classifier_fn=mock.Mock(side_effect=[accepted, rejected]))
+        manager = app.state.manager
+        manager.start_manual_session()
+        try:
+            for index in (1, 2):
+                segment = dict(segment_id=str(index), utterance_id="0", start=0.0, end=1.0,
+                               movement_start=0.1, movement_end=0.9)
+                manager._enqueue_work(dict(kind="segment", segment=segment, frames=[], timestamps=[],
+                                           enqueued_at=time.perf_counter()))
+            manager._work_queue.join()
+            manager._handle_segmenter_event(dict(status="incomplete", segment_id="3",
+                                                  utterance_id="0", reason="tracking_loss"))
+            with TestClient(app) as client:
+                state = client.get("/api/state").json()
+            self.assertIs(state["glosses"][0]["crop_rescue"], True)
+            self.assertIs(state["incomplete_events"][0]["crop_rescue"], False)
+            self.assertEqual(state["incomplete_events"][0]["quality"]["top1_label"], "Uống")
+            self.assertIsNone(state["incomplete_events"][1]["crop_rescue"])
+        finally:
+            manager.stop_session()
+
+    def test_recorder_preserves_frames_and_timestamps_over_twenty_seconds(self):
+        timestamps = [0.02, 0.09, 20.41, 25.81]
+        frames = [np.full((32, 32, 3), value, np.uint8) for value in (12, 111, 18, 90)]
+        with TemporaryDirectory() as directory:
+            video = Path(directory) / "live-test.mkv"
+            recorder = TrialRecorder(video, 25)
+            for timestamp, frame in zip(timestamps, frames):
+                recorder.offer(timestamp, frame)
+            recorder.close()
+            self.assertEqual(recorder.finish(5), {"video": str(video), "frames": len(frames)})
+            sidecar = video.with_suffix(".timestamps.json")
+            self.assertEqual(json.loads(sidecar.read_text(encoding="utf-8")), timestamps)
+            reader = cv2.VideoCapture(str(video))
+            try:
+                for frame in frames:
+                    ok, decoded = reader.read()
+                    self.assertTrue(ok)
+                    np.testing.assert_array_equal(decoded, frame)
+                self.assertFalse(reader.read()[0])
+            finally:
+                reader.release()
+
+    def test_queue_overflow_is_recording_error_and_next_recording_works(self):
+        frame = np.zeros((32, 32, 3), np.uint8)
+        with TemporaryDirectory() as directory:
+            video = Path(directory) / "live-overflow.mkv"
+            writable = threading.Event()
+            original_write = TrialRecorder._write
+
+            def delayed_write(recorder):
+                writable.wait(timeout=3)
+                return original_write(recorder)
+
+            with mock.patch.object(TrialRecorder, "_write", delayed_write):
+                recorder = TrialRecorder(video, 25)
+                try:
+                    for index in range(14):
+                        recorder.offer(index / 25, frame)
+                    recorder.close()
+                finally:
+                    writable.set()
+                self.assertIn("queue is full", recorder.finish(5)["error"])
+                self.assertEqual(list(Path(directory).iterdir()), [])
+
+            next_video = Path(directory) / "live-next.mkv"
+            next_recorder = TrialRecorder(next_video, 25)
+            next_recorder.offer(0.1, frame)
+            next_recorder.close()
+            self.assertEqual(next_recorder.finish(5)["frames"], 1)
+
 class LinuxCameraProbeTests(unittest.TestCase):
     def test_live_websocket_can_send_second_frame_before_first_reply(self):
         frame = np.zeros((16, 16, 3), dtype=np.uint8)
@@ -1055,6 +1134,7 @@ class LinuxCameraProbeTests(unittest.TestCase):
         service = LiveSessionManager(
             classifier_fn=lambda *_a, **_k: {},
             pose_provider=slow_pose,
+            ring_seconds=0.25,
         )
         dummy_frame = np.full((120, 160, 3), 24, dtype=np.uint8)
 
@@ -1075,14 +1155,24 @@ class LinuxCameraProbeTests(unittest.TestCase):
             def release(self) -> None:
                 pass
 
-        with mock.patch.object(service, "_open_capture", return_value=_FastFakeCap()):
+        with (
+            TemporaryDirectory() as directory,
+            mock.patch.dict(os.environ, {"PBL6_TRIAL_RECORDING_DIR": directory}),
+            mock.patch.object(service, "_open_capture", return_value=_FastFakeCap()),
+        ):
             service.start_camera_session(camera_index=0)
-            time.sleep(0.55)
-            ring_frames, _ = service._ring.slice(0.0, 10.0)
-            snap = service.stop_session(wait_timeout=3.0)
+            time.sleep(0.7)
+            snap = service.stop_session(wait_timeout=5.0)
+            recording = snap["trial_recording"]
+            timestamps = json.loads(Path(recording["video"]).with_suffix(".timestamps.json").read_text(encoding="utf-8"))
+            ring_frames, ring_times = service._ring.slice(0.0, 10.0)
 
         self.assertFalse(snap["running"])
-        self.assertGreater(len(ring_frames), pose_calls + 2)
+        self.assertEqual(recording["frames"], len(timestamps))
+        self.assertGreater(len(timestamps), len(ring_frames))
+        self.assertLess(timestamps[0], ring_times[0])
+        self.assertEqual(timestamps[-1], ring_times[-1])
+        self.assertGreater(len(timestamps), pose_calls)
         self.assertGreaterEqual(pose_calls, 2)
 
     def test_live_pipeline_smart_gating_passes_stream_kwargs(self):

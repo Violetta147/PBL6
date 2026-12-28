@@ -400,7 +400,7 @@ class SplitClassifierClient:
             preprocessing_seconds=float(meta.get("preprocessing_seconds", 0.0)),
             network_seconds=network_seconds,
             landmark_payload_bytes=len(npz_bytes),
-            crop_rescue=bool(meta.get("crop_rescue", False)),
+            crop_rescue=meta.get("crop_rescue"),
             streaming_used=streaming_used,
             catchup_hands_frames=int(meta.get("catchup_hands_frames", 0)),
             qc=meta.get("qc", {}),

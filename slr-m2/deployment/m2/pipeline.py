@@ -26,6 +26,7 @@ from deployment.m1.phase_segmenter import PhaseArms, PhaseSegmenter
 from deployment.m2.classifier import POSE_SLOTS, extract_pose_8
 from deployment.m2.pose_metrics import PoseMetrics
 from deployment.m2.remote_clients import ExtractionUnavailable
+from deployment.m2.trial_recorder import TrialRecorder
 
 if TYPE_CHECKING:
     from deployment.m2.remote_clients import RemotePoseClient
@@ -90,7 +91,6 @@ class FrameRingBuffer:
         self.max_seconds = float(max_seconds)
         self._items: deque[tuple[float, np.ndarray]] = deque()
         self._lock = threading.Lock()
-        self._evicted = False
 
     def append(self, timestamp: float, frame: np.ndarray) -> None:
         with self._lock:
@@ -98,7 +98,6 @@ class FrameRingBuffer:
             cutoff = timestamp - self.max_seconds
             while len(self._items) > 1 and self._items[0][0] < cutoff:
                 self._items.popleft()
-                self._evicted = True
 
     def slice(self, start: float, end: float) -> tuple[list[np.ndarray], list[float]]:
         with self._lock:
@@ -109,42 +108,6 @@ class FrameRingBuffer:
                     frames.append(frame.copy())
                     timestamps.append(ts)
             return frames, timestamps
-
-    def record(self, path: Path) -> dict[str, Any]:
-        with self._lock:
-            if self._evicted or not self._items:
-                raise ValueError("No complete recording in the camera buffer; use a shorter trial.")
-            samples = list(self._items)
-
-        height, width = samples[0][1].shape[:2]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        writer = cv2.VideoWriter(
-            str(path), cv2.VideoWriter_fourcc(*"FFV1"), LIVE_CAPTURE_FPS, (width, height)
-        )
-        try:
-            if not writer.isOpened():
-                raise ValueError("Cannot open lossless FFV1 writer.")
-            for _, frame in samples:
-                if frame.shape != (height, width, 3):
-                    raise ValueError("Camera resolution changed during recording.")
-                writer.write(frame)
-        finally:
-            writer.release()
-
-        reader = cv2.VideoCapture(str(path))
-        try:
-            for _, expected in samples:
-                ok, actual = reader.read()
-                if not ok or not np.array_equal(actual, expected):
-                    raise ValueError("Saved video does not match the original camera frames.")
-            if reader.read()[0]:
-                raise ValueError("Saved video contains extra frames.")
-        finally:
-            reader.release()
-
-        timestamps = [ts for ts, _ in samples]
-        path.with_suffix(".timestamps.json").write_text(json.dumps(timestamps), encoding="utf-8")
-        return {"video": str(path), "frames": len(samples)}
 
     def clear(self) -> None:
         with self._lock:
@@ -381,7 +344,7 @@ class LiveSessionManager:
                 "glosses": list(self._glosses),
                 "comparison": self._comparison,
                 "utterances": list(self._utterances),
-                "incomplete_events": list(self._incomplete_events),
+                "incomplete_events": [{"crop_rescue": None, **event} for event in self._incomplete_events],
                 "last_error": self._last_error,
                 "trial_recording": getattr(self, "_trial_recording", None),
             }
@@ -429,6 +392,7 @@ class LiveSessionManager:
             self._incomplete_events = []
             self._last_error = None
             self._trial_recording = None
+            self._recorder: TrialRecorder | None = None
             self._consecutive_pose_errors = 0
             self._capture_open_event = threading.Event()
             self._capture_open_error = None
@@ -498,13 +462,19 @@ class LiveSessionManager:
         else:
             if self._measure_pose and self._pose_provider is not None:
                 self.pose_metrics = PoseMetrics(session_id, LIVE_CAPTURE_FPS, MAX_PENDING_POSE_FRAMES)
-            self._capture_thread = threading.Thread(
-                target=self._camera_reader_loop,
-                args=(session_id, epoch, camera_index),
-                daemon=True,
-                name="m2-capture-reader",
-            )
-            self._capture_thread.start()
+            with self._state_lock:
+                if not self._running or self._epoch != epoch:
+                    raise RuntimeError("Camera session stopped during startup.")
+                recording_dir = os.environ.get("PBL6_TRIAL_RECORDING_DIR")
+                if recording_dir and not comparison:
+                    self._recorder = TrialRecorder(Path(recording_dir) / f"{session_id}.mkv", LIVE_CAPTURE_FPS)
+                self._capture_thread = threading.Thread(
+                    target=self._camera_reader_loop,
+                    args=(session_id, epoch, camera_index, self._recorder),
+                    daemon=True,
+                    name="m2-capture-reader",
+                )
+                self._capture_thread.start()
             self._capture_open_event.wait(timeout=3.0)
             if self._capture_open_error is not None:
                 err = self._capture_open_error
@@ -675,7 +645,7 @@ class LiveSessionManager:
                 raise ValueError("Phiên ký đã thay đổi.")
             if comparison_id is not None and self._draining:
                 raise ValueError("Đang hoàn tất phiên ký.")
-            if not self._running and not self._draining:
+            if not self._running:
                 return self.snapshot()
             self._running = False
             self._draining = True
@@ -683,6 +653,7 @@ class LiveSessionManager:
             capture_thread = self._capture_thread
             pose_thread = self._pose_thread
             worker_thread = self._worker_thread
+            recorder = self._recorder
 
         with self._pose_cond:
             self._pose_frames.clear()
@@ -695,16 +666,10 @@ class LiveSessionManager:
         if pose_thread is not None and pose_thread.is_alive() and pose_thread is not threading.current_thread():
             pose_thread.join(timeout=5.0)
 
-        recording_dir = os.environ.get("PBL6_TRIAL_RECORDING_DIR")
-        if recording_dir and not self._comparison and capture_thread is not None and capture_thread.name == "m2-capture-reader":
-            path = Path(recording_dir) / f"{self._session_id}.mkv"
-            try:
-                if capture_thread.is_alive() or self._last_error:
-                    raise ValueError("Camera capture did not finish cleanly.")
-                self._trial_recording = self._ring.record(path)
-            except (OSError, ValueError, cv2.error) as error:
-                path.unlink(missing_ok=True)
-                self._trial_recording = {"error": str(error)}
+        if recorder is not None:
+            if capture_thread is not None and capture_thread.is_alive():
+                recorder.fail("Camera capture did not finish cleanly.")
+            recorder.close()
 
         # Mark any open movement incomplete (end_of_file), keeping already-queued completed segments.
         for ev in self._segmenter.finish():
@@ -713,10 +678,14 @@ class LiveSessionManager:
         # Push deterministic end sentinel so FIFO worker drains all queued segments first.
         self._work_queue.put({"kind": "session_end", "timestamp": self._segmenter.last or 0.0})
 
+        deadline = time.monotonic() + wait_timeout
         if worker_thread is not None and worker_thread.is_alive() and worker_thread is not threading.current_thread():
-            worker_thread.join(timeout=wait_timeout)
+            worker_thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        recording = recorder.finish(max(0.0, deadline - time.monotonic())) if recorder is not None else None
 
         with self._state_lock:
+            self._trial_recording = recording
+            self._recorder = None
             self._draining = False
             self._capture_thread = None
             self._pose_thread = None
@@ -936,6 +905,7 @@ class LiveSessionManager:
         session_id: str,
         epoch: int,
         camera_index: int,
+        recorder: TrialRecorder | None = None,
     ) -> None:
         cap = None
         metrics = self.pose_metrics
@@ -977,6 +947,8 @@ class LiveSessionManager:
                 last_ts = ts
 
                 self._ring.append(ts, bgr)
+                if recorder is not None:
+                    recorder.offer(ts, bgr)
                 with self._frame_lock:
                     self._latest_frame = bgr.copy()
 
@@ -1008,7 +980,11 @@ class LiveSessionManager:
             with self._state_lock:
                 self._last_error = str(error)
             self._emit("error", {"message": str(error)})
+            if recorder is not None:
+                recorder.fail(f"Camera capture failed: {error}")
         finally:
+            if recorder is not None:
+                recorder.close()
             if cap is not None:
                 cap.release()
             if metrics is not None:
@@ -1339,9 +1315,14 @@ class LiveSessionManager:
                         timing_info["catchup_hands_frames"] = int(pred["catchup_hands_frames"])
                     if "inference_backend" in pred:
                         timing_info["inference_backend"] = pred["inference_backend"]
+                    crop_rescue = pred.get("crop_rescue")
                     if pred.get("rejection_reason"):
+                        quality = dict(pred["quality"])
+                        for key in ("top1_label", "top1_id", "confidence"):
+                            if key in pred:
+                                quality.setdefault(key, pred[key])
                         rejected = {**seg, "status": "rejected", "reason": pred["rejection_reason"],
-                                    "quality": pred["quality"], "timing": timing_info}
+                                    "quality": quality, "timing": timing_info, "crop_rescue": crop_rescue}
                         with self._state_lock:
                             self._incomplete_events.append(rejected)
                             # Do not leave a countdown for a rejected-only turn, or
@@ -1365,6 +1346,7 @@ class LiveSessionManager:
                             "top5": pred["top5"],
                         },
                         "timing": timing_info,
+                        "crop_rescue": crop_rescue,
                         "executor": pred.get("inference_executor", "local"),
                         "source_frames": pred.get("source_frames", len(item["frames"])),
                     }
