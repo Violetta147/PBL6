@@ -6,8 +6,10 @@ After=pbl6-ui.service
 [Service]
 Type=exec
 Environment=DISPLAY=:0
+RuntimeDirectory=pbl6-lite-kiosk
+RuntimeDirectoryMode=0700
 ExecStartPre=/usr/bin/curl --fail --silent --retry 12 --retry-delay 1 --retry-connrefused --max-time 2 http://127.0.0.1:3100/
-ExecStart=/usr/bin/chromium --ozone-platform=x11 --disable-gpu --kiosk --no-first-run --no-default-browser-check --noerrdialogs --disable-session-crashed-bubble --user-data-dir=%h/.cache/pbl6-lite-kiosk http://127.0.0.1:3100/
+ExecStart=/usr/bin/chromium --guest --ozone-platform=x11 --disable-gpu --kiosk --no-first-run --no-default-browser-check --noerrdialogs --disable-session-crashed-bubble --user-data-dir=%t/pbl6-lite-kiosk http://127.0.0.1:3100/
 Restart=on-failure
 RestartSec=3s
 StandardOutput=null

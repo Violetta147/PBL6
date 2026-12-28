@@ -270,7 +270,7 @@ PBL6_STT_RUNTIME_OS=linux HOSTNAME=0.0.0.0 PORT=3100 ~/.local/node/bin/node ~/PB
 
 ### 3.4 Kiosk Chromium dành cho bộ Lite
 
-Kiosk Lite dùng Chromium qua XWayland với bộ dựng phần mềm. Dùng cấu hình này trên Pi labwc đã xác minh đường X11 hiển thị được giao diện. Launcher đợi Web UI ở cổng 3100 sẵn sàng và giữ hồ sơ Chromium Lite trong `~/.cache/pbl6-lite-kiosk`.
+Kiosk Lite dùng Chromium Guest qua XWayland với bộ dựng phần mềm. Chế độ Guest tránh hộp thoại tạo Default Keyring lúc mở kiosk. Launcher đợi Web UI ở cổng 3100 sẵn sàng, dùng hồ sơ tạm trong thư mục runtime của user và giữ nguyên hồ sơ Chromium cũ. Thiết lập riêng lưu trong trình duyệt Guest sẽ được đặt lại khi đóng kiosk.
 
 Từ gốc repo trên Pi, cài user service và mục khởi động cùng phiên desktop.
 
