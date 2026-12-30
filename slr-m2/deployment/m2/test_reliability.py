@@ -136,3 +136,24 @@ def test_fifo_rejection_never_publishes_or_translates_a_guess():
     assert [e["type"] for e in events if e["type"] in {"segment_rejected", "gloss_result"}] == [
         "segment_rejected", "gloss_result", "segment_rejected"]
     json.dumps(events, allow_nan=False)
+
+
+def test_trial_export_preserves_rejections_and_pose_timings(tmp_path):
+    import csv
+    from deployment.m2.trial_log import save_trial
+
+    snapshot = dict(session_id="test", capture_fps=25, pose_fps=15, pose_fps_limit=15,
+                    glosses=[dict(start=2, raw=dict(top1_label="Dài", top1_id=95))],
+                    incomplete_events=[dict(start=1, reason="low_confidence",
+                                            quality=dict(top1_id=11, hand_coverage=.8))])
+    pose = dict(counts=dict(captured=25), successful_frame_timings_ms=dict(rtt=dict(p50=40, p95=60)))
+    save_trial(tmp_path / "sample.mkv", snapshot, pose)
+    with (tmp_path / "sample.segments.csv").open(encoding="utf-8-sig") as f:
+        rejected, accepted = csv.DictReader(f)
+    assert rejected["reason"] == "low_confidence" and rejected["label_id"] == "11"
+    assert float(rejected["hand_coverage_pct"]) == 80
+    assert accepted["label"] == "Dài"
+    with (tmp_path / "sample.attempt.csv").open(encoding="utf-8-sig") as f:
+        attempt, = csv.DictReader(f)
+    assert attempt["accepted"] == attempt["incomplete"] == "1"
+    assert attempt["rtt_p95"] == "60"

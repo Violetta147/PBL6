@@ -68,7 +68,14 @@ def inspect_prediction(top5, streams, policy: RejectionPolicy, *, patchy_trackin
                        "confidence": float(1. / np.exp(logits - logits[winner]).sum())}
     conflict = len({v["label_id"] for v in votes.values()
                     if v["confidence"] >= policy.conflict_confidence}) > 1
-    quality = dict(confidence=confidence, margin=margin, streams=votes, stream_conflict=conflict)
+    quality = dict(
+        top1_label=top5[0].get("label"),
+        top1_id=top5[0].get("label_id"),
+        confidence=confidence,
+        margin=margin,
+        streams=votes,
+        stream_conflict=conflict,
+    )
     if confidence < policy.min_confidence:
         return "low_confidence", quality
     if margin < policy.min_margin:

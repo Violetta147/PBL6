@@ -26,6 +26,8 @@ def session():
     if hashlib.sha256(graph).hexdigest() != GRAPH_SHA:
         raise ValueError("front_dtw_v1 ONNX checksum mismatch")
     options = ort.SessionOptions()
+    # Tiny FP32 temporal convolutions run on the Vision CPU alongside MediaPipe.
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     options.intra_op_num_threads = options.inter_op_num_threads = 1
     return ort.InferenceSession(graph, options, providers=["CPUExecutionProvider"])
 
