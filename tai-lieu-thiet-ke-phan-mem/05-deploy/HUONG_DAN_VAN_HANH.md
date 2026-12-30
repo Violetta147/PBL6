@@ -62,10 +62,24 @@ systemctl --user start pbl6-ui
 | Trình duyệt trên Pi không mở được Kiosk | Chạy `systemctl --user status pbl6-ui --no-pager`. Nếu báo không có dịch vụ này, xem hướng dẫn Kiosk ở dưới để chọn đúng cách khởi động. |
 | Kiosk mở nhưng nút ký báo mất kết nối | Trên Pi, chạy `curl -fsS --max-time 3 http://127.0.0.1:8765/api/health`. Nếu không có phản hồi, kiểm tra máy chủ nhận dạng trên Pi. Nếu có phản hồi, xem trạng thái Vision trên Kiosk và kiểm tra dịch vụ Vision trên máy đang chạy nó. |
 
+## Chạy Vision Backend qua LAN & Cấu hình Demo `fixed15`
+
+- **Cấu hình đã lưu bền trên Pi (`open-slr.nizGtQ`):**
+  - Dịch vụ `pbl6-split-slr.service` và `pbl6-lite-kiosk.service` nạp cấu hình trong `~/.config/systemd/user/` (`zzz-lite-demo.conf`).
+  - Tham số mặc định: **`pose-fps-limit 15`**, **`pose-max-in-flight 2`**, `MAX_AGE = 1,6 s`, `BURST = 0,35 s`, `JPEG 65`, `timeout trích đoạn 6 s`, lưới C1 25 Hz, nhận dạng mở (tắt ngân hàng 15 câu), xuất video FFV1 chạy nền sau khi C1 trả kết quả. Mốc quay lui `lite-ram-07fb2df` vẫn giữ nguyên trên Pi.
+- **Chạy Vision Backend trên Laptop (hoặc máy backend khác khi bảo vệ):**
+  - Mã Vision Backend (`vision_backend.py`, `classifier.py`, `m1/`, `extraction/`) trùng khớp với nhánh `main`. Chạy lệnh sau từ thư mục `slr-m2/`:
+
+```powershell
+python -B -u -X faulthandler -m deployment.m2.vision_backend --host <LAPTOP_IP> --port 8767 --no-fallback-classifier --crop-rescue
+```
+
+- **Lưu ý khi đổi máy backend hoặc đổi IP DHCP:** kiểm tra IP LAN hiện tại của máy chạy Vision, cập nhật `vision_backend_url` trên Pi (`http://<LAPTOP_IP>:8767`), rồi khởi động lại `pbl6-split-slr.service` và kiểm tra `curl -fsS http://<LAPTOP_IP>:8767/api/vision/health` từ Pi.
+
 ## Khi cần triển khai hoặc khôi phục
 
-- [Triển khai Kiosk trên Pi](../../stt-app/DEPLOY_PI.md)
-- [Triển khai và kiểm tra máy chủ nhận dạng Pi/Vision](../../slr-m2/deployment/m2/PI4_M22_RUNBOOK.md)
+- [Triển khai Kiosk trên Pi](DEPLOY_PI.md)
+- [Triển khai và kiểm tra máy chủ nhận dạng Pi/Vision](PI4_M22_RUNBOOK.md)
 - [Triển khai Web Admin và vị trí bản sao lưu homelab](https://chatgpt.com/space/page_c3b8f28b670c8191ab642fc4f8866dad)
 - **Tài liệu vận hành nội bộ (chỉ lưu riêng trên Homelab, không chứa trong repo):** `~/pbl6-ops/van-hanh-noi-bo.md` (xem nhanh qua `ssh violetta-ts "cat ~/pbl6-ops/van-hanh-noi-bo.md"`).
 - **Sao lưu toàn bộ Homelab để chuyển sang máy dự phòng:** chạy `ssh violetta-ts "~/pbl6-ops/backup-server.sh"` để tạo file `~/pbl6-admin-backups/full-server-<timestamp>.tar.gz`.
