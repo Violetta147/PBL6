@@ -50,6 +50,16 @@ di chuyển tệp ghi đè mới ra khỏi thư mục dịch vụ, chạy
 `systemctl --user daemon-reload` rồi `systemctl --user restart pbl6-split-slr`.
 Kiểm tra lại địa chỉ Vision của cấu hình cũ.
 
+Sau khi xử lý hết các đoạn, dịch vụ giải phóng bộ đệm khung hình. Trên Linux
+có glibc, dịch vụ gọi `malloc_trim(0)` sau khi xuất video (kể cả khi lỗi)
+hoặc ngay sau khi xử lý xong nếu không ghi hình. Giới hạn ghi 2 GiB vẫn áp dụng.
+
+Theo dõi các dòng `SLR_MEMORY` trong đầu ra dịch vụ theo `session_id`.
+So sánh `start`, `drained`, `before_trim` và `cleanup`. Đơn vị KiB gồm RSS
+và swap của tiến trình, RAM khả dụng và swap đã dùng của hệ thống.
+Trên Pi dùng cấu hình ghi nhật ký vào thư mục runtime, chạy
+`grep SLR_MEMORY "$XDG_RUNTIME_DIR/pbl6-open.log" | tail -12`.
+
 ## Bản thử nghiệm C1 INT8 trên máy phát triển
 
 Launcher `serve_c1_pair.py` trong gói bàn giao AUTO20 mặc định bật `front_dtw_v1`

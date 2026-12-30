@@ -157,3 +157,35 @@ def test_trial_export_preserves_rejections_and_pose_timings(tmp_path):
         attempt, = csv.DictReader(f)
     assert attempt["accepted"] == attempt["incomplete"] == "1"
     assert attempt["rtt_p95"] == "60"
+
+
+def test_drained_session_releases_frames_before_trim(monkeypatch):
+    from deployment.m2 import pipeline
+
+    manager = LiveSessionManager(lambda *_: None)
+    calls = []
+    monkeypatch.setattr(pipeline, "_release_memory",
+                        lambda sid: calls.append((sid, len(manager._ring._items))))
+    sid = manager.start_manual_session()
+    manager._ring.append(0., np.zeros((8, 8, 3), np.uint8))
+    manager.stop_session()
+    assert calls == [(sid, 0)]
+
+
+@pytest.mark.parametrize("failed", [True, False])
+def test_export_cleanup_even_on_error(monkeypatch, failed):
+    from deployment.m2 import pipeline
+
+    class Recorder:
+        def finish(self):
+            if failed:
+                raise OSError("export failed")
+            return {"frames": 1}
+
+    manager = LiveSessionManager(lambda *_: None)
+    manager._recording_pending = True
+    calls = []
+    monkeypatch.setattr(pipeline, "_release_memory", calls.append)
+    manager._export_recording(Recorder(), manager._epoch, {"session_id": "test"}, None)
+    assert calls == ["test"] and not manager._recording_pending
+    assert ("error" in manager._trial_recording) == failed
