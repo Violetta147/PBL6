@@ -1,0 +1,481 @@
+{
+  "version": 2,
+  "notes": "Bản 2: fixture logic với kho giả đủ ID 07b và bộ chữ đã duyệt trừ khi ghi missing. Không có clip câu; Khoa/Hà Nội/Đà Nẵng là tên đã duyệt trong fixture. Mặc định event=live_send, origin=phone_sender, source=voice, feature on. ready = gửi xong mới tự phát trên Pi; needs_resolution = chỉ hỏi ở Companion; unavailable = cho người gửi sửa hoặc xác nhận gửi chỉ chữ; không phải đánh giá độ đúng ngữ pháp VSL. ids là ID 07b.",
+  "cases": [
+    {
+      "text": "Em muốn uống sữa.",
+      "ids": [
+        107,
+        169,
+        348,
+        285
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": " EM   MUỐN uống SỮA! ",
+      "ids": [
+        107,
+        169,
+        348,
+        285
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "Cảm ơn bác sĩ.",
+      "ids": [
+        86,
+        11
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "Xin lỗi.",
+      "ids": [
+        364
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "Bây giờ em đi bệnh viện.",
+      "ids": [
+        17,
+        107,
+        380,
+        32
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "Mẹ thích uống cà phê.",
+      "ids": [
+        201,
+        307,
+        348,
+        69
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "Quán cà phê",
+      "ids": [
+        255
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "Không cần",
+      "ids": [
+        150
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "Sữa sữa",
+      "ids": [
+        285,
+        285
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "Em không muốn uống sữa.",
+      "blockSequence": true,
+      "reason": "không có clip phủ định trọn ý, không phát câu khẳng định",
+      "preflight": "unavailable",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Em muốn uống sữa không?",
+      "blockSequence": true,
+      "reason": "câu hỏi chưa duyệt",
+      "preflight": "unavailable",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Sữa chua",
+      "blockSequence": true,
+      "reason": "cụm đa tiếng chưa có ánh xạ",
+      "preflight": "unavailable",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "cao",
+      "choice": [
+        35,
+        36
+      ],
+      "preflight": "needs_resolution",
+      "choiceSurface": "companion",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "xấu",
+      "choice": [
+        366,
+        367
+      ],
+      "preflight": "needs_resolution",
+      "choiceSurface": "companion",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "đẹp",
+      "choice": [
+        389,
+        390
+      ],
+      "preflight": "needs_resolution",
+      "choiceSurface": "companion",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Khoa",
+      "spell": [
+        [
+          "K",
+          "H",
+          "O",
+          "A"
+        ]
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false,
+      "reviewedName": "Khoa"
+    },
+    {
+      "text": "Hà Nội",
+      "spell": [
+        [
+          "H",
+          "A",
+          "huyen"
+        ],
+        [
+          "N",
+          "Ô",
+          "I",
+          "nang"
+        ]
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false,
+      "reviewedName": "Hà Nội"
+    },
+    {
+      "text": "Đà Nẵng",
+      "spell": [
+        [
+          "Đ",
+          "A",
+          "huyen"
+        ],
+        [
+          "N",
+          "Ă",
+          "N",
+          "G",
+          "nga"
+        ]
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false,
+      "reviewedName": "Đà Nẵng"
+    },
+    {
+      "text": "Hà Nội",
+      "missing": [
+        "tone:nang"
+      ],
+      "blockSequence": true,
+      "reason": "thiếu video dấu thanh",
+      "preflight": "unavailable",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Bác sĩ Khoa",
+      "segments": [
+        {
+          "id": 11
+        },
+        {
+          "spell": [
+            [
+              "K",
+              "H",
+              "O",
+              "A"
+            ]
+          ]
+        }
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false,
+      "reviewedName": "Khoa"
+    },
+    {
+      "text": "Em muốn uống sữa.",
+      "missing": [
+        "vsl07b:285"
+      ],
+      "blockSequence": true,
+      "reason": "thiếu clip",
+      "preflight": "unavailable",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Hẹn 08:30 ngày 02/01",
+      "blockSequence": true,
+      "preserve": [
+        "08:30",
+        "02/01"
+      ],
+      "preflight": "unavailable",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "   ",
+      "noButton": true,
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Sữa",
+      "source": "sign",
+      "noButton": true,
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Sữa",
+      "source": "external",
+      "noButton": true,
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Sữa",
+      "source": "voice",
+      "draft": true,
+      "noButton": true,
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Sữa",
+      "ids": [
+        285
+      ],
+      "reason": "NFD",
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "cao",
+      "senderChoice": 35,
+      "preflight": "ready",
+      "ids": [
+        35
+      ],
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "cao",
+      "senderChoice": 36,
+      "preflight": "ready",
+      "ids": [
+        36
+      ],
+      "autoplay": true,
+      "recipientChoices": false
+    },
+    {
+      "text": "cao",
+      "senderChoice": 285,
+      "preflight": "needs_resolution",
+      "rejectInvalidChoice": true,
+      "autoplay": false,
+      "choiceSurface": "companion",
+      "recipientChoices": false
+    },
+    {
+      "text": "cao",
+      "preflightText": "đẹp",
+      "senderChoice": 389,
+      "preflight": "needs_resolution",
+      "invalidateStalePlan": true,
+      "autoplay": false,
+      "choiceSurface": "companion",
+      "recipientChoices": false
+    },
+    {
+      "text": "Bác sĩ Zola",
+      "unknownName": true,
+      "preflight": "needs_resolution",
+      "choiceSurface": "companion",
+      "autoplay": false,
+      "recipientChoices": false,
+      "reason": "Không đoán tên hoặc thay Z bằng chữ khác; sau xác nhận vẫn thiếu chữ Z nếu kho chưa hỗ trợ."
+    },
+    {
+      "text": "Em không muốn uống sữa.",
+      "preflight": "unavailable",
+      "sendTextOnlyConfirmed": true,
+      "storedStatus": "text_only",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Sữa",
+      "source": "keyboard",
+      "origin": "kiosk_unspecified",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Sữa",
+      "source": "keyboard",
+      "origin": "kiosk_sender_explicit",
+      "ids": [
+        285
+      ],
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false,
+      "optionalIfSenderModeImplemented": true
+    },
+    {
+      "text": "Sữa",
+      "event": "legacy_send",
+      "autoplay": false,
+      "recipientChoices": false
+    },
+    {
+      "text": "Sữa",
+      "featureEnabled": false,
+      "autoplay": false,
+      "recipientChoices": false
+    }
+  ],
+  "eventCases": [
+    {
+      "event": "initial_hydration/history/refresh/reconnect_catchup",
+      "messages": [
+        "m1"
+      ],
+      "expected": "0 autoplay; lịch sử giữ nguyên, ready có thể xem lại thủ công"
+    },
+    {
+      "event": "live_snapshot_repeat",
+      "snapshots": [
+        [
+          "m1"
+        ],
+        [
+          "m1",
+          "m2"
+        ],
+        [
+          "m1",
+          "m2"
+        ]
+      ],
+      "baseline": [
+        "m1"
+      ],
+      "ready": [
+        "m2"
+      ],
+      "expectedPlayOrder": [
+        "m2"
+      ]
+    },
+    {
+      "event": "live_queue",
+      "ready": [
+        "m3",
+        "m4"
+      ],
+      "active": "m2",
+      "expected": "m2 kết thúc rồi m3 rồi m4, không phát đồng thời"
+    },
+    {
+      "event": "pause",
+      "active": "m2",
+      "ready": [
+        "m3"
+      ],
+      "expected": "không phát m3 cho đến khi m2 hoàn tất hoặc chủ động bỏ qua"
+    },
+    {
+      "event": "sign_capture",
+      "ready": [
+        "m2"
+      ],
+      "expected": "chờ, không tự phát khi đang thu ký hiệu; cho xem khi kết thúc và phiên còn đúng"
+    },
+    {
+      "event": "conversation_switch",
+      "active": "m2",
+      "pending": [
+        "m3"
+      ],
+      "expected": "dừng, hủy tải, thu hồi blob và xóa queue của hội thoại cũ"
+    },
+    {
+      "event": "file_missing_after_send",
+      "active": "m2",
+      "expected": "dừng ở lỗi, giữ text, báo trực quan và nếu có thể báo người gửi, không phát tiếp phần thiếu"
+    },
+    {
+      "event": "autoplay_rejected",
+      "active": "m2",
+      "expected": "hiện nút ▶ lớn để tiếp tục; không hiện xác nhận nghĩa trên Pi"
+    },
+    {
+      "event": "replay",
+      "message": "m2",
+      "expected": "phát lại thủ công từ đầu, không tạo message mới"
+    },
+    {
+      "event": "speed",
+      "message": "m2",
+      "rate": 0.75,
+      "expected": "giữ đúng thứ tự clip, phát chậm; default 1x"
+    }
+  ]
+}

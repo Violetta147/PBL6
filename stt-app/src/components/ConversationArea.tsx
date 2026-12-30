@@ -8,9 +8,11 @@ interface ConversationAreaProps {
   messages: Message[];
   className?: string;
   signing?: boolean;
+  textToSign?: boolean;
+  onReplaySign?: (message: Message) => void;
 }
 
-export function ConversationArea({ messages, signing, className = '' }: ConversationAreaProps) {
+export function ConversationArea({ messages, signing, textToSign, onReplaySign, className = '' }: ConversationAreaProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const thread = useRef<string | undefined>(undefined);
@@ -42,7 +44,7 @@ export function ConversationArea({ messages, signing, className = '' }: Conversa
       ) : (
         <div className="mt-auto flex flex-col space-y-3">
           {messages.map((msg) => (
-            <MessageCard key={msg.id} message={msg} hideSpeakButton />
+            <MessageCard key={msg.id} message={msg} hideSpeakButton textToSign={textToSign} onReplaySign={onReplaySign} />
           ))}
           <div ref={bottomRef} aria-hidden="true" className="h-1" />
         </div>

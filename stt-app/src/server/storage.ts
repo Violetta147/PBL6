@@ -292,7 +292,8 @@ export function createConversationWithFirstMessage(
   text: string,
   sources: MessageSource[] = ['keyboard'],
   signGlosses?: unknown,
-  signSentence?: unknown
+  signSentence?: unknown,
+  textToSign?: Message['textToSign'],
 ): Promise<{ conversation: Conversation; message: Message }> {
   return serializeWrite(async () => {
     const trimmed = (text || '').trim();
@@ -319,10 +320,11 @@ export function createConversationWithFirstMessage(
     const message: Message = {
       id: messageId,
       conversationId,
-      text: trimmed,
+      text: textToSign ? text : trimmed,
       createdAt: now,
       sources: cleanSources,
       ...signMessageMetadata(signGlosses, cleanSources, trimmed, signSentence),
+      ...(textToSign ? { textToSign } : {}),
     };
 
     data.conversations.push(conversation);
@@ -338,7 +340,8 @@ export function appendMessage(
   text: string,
   sources: MessageSource[] = ['keyboard'],
   signGlosses?: unknown,
-  signSentence?: unknown
+  signSentence?: unknown,
+  textToSign?: Message['textToSign'],
 ): Promise<Message> {
   return serializeWrite(async () => {
     const trimmed = (text || '').trim();
@@ -358,10 +361,11 @@ export function appendMessage(
     const message: Message = {
       id: messageId,
       conversationId,
-      text: trimmed,
+      text: textToSign ? text : trimmed,
       createdAt: now,
       sources: cleanSources,
       ...signMessageMetadata(signGlosses, cleanSources, trimmed, signSentence),
+      ...(textToSign ? { textToSign } : {}),
     };
 
     conv.updatedAt = now;

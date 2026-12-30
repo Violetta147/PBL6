@@ -4,12 +4,15 @@ import React, { useState } from 'react';
 import type { Message } from '../contracts';
 import { draftWarningText } from '../lib/signTranslation';
 import { VolumeIcon } from './Icons';
+import { canReplaySign } from '../lib/signPlaybackQueue';
 import { speakSentence } from '../lib/slrTts';
 
 interface MessageCardProps {
   message: Message;
   compact?: boolean;
   hideSpeakButton?: boolean;
+  textToSign?: boolean;
+  onReplaySign?: (message: Message) => void;
 }
 
 export function MessageText({ message }: MessageCardProps) {
@@ -45,7 +48,7 @@ export function TranslationStatus({ message }: MessageCardProps) {
   </div>;
 }
 
-export function MessageCard({ message, compact, hideSpeakButton }: MessageCardProps) {
+export function MessageCard({ message, compact, hideSpeakButton, textToSign, onReplaySign }: MessageCardProps) {
   const [readStatus, setReadStatus] = useState('');
   const voice = message.sources.includes('voice');
   const label = voice ? 'Giọng nói' : message.sources.includes('sign') ? 'Ký hiệu' : 'Văn bản';
@@ -62,6 +65,8 @@ export function MessageCard({ message, compact, hideSpeakButton }: MessageCardPr
         <p data-testid="message-text" className={`min-w-0 whitespace-pre-wrap break-words leading-snug ${compact ? "text-[19px]" : "text-[24px]"}`}>
           <MessageText message={message} />
         </p>
+        {textToSign && onReplaySign && canReplaySign(message) && <button type="button" aria-label="Xem lại ký hiệu" title="Xem lại ký hiệu"
+          onClick={() => onReplaySign(message)} className="size-11 shrink-0 rounded-full text-xl hover:bg-teal-100">▶</button>}
         {!hideSpeakButton && (
           <button type="button" data-testid="message-read-button" aria-label="Đọc tin nhắn"
             onClick={() => speakSentence(message.text, setReadStatus)}
@@ -70,6 +75,7 @@ export function MessageCard({ message, compact, hideSpeakButton }: MessageCardPr
           </button>
         )}
       </div>
+      {textToSign && message.textToSign?.status === 'text_only' && <span className="text-xs text-slate-700">⚠ Tin chỉ có văn bản</span>}
       <TranslationStatus message={message}/>
       {readStatus && <p aria-live="polite" className="mt-1 text-[13px] text-[#4F5D6B]">{readStatus}</p>}
     </article>

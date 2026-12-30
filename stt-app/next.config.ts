@@ -2,7 +2,7 @@ import type { NextConfig } from 'next';
 
 const config: NextConfig = {
   output: 'standalone',
-  outputFileTracingExcludes: { '/*': ['./.local/vsl400/**/*'] },
+  outputFileTracingExcludes: { '/*': ['./.local/vsl400/**/*', './.local/text-to-sign/**/*'] },
   poweredByHeader: false,
   async headers() {
     return [{ source: '/(.*)', headers: [

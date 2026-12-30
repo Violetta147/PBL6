@@ -30,6 +30,7 @@ export type Message = {
   text: string;
   createdAt: string;
   sources: MessageSource[];
+  textToSign?: import('./lib/textToSign').PlaybackMetadata;
   signGlosses?: SignGloss[];
   signSentence?: SignSentence;
   signTurn?: {

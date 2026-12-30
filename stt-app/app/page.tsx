@@ -27,7 +27,9 @@ import {
 import { SentenceSigningCard } from '../src/components/SentenceSigningCard';
 
 import { PairDialog } from '../src/components/PairDialog';
-import { useCompanion } from '../src/lib/companion';
+import { SignPlayback } from '../src/components/SignPlayback';
+import { appendSignQueue, observeSignSnapshot, type PlaybackBaseline } from '../src/lib/signPlaybackQueue';
+import { companionRequest, useCompanion } from '../src/lib/companion';
 import { subscribeSpeaking, unlockAudio } from '../src/lib/slrTts';
 
 type KeyboardBridge = {
@@ -42,7 +44,15 @@ export default function Home() {
   const [remaining, setRemaining] = useState<number | null>(null);
   const [showPair, setShowPair] = useState(false);
   const autoRequested = useRef(false);
-  const phone = useCompanion(data => {
+  const [signEnabled, setSignEnabled] = useState(false);
+  const [signQueue, setSignQueue] = useState<Message[]>([]);
+  const signBaseline = useRef<PlaybackBaseline>({ conversationId: null, seen: new Set() });
+  const phone = useCompanion((data, continuous) => {
+    if (data.textToSign === true && data.messages) {
+      const next = observeSignSnapshot(signBaseline.current, data.conversation?.id ?? null, data.messages, continuous);
+      signBaseline.current = next.baseline;
+      if (next.arrivals.length) setSignQueue(queue => appendSignQueue(queue, next.arrivals));
+    }
     if (data.conversation && data.messages) {
       conversationRef.current = data.conversation;
       setConversation(data.conversation);
@@ -83,6 +93,20 @@ export default function Home() {
   const lastActivityRef = useRef<string>('');
   const sendKeyRef = useRef<{ fp: string; id: string } | null>(null);
 
+  const signing = slrBusy || slrRunning || slrDraining;
+  const activePlayback = signEnabled && !signing && signQueue[0]?.conversationId === conversation?.id ? signQueue[0] : undefined;
+  const wasPlaying = useRef(false);
+  useEffect(() => {
+    if (signing && wasPlaying.current) setSignQueue(queue => queue.slice(1));
+    wasPlaying.current = Boolean(activePlayback);
+  }, [signing, activePlayback]);
+  useEffect(() => {
+    signBaseline.current = { conversationId: null, seen: new Set() };
+    setSignQueue([]);
+  }, [phone.token]);
+  useEffect(() => { if (!signEnabled) setSignQueue([]); }, [signEnabled]);
+  function resetSignPlayback() { setSignQueue([]); }
+
   conversationRef.current = conversation;
   const { ready, session: activeSessionIdRef, live: liveGlosses, start, recognize, close, snapshot,
     displayed, saving, problem } = useSignTurns({
@@ -99,6 +123,9 @@ export default function Home() {
     setSlrSettings(loadSlrSettings());
     let disposed = false;
     const readModel = () => {
+      void fetch('/api/text-to-sign', { cache: 'no-store' })
+        .then(r => r.json()).then(data => { if (!disposed) setSignEnabled(data.enabled === true); })
+        .catch(() => {});
       void fetch('/api/model-info', { cache: 'no-store' })
         .then(r => (r.ok ? r.json() : null))
         .then(d => { if (!disposed && d) setModelInfo(d); })
@@ -453,6 +480,7 @@ export default function Home() {
       setIsHistoryOpen(false);
       return;
     }
+    resetSignPlayback();
     phone.disconnect();
     setDraft('');
     try {
@@ -474,6 +502,7 @@ export default function Home() {
     if (liveGlosses.length || saving) {
       setSlrError('Hãy chờ kết thúc lượt ký trước khi tạo hội thoại mới.'); setIsHistoryOpen(false); return;
     }
+    resetSignPlayback();
     phone.disconnect();
     setShowPair(false);
     autoRequested.current = true;
@@ -498,6 +527,7 @@ export default function Home() {
 
   function handleActiveConversationDeleted() {
     autoRequested.current = false;
+    resetSignPlayback();
     phone.disconnect();
     setConversation(null);
     setMessages([]);
@@ -582,7 +612,7 @@ export default function Home() {
         phone={<button type="button" data-testid="phone-link" className="min-h-11 rounded-xl px-2 font-semibold text-teal-800 hover:bg-teal-50"
           disabled={phone.connecting}
           onClick={() => {
-            if (phone.paired) { phone.disconnect(); return; }
+            if (phone.paired) { resetSignPlayback(); phone.disconnect(); return; }
             void requestOskVisible(false);
             setShowPair(true);
             autoRequested.current = true;
@@ -657,7 +687,12 @@ export default function Home() {
                 pendingRecognition={slrBusy || slrDraining || queueDepth > 0 || segmenterState === 'CAPTURING' || segmenterState === 'END_PENDING'} />
             </div>
           )}
-          <ConversationArea signing={showLiveCard} messages={displayed} className="-order-1" />
+          {activePlayback ? <SignPlayback key={activePlayback.id} message={activePlayback}
+            onDone={() => setSignQueue(queue => queue.filter(m => m.id !== activePlayback.id))}
+            onFailure={() => { if (phone.token) void companionRequest('sign-playback-error', phone.token,
+              { messageId: activePlayback.id }).catch(() => {}); }}/>
+            : <ConversationArea signing={showLiveCard} messages={displayed} className="-order-1" textToSign={signEnabled}
+              onReplaySign={signing ? undefined : message => setSignQueue(queue => appendSignQueue(queue, [message]))} />}
 
           {/* Shared Bottom Composer */}
           {!showLiveCard && <Composer

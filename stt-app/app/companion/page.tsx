@@ -96,7 +96,9 @@ export default function CompanionPage() {
         </>}
       </div>
       <footer className="shrink-0 border-t border-slate-200 bg-white p-4">
-        {secure ? <PhoneRecorder key={phone.token} token={phone.token} maxSeconds={limit} send={phone.send}/>
+        {phone.signPlaybackNotice && <p role="status" className="mb-2 text-amber-900">Kiosk báo chưa phát được video ký hiệu của một tin đã gửi.</p>}
+        {secure || phone.textToSign ? <PhoneRecorder key={phone.token} token={phone.token} maxSeconds={limit} send={phone.send}
+          textToSign={phone.textToSign} canRecord={secure === true}/>
           : <p className="text-slate-700">Mở Đồng hành qua HTTPS để dùng micro điện thoại.</p>}
       </footer>
     </>}

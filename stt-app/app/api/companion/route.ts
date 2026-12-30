@@ -1,4 +1,4 @@
-import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { AppError, errorResponse, jsonResponse } from '../../../src/server/errors';
 import { boundedBody, requireCompanionReadOrigin, requireLocalOrigin } from '../../../src/server/http';
 import { makeTranscriptionHandler } from '../../../src/server/handlers';
@@ -6,6 +6,8 @@ import { readSettings } from '../../../src/server/settings';
 import { correctClosedTurn, requestNeuralDraft, validGlossIds } from '../../../src/server/signTranslation';
 import { saveSignTurn, finishSignTranslation, appendMessage, createConversationWithFirstMessage, getConversationWithMessages } from '../../../src/server/storage';
 import { PUBLIC_ORIGIN, invitationOrigin, publicEnabled, preferences, savePreferences, mailReady, sendInvitation } from '../../../src/server/invitations';
+import { textToSignEnabled } from '../../../src/server/textToSign';
+import { confirmSignDraft, preflightSignDraft, requestIdValid, type SignDraftState } from '../../../src/server/textToSignDraft';
 import type { LiveState } from '../../../src/lib/companion';
 
 export const runtime = 'nodejs';
@@ -15,6 +17,9 @@ type Link = {
   kiosk: string; phone?: string; code: string; secret: string; attempts: number; expires: number;
   conversationId: string | null; revision: number; writing: boolean; heartbeat: number;
   live?: LiveState;
+  signDraft?: SignDraftState;
+  sentSignRequests?: Map<string, string>;
+  signPlaybackNotice?: string;
 };
 let link: Link | undefined;
 // The laptop worker accepts one generation at a time and rejects concurrent requests.
@@ -153,6 +158,25 @@ export async function POST(request: Request) {
     if (action === 'audio' && !kiosk) {
       return makeTranscriptionHandler(undefined, valid)(request);
     }
+    if (action === 'sign-preflight' && !kiosk) {
+      const body = await read();
+      valid();
+      if (current.writing) throw new AppError('busy', 'Đang lưu tin nhắn.', 409);
+      current.writing = true;
+      try {
+        const result = await preflightSignDraft(current.signDraft ??= {}, current.conversationId, body);
+        valid();
+        return jsonResponse(result);
+      } finally { current.writing = false; }
+    }
+    if (action === 'sign-playback-error' && kiosk && textToSignEnabled()) {
+      const { messageId } = await read();
+      const data = current.conversationId && await getConversationWithMessages(current.conversationId);
+      valid();
+      if (!data || !data.messages.some(m => m.id === messageId && m.textToSign?.status === 'ready')) denied();
+      current.signPlaybackNotice = messageId;
+      return jsonResponse({ ok: true });
+    }
     if (action === 'send') {
       const body = await read();
       valid();
@@ -163,13 +187,29 @@ export async function POST(request: Request) {
         const sources = kiosk ? body.sources : ['voice'];
         const glosses = kiosk ? body.signGlosses : undefined;
         const sentence = kiosk ? body.signSentence : undefined;
-        if (current.conversationId) {
-          await appendMessage(current.conversationId, body.text, sources, glosses, sentence);
+        const planned = !kiosk && (body.ticket !== undefined || body.mode !== undefined);
+        const requestId = planned ? body.requestId : undefined;
+        if (planned && !requestIdValid(requestId)) throw new AppError('invalid', 'Mã gửi không hợp lệ.');
+        const sent = planned ? (current.sentSignRequests ??= new Map()) : undefined;
+        const signature = sent && createHash('sha256').update(JSON.stringify([body.ticket, body.text, body.mode])).digest('hex');
+        if (sent?.has(requestId)) {
+          if (sent.get(requestId) !== signature) throw new AppError('invalid', 'Mã gửi đã được sử dụng.', 409);
         } else {
-          const result = await createConversationWithFirstMessage(body.text, sources, glosses, sentence);
-          current.conversationId = result.conversation.id;
+          const metadata = planned ? await confirmSignDraft(current.signDraft ?? {}, current.conversationId, body) : undefined;
+          valid();
+          if (current.conversationId) {
+            await appendMessage(current.conversationId, body.text, sources, glosses, sentence, metadata);
+          } else {
+            const result = await createConversationWithFirstMessage(body.text, sources, glosses, sentence, metadata);
+            current.conversationId = result.conversation.id;
+          }
+          if (sent) {
+            if (sent.size >= 128) sent.delete(sent.keys().next().value!);
+            sent.set(requestId, signature!);
+            current.signDraft = undefined;
+          }
+          current.revision++;
         }
-        current.revision++;
       } finally { current.writing = false; }
     } else if (action !== 'sync') denied();
     else if (kiosk && current.phone && request.body) {
@@ -183,7 +223,9 @@ export async function POST(request: Request) {
     if (changed && current.conversationId && !data) denied();
     const maxRecordSeconds = !kiosk && changed ? (await readSettings()).maxRecordSeconds : undefined;
     valid();
-    return jsonResponse({ paired: !!current.phone, revision, ...data, maxRecordSeconds,
+    const messages = kiosk ? data?.messages : data?.messages.map(({ textToSign: _privatePlan, ...message }) => message);
+    return jsonResponse({ paired: !!current.phone, revision, ...data, messages, maxRecordSeconds,
+      ...(textToSignEnabled() ? { textToSign: true, signPlaybackNotice: kiosk ? undefined : current.signPlaybackNotice } : {}),
       live: kiosk ? undefined : current.live });
   } catch (error) { return errorResponse(error); }
 }
