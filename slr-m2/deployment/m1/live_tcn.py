@@ -36,14 +36,39 @@ def tracked(row):
     return mask[:4].all() and (mask[4] or mask[8]) and (mask[5] or mask[29])
 
 
+def experimental_causal_session(graph):
+    """Load only an operator-selected candidate with the existing phase tensor contract."""
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = options.inter_op_num_threads = 1
+    model = ort.InferenceSession(str(graph), options, providers=["CPUExecutionProvider"])
+    inputs, outputs = model.get_inputs(), model.get_outputs()
+    if (len(inputs) != 1 or inputs[0].name != "features" or inputs[0].type != "tensor(float)"
+            or len(inputs[0].shape) != 3 or inputs[0].shape[-1] != 56
+            or len(outputs) != 1 or outputs[0].name != "logits" or outputs[0].type != "tensor(float)"
+            or len(outputs[0].shape) != 3 or outputs[0].shape[-1] != 5):
+        raise ValueError("Expected causal phase ONNX features[B,T,56] -> logits[B,T,5]")
+    # Reject fixed sequence lengths and models with future dependence before serving.
+    probe = np.random.default_rng(1).normal(size=(1, 64, 56)).astype(np.float32)
+    full = model.run(["logits"], {"features": probe})[0]
+    prefix = model.run(["logits"], {"features": probe[:, :32].copy()})[0]
+    if (full.shape != (1, 64, 5) or prefix.shape != (1, 32, 5)
+            or not np.isfinite(full).all() or not np.isfinite(prefix).all()
+            or not np.allclose(prefix, full[:, :32], rtol=1e-4, atol=1e-5)):
+        raise ValueError("The experimental graph failed the causal prefix check")
+    return model
+
+
 class LiveTCN:
-    def __init__(self):
-        self.model = session()
+    def __init__(self, *, causal_model=None):
+        self.model = session() if causal_model is None else causal_model
+        self.lookahead = LOOKAHEAD if causal_model is None else 0
         self.previous = None
         self.intervals = deque(maxlen=9)
         # Keep an extra sample for the oldest velocity and space for a catch-up batch.
         self.gap = Config().gap
-        self.window = deque(maxlen=HISTORY + LOOKAHEAD + 2 + math.ceil(FPS * self.gap))
+        self.window = deque(maxlen=HISTORY + self.lookahead + 2 + math.ceil(FPS * self.gap))
 
     def push(self, ts, arrays):
         """Return [source time, phase] ticks. -1 is tracking loss, -2 a delivery gap."""
@@ -80,13 +105,13 @@ class LiveTCN:
             self.window.append((t, status, row))
             self.tick += 1
             count += 1
-        count = min(count, len(self.window) - LOOKAHEAD)
+        count = min(count, len(self.window) - self.lookahead)
         if count <= 0:
             return []
         a = {k: np.stack([row[k] for _, _, row in self.window]) for k in KEYS}
         logits = self.model.run(["logits"], {"features": stream_features(a)[None]})[0][0]
         result = []
-        for i in range(len(logits) - LOOKAHEAD - count, len(logits) - LOOKAHEAD):
+        for i in range(len(logits) - self.lookahead - count, len(logits) - self.lookahead):
             t, status, _ = self.window[i]
             # Phase argmax is invariant to softmax. The separate onset head cannot split a hold.
             phase = status or (int(logits[i, :4].argmax()) if np.isfinite(logits[i]).all() else -1)

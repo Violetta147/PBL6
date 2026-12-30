@@ -121,6 +121,22 @@ def test_hold_context_and_loss():
     assert len(decode(([0]*15 + [2]*22 + [0]*15)*2)) == 2
 
 
+def test_causal_candidate_emits_current_camera_tick():
+    class PhaseModel:
+        def run(self, outputs, inputs):
+            features = inputs["features"]
+            logits = np.zeros((*features.shape[:2], 5), dtype=np.float32)
+            logits[..., 2] = 3
+            return [logits]
+
+    model = LiveTCN(causal_model=PhaseModel())
+    mask = np.ones((1, 50), dtype=bool)
+    landmark = dict(xy=np.zeros((1, 50, 2), dtype=np.float32),
+                    usable_mask=mask, observed_mask=mask, imputed_mask=~mask)
+    assert model.push(1., landmark) == [[1., 2]]
+    assert model.push(1.04, landmark) == [[1.04, 2]]
+
+
 def test_stream_matches_full_graph_and_resets():
     sample = ROOT / "outputs/sample_014159_landmarks.npz"
     if not sample.exists():

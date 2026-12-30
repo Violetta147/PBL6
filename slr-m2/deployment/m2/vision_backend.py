@@ -140,9 +140,14 @@ def create_vision_app(
     pose_detector: Any = None,
     *,
     crop_rescue_enabled: bool = False,
+    causal_phase_graph: Path | None = None,
 ) -> FastAPI:
     extractor = vision_extractor or VisionExtractor(crop_rescue_enabled=crop_rescue_enabled)
     fallback_bone = bone_classifier
+    causal_phase_model = None
+    if causal_phase_graph is not None:
+        from deployment.m1.live_tcn import experimental_causal_session
+        causal_phase_model = experimental_causal_session(causal_phase_graph)
     if fallback_bone is None and enable_fallback_classifier:
         fallback_bone = BoneClassifier(bundle=bundle)
     pose_runner = LivePoseRunner(pose_detector=pose_detector)
@@ -235,6 +240,7 @@ def create_vision_app(
             "status": "ok",
             "schema_version": "m2.v1",
             "role": "vision_backend",
+            **({"phase_runtime": "experimental_causal"} if causal_phase_model is not None else {}),
             "fallback_classifier_loaded": fallback_bone is not None,
             "model": dict(fallback_bone.identity) if fallback_bone is not None else None,
         }
@@ -271,7 +277,7 @@ def create_vision_app(
                 await websocket.close(code=1008, reason="Unsupported segmenter")
                 return
             from deployment.m1.live_tcn import LiveTCN
-            tcn = await asyncio.to_thread(LiveTCN)
+            tcn = await asyncio.to_thread(LiveTCN, causal_model=causal_phase_model)
         pose_sockets[session_id] = websocket
         try:
             while True:
@@ -488,6 +494,8 @@ def main() -> None:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8767)
     parser.add_argument("--bundle", type=Path, default=DEFAULT_BUNDLE)
+    parser.add_argument("--causal-phase-graph", type=Path,
+                        help="Experimental causal ONNX. Use only on an isolated replay backend.")
     parser.add_argument(
         "--crop-rescue", action=argparse.BooleanOptionalAction, default=False,
         help="Enable the extra hand-landmark crop pass for eligible segments",
@@ -505,6 +513,7 @@ def main() -> None:
         bundle=args.bundle,
         enable_fallback_classifier=not args.no_fallback_classifier,
         crop_rescue_enabled=args.crop_rescue,
+        causal_phase_graph=args.causal_phase_graph,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 
