@@ -37,7 +37,7 @@ class RemotePoseClient:
         self,
         base_url: str,
         timeout: float = 4.0,
-        jpeg_quality: int = 75,
+        jpeg_quality: int = 65,
         max_width: int = 640,
         http_client: httpx.Client | None = None,
         *,
@@ -235,10 +235,14 @@ class RemotePoseClient:
 
     def send_pose_frame(
         self, bgr: np.ndarray, session_id: str, *, ts: float, seq: int,
-        run_hands: bool, timing: dict[str, Any] | None,
+        run_hands: bool, simulate_loss: bool = False, timing: dict[str, Any] | None,
     ) -> float:
         """Send without waiting for pose. Return the response deadline on the Pi clock."""
+        if self.learned_segmentation:
+            run_hands = True
         jpeg, params = self._prepare_frame(bgr, session_id, ts, seq, run_hands, timing)
+        if simulate_loss:
+            params["simulate_loss"] = True
         with self._lock:
             _, deadline = self._send_websocket(session_id, params, jpeg, timing)
             return deadline
@@ -246,7 +250,7 @@ class RemotePoseClient:
     def receive_pose(
         self, session_id: str, seq: int, deadline: float,
         timing: dict[str, Any] | None, *, wait_seconds: float,
-    ) -> tuple[list[list[float]], list[float]] | None:
+    ) -> tuple[list[list[float]], list[float]] | tuple[list[list[float]], list[float], list] | None:
         """Read the oldest outstanding reply, or return None if only the poll timed out."""
         with self._lock:
             if self._socket is None or self._socket_session != session_id:
@@ -259,7 +263,14 @@ class RemotePoseClient:
                     raise TimeoutError(f"Vision WebSocket timed out waiting for frame {seq}") from None
                 return None
             self._record_roundtrip(timing)
-            return self._pose_result(self._validate_websocket_reply(reply, seq), timing)
+            data = self._validate_websocket_reply(reply, seq)
+            pose = self._pose_result(data, timing)
+            if self.learned_segmentation:
+                ticks = data.get("front_dtw_v1")
+                if not isinstance(ticks, list):
+                    raise RuntimeError("Vision Backend did not return front_dtw_v1 phases")
+                return (*pose, ticks)
+            return pose
 
     def disconnect_pose_socket(self, session_id: str) -> None:
         with self._lock:
@@ -298,6 +309,7 @@ class SplitClassifierClient:
         consecutive_slow_limit: int = 2,
         timeout: float = 120.0,
         http_client: httpx.Client | None = None,
+        *, segment_timeout_seconds: float = 6.0,
     ) -> None:
         if mode not in ("pi-split", "remote-fallback"):
             raise ValueError(f"Unsupported split mode: {mode}")
@@ -311,6 +323,7 @@ class SplitClassifierClient:
         self.mode = mode
         self.fallback_threshold_seconds = float(fallback_threshold_seconds)
         self.consecutive_slow_limit = int(consecutive_slow_limit)
+        self.segment_timeout_seconds = float(segment_timeout_seconds)
         self._owns_client = http_client is None
         self._client = http_client or httpx.Client(timeout=timeout)
 
@@ -389,7 +402,7 @@ class SplitClassifierClient:
             preprocessing_seconds=float(meta.get("preprocessing_seconds", 0.0)),
             network_seconds=network_seconds,
             landmark_payload_bytes=len(npz_bytes),
-            crop_rescue=bool(meta.get("crop_rescue", False)),
+            crop_rescue=meta.get("crop_rescue"),
             streaming_used=streaming_used,
             catchup_hands_frames=int(meta.get("catchup_hands_frames", 0)),
             qc=meta.get("qc", {}),
@@ -402,11 +415,12 @@ class SplitClassifierClient:
         # Only these read-only extractions are safe to replay. Never retry
         # local inference, classifier endpoints or stateful pose updates.
         url = f"{self.vision_backend_url}/api/vision/{path}"
+        first_kwargs = kwargs
         if path == "extract-segment" and self._owns_client:
-            kwargs["timeout"] = min(self._timeout, 3.0)
+            first_kwargs = {**kwargs, "timeout": min(self._timeout, self.segment_timeout_seconds)}
         transient = (httpx.NetworkError, httpx.RemoteProtocolError, httpx.TimeoutException)
         try:
-            response = self._client.post(url, **kwargs)
+            response = self._client.post(url, **first_kwargs)
             if response.status_code not in (502, 503, 504):
                 return response
         except transient:

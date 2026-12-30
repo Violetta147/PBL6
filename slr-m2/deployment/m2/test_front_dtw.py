@@ -178,9 +178,7 @@ def test_transport_gap_aborts_without_a_second_sign():
 
 
 def test_c1_resampling_irregular_clock(monkeypatch):
-    if not (WORKSPACE / "handoff/auto20-c1-pi4/serve_c1_pair.py").is_file():
-        pytest.skip("Requires companion C1 replay tools")
-    monkeypatch.syspath_prepend(str(WORKSPACE / "handoff/auto20-c1-pi4"))
+    monkeypatch.syspath_prepend(str(Path(__file__).with_name("c1_pair")))
     from serve_c1_pair import nearest_25fps
 
     a = dict(timestamps=np.array([3., 3.07, 3.21]), frame_indices=np.arange(3),
@@ -205,7 +203,7 @@ def test_video_to_c1(monkeypatch, fps, drop):
     bundle = workspace / "outputs/c1_precision/bundle"
     if not clip.exists() or not (bundle/"c1-qdq-int8/c1_joint.onnx").exists():
         pytest.skip("Requires 014159.mp4 and local INT8 bundle")
-    monkeypatch.syspath_prepend(str(workspace / "handoff/auto20-c1-pi4"))
+    monkeypatch.syspath_prepend(str(Path(__file__).with_name("c1_pair")))
     from serve_c1_pair import C1Pair
 
     model = C1Pair(bundle/"auto20-c1-fp32", DEFAULT_BUNDLE, graph_dir=bundle/"c1-qdq-int8",
@@ -261,3 +259,38 @@ def test_video_to_c1(monkeypatch, fps, drop):
         assert gloss["quality"]["resampled_frames"] == (gloss["source_frames"]-1)*25//fps + 1
         print("Dài", gloss["raw"]["confidence"], gloss["source_frames"], "frames")
         json.dumps(snap, allow_nan=False)
+
+
+def test_fixed15_backlog_expires_stale_frames():
+    from collections import deque
+    from deployment.m2.pipeline import PoseBacklog
+
+    limit, queue, frames = PoseRateLimit(15), PoseBacklog(True), deque()
+    for seq in range(25):
+        if limit.accept(seq / 25):
+            queue.append(frames, (seq, seq / 25, None))
+    assert len(frames) == 15
+    assert queue.take(frames, 0.99)[0] == 0
+    assert queue.take(frames, 3) is None
+    assert queue.drops == 14
+
+
+def test_vsl360_external_ids(monkeypatch):
+    import hashlib
+    monkeypatch.syspath_prepend(str(Path(__file__).with_name("c1_pair")))
+    import serve_c1_pair as pair
+
+    release = ROOT / "models/checkpoints/c1_vsl360_selective"
+    monkeypatch.setattr(pair, "use_adapter", lambda _: None)
+    model = pair.C1Pair(release, DEFAULT_BUNDLE)
+    canonical = json.loads((DEFAULT_BUNDLE / "label_map.json").read_text(encoding="utf8"))
+    assert len(model.labels) == 360
+    assert model.identity["classes"] == 360
+    assert any(i != j for i, j in model.canonical.items())
+    assert all(model.canonical[i] == canonical[label] for i, label in model.labels.items())
+    assert hashlib.sha256((release / "label_map.json").read_bytes()).hexdigest() == pair.VSL360_LABEL_SHA
+    logits = np.zeros(360, dtype=np.float32)
+    logits[[359, 3, 2]] = [5, 4, 3]
+    summary = pair.lexical_summary(dict(joint=logits, joint_motion=-logits), np.array([359, 3, 2]))
+    assert summary["joint"][1:] == pytest.approx([-1, -2])
+    assert summary["joint_motion"][1:] == pytest.approx([1, 2])

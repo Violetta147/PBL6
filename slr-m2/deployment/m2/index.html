@@ -205,6 +205,7 @@
           <strong id="frame-counts">— → —</strong>
         </div>
       </div>
+      <div class="meta" id="pose-backlog" hidden></div>
       <div class="controls">
         <label id="limit-control" hidden>Giới hạn Pose FPS
           <select id="pose-limit">
@@ -315,6 +316,11 @@
       fpsMeta.textContent = `Queue: ${s.queue_depth || 0}`;
       captureFps.textContent = s.running ? (s.capture_fps ?? 0).toFixed(1) : '—';
       poseFps.textContent = s.running ? (s.pose_fps ?? 0).toFixed(1) : '—';
+      const backlog = document.getElementById('pose-backlog');
+      backlog.hidden = !s.running || s.pose_queue_policy !== 'bounded';
+      backlog.textContent = 'Vision · Đang chờ ' + s.pose_queue_depth + ' khung · Chờ ' +
+        s.pose_wait_ms + ' ms · Đã bỏ ' + s.pose_dropped + ' · Khoảng cách lớn nhất ' +
+        s.pose_max_gap_ms + ' ms · Trên 150 ms ' + s.pose_gaps_over_150ms + ' lần';
       const accepted = s.glosses?.at(-1);
       const rejected = s.incomplete_events?.findLast(e => e.status === 'rejected');
       const latest = Number(rejected?.segment_id ?? -1) > Number(accepted?.segment_id ?? -1)
@@ -367,6 +373,10 @@
           currentState.queue_depth = msg.queue_depth;
           currentState.capture_fps = msg.capture_fps;
           currentState.pose_fps = msg.pose_fps;
+          for (const key of ['pose_queue_policy', 'pose_queue_depth', 'pose_wait_ms',
+                             'pose_dropped', 'pose_max_gap_ms', 'pose_gaps_over_150ms']) {
+            currentState[key] = msg[key];
+          }
           currentState.pose_fps_limit = msg.pose_fps_limit;
           currentState.jitter_ms = msg.jitter_ms;
           currentState.loss_ms = msg.loss_ms;
@@ -377,6 +387,8 @@
           renderState(currentState);
           const t = msg.gloss.timing || {};
           logLine.textContent = `Nhận #${msg.gloss.segment_id}: ${msg.gloss.raw.top1_label} (pre=${(t.preprocessing_seconds||0).toFixed(2)}s, gcn=${(t.inference_seconds||0).toFixed(2)}s)`;
+          if (t.segment_end_to_result_seconds != null) logLine.textContent +=
+            ` · Từ cuối đoạn đến kết quả ${t.segment_end_to_result_seconds.toFixed(2)}s`;
         } else if (msg.type === 'utterance_ready') {
           currentState.utterances = [...(currentState.utterances || []), msg.utterance];
           renderState(currentState);

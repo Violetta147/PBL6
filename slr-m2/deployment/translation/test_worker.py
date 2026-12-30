@@ -60,6 +60,9 @@ class WorkerTests(unittest.TestCase):
         ]
         engine = C1Lexical()
         self.assertEqual(engine.correct(raw, segments), [309, 391, 350])
+        # A tie on the proposed replacement cannot borrow support from rank three.
+        segments[0]["c1_lexical_v1"]["joint_motion"][1] = 0.
+        self.assertEqual(engine.correct(raw, segments), raw)
         self.assertEqual(engine.correct(raw[:1], segments[:1]), raw[:1])
         self.assertEqual(engine.correct(raw, [None, *segments[1:]]), raw)
         with patch.dict(os.environ, {"PBL6_C1_LEXICAL": "0"}), \

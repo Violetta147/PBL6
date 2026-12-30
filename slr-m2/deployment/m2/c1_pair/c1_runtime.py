@@ -13,7 +13,6 @@ import onnxruntime as ort
 STREAMS = ("joint", "joint_motion", "bone", "bone_motion")
 WEIGHTS = (1.0, 0.5, 0.9, 0.5)
 INPUT_SHAPE = [1, 150, 28, 8]
-OUTPUT_SHAPE = [1, 400]
 ATOL = RTOL = 2e-4
 
 
@@ -59,7 +58,7 @@ def make_inputs(landmarks, streams, adapter, *, already_repaired):
     return inputs
 
 
-def open_session(path, threads):
+def open_session(path, threads, *, classes=400):
     settings = ort.SessionOptions()
     settings.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     settings.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
@@ -69,7 +68,7 @@ def open_session(path, threads):
     if ([(v.name, v.shape, v.type) for v in session.get_inputs()]
             != [("x", INPUT_SHAPE, "tensor(float)")]
             or [(v.name, v.shape, v.type) for v in session.get_outputs()]
-            != [("logits", OUTPUT_SHAPE, "tensor(float)")]):
+            != [("logits", [1, classes], "tensor(float)")]):
         raise ValueError(f"Unexpected ONNX contract: {path.name}")
     return session
 

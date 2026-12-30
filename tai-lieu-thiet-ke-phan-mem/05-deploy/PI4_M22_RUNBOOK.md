@@ -1,10 +1,59 @@
 # M2.2 Deployment Runbook — LAN Vision Backend ↔ Raspberry Pi 4B Edge
 
+## Pi 4B với VSL360 và fixed15
+
+Chạy từ `slr-m2/`. Dùng Python 3.11, gói AUTO20 đã kiểm tra và một thư mục
+phát hành mới. Giữ nguyên thư mục mô hình 07b để tra 400 mã từ của giao diện
+và âm thanh. VSL360 chỉ đổi chỉ số sang mã 07b sau khi xếp hạng.
+
+```bash
+python deployment/m2/c1_pair/stage_release.py --vsl360 --auto20-source "$AUTO20_ZIP" --out "$RELEASE/release"
+```
+
+Bỏ `--vsl360` để đóng gói C1 INT8 400 lớp. Chép `release/` và
+`slr-m2/deployment/{m1,m2}` cùng phiên bản sang Pi. Trong thư mục
+`$RELEASE/slr-m2` trên Pi, liên kết `models` tới thư mục mô hình hiện có.
+Kiểm tra gói và chạy mẫu trước khi chuyển dịch vụ.
+
+```bash
+(cd ../release && sha256sum -c SHA256SUMS)
+python ../release/serve_c1_pair.py --resample-25 --check "$SAMPLE_014159_NPZ"
+```
+
+Kết quả mẫu phải là Dài, mã 95. Trên Mac, chạy hai tiến trình riêng
+từ `slr-m2/` và chuyển tiếp hai cổng loopback qua SSH tới Pi.
+
+```bash
+python -m deployment.m2.vision_backend --host 127.0.0.1 --port 8767 --no-fallback-classifier --crop-rescue --diagnostics
+python deployment/translation/correct_only.py
+```
+
+Mở http://127.0.0.1:8767/diagnostics trên Mac. Đặt
+`PBL6_TRANSLATION_PORT=8770` cho giao diện có hỗ trợ `/correct`.
+B0 chỉ thay từ nếu vượt ngưỡng đã lưu và ít nhất một luồng cho điểm
+ứng viên cao hơn từ đứng đầu. Dùng lại logits của hai luồng.
+
+Khi giao diện ở IDLE và đã ghi xong phiên trước, dùng cấu hình ghi đè
+riêng cho `pbl6-split-slr.service` với thư mục làm việc `$RELEASE/slr-m2`
+và lệnh sau (dùng đường dẫn tuyệt đối trong systemd).
+
+```bash
+python ../release/serve_c1_pair.py --resample-25 --vision-url http://127.0.0.1:8767 --pose-max-in-flight 2 --measure-pose --pose-fps-limit 15
+```
+
+Camera thu 25 hình/giây, gửi tối đa 15 hình/giây. Khi đặt
+`PBL6_TRIAL_RECORDING_DIR`, phiên camera lưu FFV1, mốc thời gian,
+`.attempt.csv` và `.segments.csv` nếu có đoạn. Chỉ bật ghi hình khi được
+đồng ý. Giữ các tệp này ngoài Git. Kiểm tra `/api/health` trên cổng 8765
+có `c1-vsl360-selective-int8`, `pi_local` và `front_dtw_v1`. Để quay lại,
+di chuyển tệp ghi đè mới ra khỏi thư mục dịch vụ, chạy
+`systemctl --user daemon-reload` rồi `systemctl --user restart pbl6-split-slr`.
+Kiểm tra lại địa chỉ Vision của cấu hình cũ.
+
 ## Bản thử nghiệm C1 INT8 trên máy phát triển
 
 Launcher `serve_c1_pair.py` trong gói bàn giao AUTO20 mặc định bật `front_dtw_v1`
-(epoch 14), phục hồi theo dõi và từ chối dự đoán. Đây là bản thử trên Mac. Pi vẫn
-chạy bản đã triển khai trước đó.
+(epoch 14), phục hồi theo dõi và từ chối dự đoán. Phần này mô tả bản thử trên Mac.
 
 Từ thư mục gốc `PBL6_Revamped`, chạy một trong các lệnh sau. Hai dịch vụ chỉ lắng
 nghe trên loopback của Mac. Không cần khởi động `start-demo.sh` hay kết nối với Pi.

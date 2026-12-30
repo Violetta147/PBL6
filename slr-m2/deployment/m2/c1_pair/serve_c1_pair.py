@@ -1,6 +1,7 @@
 """Run the existing PBL6 split kiosk service with the verified C1 INT8 pair."""
 
 import argparse
+from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
@@ -19,12 +20,44 @@ MODEL_HASHES = {
 }
 
 
+VSL360_ID = "c1-vsl360-selective-int8"
+VSL360_HASHES = {
+    "joint": "6dcf9d7ccdc1f7f0ab20baeda21d651dcc44bbfc1ef3a4f47729c89f75630750",
+    "joint_motion": "9494e00bb179c32ced5cc4c67e667c1bffd866ad292a121e3fc65d9f09565eea",
+}
+
+
+CANONICAL_SHA = "301e8752befa0272716a4f823ed13fdc7a880dcce1a30827a968c91a1080d9f1"
+VSL360_LABEL_SHA = "72215def43c12c6915dc12518f8594a161a501adf7be528f3d4eed00a7a82019"
+
+
+def nearest_25fps(arrays):
+    """Sample repaired landmarks on a 40 ms grid using actual camera timestamps."""
+    ts = np.asarray(arrays["timestamps"], dtype=np.float64)
+    if (ts.ndim != 1 or not len(ts) or not np.isfinite(ts).all()
+            or np.any(np.diff(ts) <= 0)):
+        raise ValueError("Expected finite, strictly increasing capture times")
+    elapsed = ts - ts[0]
+    # Bound allocation to C1's 150-frame input. Allow for rounding at exact ticks.
+    count = int(np.floor(elapsed[-1] * 25 + 1e-8)) + 1
+    ticks = np.arange(min(count, 150))
+    grid = ticks / 25
+    midpoints = (elapsed[:-1] + elapsed[1:]) / 2
+    indices = np.searchsorted(midpoints, grid, side="left")
+    # Copy the whole frame including masks. Motion features expect consecutive
+    # target indices even when two ticks select the same source frame.
+    sampled = {key: np.asarray(value)[indices] for key, value in arrays.items()
+               if key not in ("timestamps", "frame_indices")}
+    sampled.update(timestamps=ts[0] + grid, frame_indices=ticks)
+    return sampled, count
+
+
 def lexical_summary(streams, top3):
     """Summarize existing C1 logits relative to the fused top-1."""
     summary = {}
     for name in MODEL_HASHES:
         logits = streams.get(name)
-        if logits is None or logits.shape != (400,) or not np.isfinite(logits).all():
+        if logits is None or logits.shape not in ((360,), (400,)) or not np.isfinite(logits).all():
             return None
         shifted = logits - logits.max()
         logp = shifted - np.log(np.exp(shifted).sum())
@@ -34,52 +67,101 @@ def lexical_summary(streams, top3):
 
 
 class C1Pair:
-    def __init__(self, release, baseline):
+    def __init__(self, release, baseline, *, safeguards=True, graph_dir=None, resample_25=False):
         from deployment.m2.classifier import LOW_CONFIDENCE_THRESHOLD, verify_bundle_utf8
+        from deployment.m2.pipeline import load_frozen_config
+        from deployment.m2.reliability import RejectionPolicy
 
-        labels = read_json(release / "label_map.json")
-        if labels != verify_bundle_utf8(baseline)["labels"]:
-            raise ValueError("C1 gloss IDs differ from the kiosk's 07b gloss IDs")
+        label_path = release / "label_map.json"
+        labels = read_json(label_path)
+        if sha256(baseline / "label_map.json") != CANONICAL_SHA:
+            raise ValueError("Unexpected canonical C1 label map")
+        canonical = verify_bundle_utf8(baseline)["labels"]
+        if labels == canonical:
+            model_id, hashes = MODEL_ID, MODEL_HASHES
+        elif sha256(label_path) == VSL360_LABEL_SHA and labels.keys() <= canonical.keys():
+            model_id, hashes = VSL360_ID, VSL360_HASHES
+        else:
+            raise ValueError("Unrecognized C1 label map")
+        # Network indices stay native through fusion, ranking and lexical summaries.
+        # Only the kiosk, correction service and audio use canonical IDs.
+        self.canonical = {index: canonical[gloss] for gloss, index in labels.items()}
         self.labels = {label_id: gloss for gloss, label_id in labels.items()}
+        self.lite_sentence_bank = None
+        self.lite_linear_grid = False
         self.threshold = LOW_CONFIDENCE_THRESHOLD
+        self.policy = RejectionPolicy() if safeguards else None
+        self.resample_25 = resample_25
+        self.config = load_frozen_config()
         self.adapter = use_adapter(release)
         self.lock = threading.Lock()
         self.sessions = {}
-        for stream, digest in MODEL_HASHES.items():
-            path = release / f"c1_{stream}.onnx"
+        for stream, digest in hashes.items():
+            path = (graph_dir or release) / f"c1_{stream}.onnx"
             if sha256(path) != digest:
                 raise ValueError(f"C1 graph checksum mismatch: {stream}")
-            self.sessions[stream] = open_session(path, threads=4)
+            self.sessions[stream] = open_session(path, threads=4, classes=len(labels))
         self.identity = {
-            "model_id": MODEL_ID, "bundle": str(release), "runtime_backend": "onnx",
-            "precision": "INT8 QDQ", "streams": list(MODEL_HASHES),
+            "model_id": model_id, "bundle": str(release), "runtime_backend": "onnx",
+            "precision": "selective INT8 QDQ" if model_id == VSL360_ID else "INT8 QDQ",
+            "classes": len(labels), "external_ids": "C1-400", "streams": list(hashes),
             "stream_weights": {"joint": 1.0, "joint_motion": 0.5},
-            "onnx_sha256_by_stream": MODEL_HASHES,
+            "onnx_sha256_by_stream": hashes,
+            "rejection_policy": asdict(self.policy) if self.policy else None,
+            "c1_resampling": "nearest_25fps" if resample_25 else "native",
         }
 
     def infer_from_arrays(self, arrays, inference_executor="pi_local"):
-        inputs = make_inputs(arrays, self.sessions, self.adapter, already_repaired=False)
+        from deployment.m2.reliability import inspect_landmarks, inspect_prediction
+
+        quality = {}
+        if self.policy:
+            reason, quality = inspect_landmarks(arrays, self.config, self.policy)
+            if reason:
+                return {"rejection_reason": reason, "quality": quality, "inference_seconds": 0.0}
+        frames = len(arrays["xy"])
+        repaired = self.adapter.repair(arrays)
+        model_frames = frames
+        if self.resample_25:
+            sampled, model_frames = nearest_25fps(repaired)
+            if self.lite_linear_grid:
+                from deployment.m2.lite_landmarks import interpolate_observed
+                sampled = interpolate_observed(repaired, sampled)
+            repaired = sampled
+            quality["resampled_frames"] = min(model_frames, 150)
+        inputs = make_inputs(repaired, self.sessions, self.adapter, already_repaired=True)
         with self.lock:
             started = time.perf_counter()
             streams, logits = forward(self.sessions, inputs)
             elapsed = time.perf_counter() - started
+        if self.lite_sentence_bank is not None:
+            quality["lite_scores"] = self.lite_sentence_bank.scores(streams)
         if not np.isfinite(logits).all():
             raise ValueError("Non-finite C1 logits")
         scores = np.exp(logits - np.max(logits))
         scores /= scores.sum()
         ranked = np.argsort(-scores, kind="stable")[:5]
-        top5 = [{"label": self.labels[int(i)], "label_id": int(i), "score": float(scores[i])}
+        top5 = [{"label": self.labels[int(i)], "label_id": self.canonical[int(i)], "score": float(scores[i])}
                 for i in ranked]
         best = top5[0]
-        frames = len(arrays["xy"])
+        if self.policy:
+            reason, scores_info = inspect_prediction(
+                top5, streams, self.policy, patchy_tracking=quality["patchy_tracking"])
+            # Compute conflict on native winners, then publish canonical IDs.
+            for vote in scores_info["streams"].values():
+                vote["label_id"] = self.canonical[vote["label_id"]]
+            quality.update(scores_info)
+            if reason:
+                return {"rejection_reason": reason, "quality": quality, "inference_seconds": elapsed}
         summary = lexical_summary(streams, ranked[:3])
         return {
             **({"c1_lexical_v1": summary} if summary is not None else {}),
+            "quality": quality,
             "top1_label": best["label"], "top1_id": best["label_id"], "confidence": best["score"],
             "low_confidence": best["score"] < self.threshold, "top5": top5,
             "inference_seconds": elapsed, "inference_executor": inference_executor,
             "inference_backend": "onnx", "source_frames": frames,
-            "repeated_positions": max(0, 150 - frames), "truncated_frames": max(0, frames - 150),
+            "repeated_positions": max(0, 150 - model_frames), "truncated_frames": max(0, model_frames - 150),
         }
 
     def infer_from_npz_bytes(self, payload, inference_executor="pi_local"):
@@ -90,7 +172,22 @@ class C1Pair:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--legacy", action="store_true", help="Use original arms segmentation without guards")
+    mode.add_argument("--arms-only", action="store_true", help="Use arms segmentation with both C1 guards")
+    parser.add_argument("--resample-25", action="store_true", help="Resample repaired C1 inputs to 25 Hz")
+    parser.add_argument("--bundle-root", type=Path, help="Local C1 bundle containing auto20-c1-fp32 and c1-qdq-int8")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--vision-url", default="http://127.0.0.1:8767")
+    parser.add_argument("--pose-max-in-flight", type=int, choices=(1, 2), default=1,
+                        help="Number of in-flight WebSocket pose frames (1 or 2)")
+    parser.add_argument("--measure-pose", action="store_true")
+    parser.add_argument("--pose-fps-limit", type=int, choices=(10, 15, 20),
+                        help="Optional initial pose rate for this Vision backend")
     parser.add_argument("--check", type=Path, help="Only classify the deployment reference NPZ")
+    parser.add_argument("--lite-demo-bank", type=Path, help="Score a completed run against this Lite manifest")
+    parser.add_argument("--lite-motion-weight", type=float, default=0.25, choices=(0, 0.25, 0.5, 1))
+    parser.add_argument("--lite-linear-grid", action="store_true")
     args = parser.parse_args()
     # The kiosk service runs with slr-m2 as its working directory.
     sys.path.insert(0, str(Path.cwd()))
@@ -100,23 +197,35 @@ def main():
     import torch
 
     torch.set_num_threads(4)
-    model = C1Pair(Path(__file__).resolve().parent, DEFAULT_BUNDLE)
+    release = args.bundle_root / "auto20-c1-fp32" if args.bundle_root else Path(__file__).resolve().parent
+    graphs = args.bundle_root / "c1-qdq-int8" if args.bundle_root else None
+    model = C1Pair(release, DEFAULT_BUNDLE, safeguards=not args.legacy, graph_dir=graphs,
+                   resample_25=args.resample_25 and not args.legacy)
+    if args.lite_demo_bank is not None:
+        from deployment.m2.lite_sentence import LiteSentenceBank
+
+        model.lite_sentence_bank = LiteSentenceBank(args.lite_demo_bank, model.labels, args.lite_motion_weight)
+    model.lite_linear_grid = args.lite_linear_grid
     if args.check:
         result = model.infer_from_npz_bytes(args.check.read_bytes())
         print(json.dumps({"model": model.identity, "prediction": result}, ensure_ascii=False))
-        if result["top1_id"] != 95 or result["top1_label"] != "Dài":
+        if result.get("top1_id") != 95 or result.get("top1_label") != "Dài":
             raise SystemExit("Deployment reference 014159 failed")
         return
 
     import uvicorn
 
-    vision_url = "http://127.0.0.1:8767"
+    vision_url = args.vision_url
     controller = SplitClassifierClient(vision_url, bone_classifier=model, mode="pi-split",
                                        fallback_threshold_seconds=0)
     app = create_app(runtime_controller=controller, inference_mode="pi-split",
                      vision_backend_url=vision_url, utterance_rest=4.0,
-                     pose_transport="websocket", pose_max_in_flight=1)
-    uvicorn.run(app, host="127.0.0.1", port=8765)
+                     pose_transport="websocket", pose_max_in_flight=args.pose_max_in_flight, recover_tracking=not args.legacy,
+                     measure_pose=args.measure_pose,
+                     learned_segmentation=not (args.legacy or args.arms_only))
+    app.state.manager.lite_sentence_bank = model.lite_sentence_bank
+    app.state.manager.default_pose_fps_limit = args.pose_fps_limit
+    uvicorn.run(app, host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

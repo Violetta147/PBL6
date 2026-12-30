@@ -140,6 +140,7 @@ def create_vision_app(
     pose_detector: Any = None,
     *,
     crop_rescue_enabled: bool = False,
+    diagnostics: bool = False,
 ) -> FastAPI:
     extractor = vision_extractor or VisionExtractor(crop_rescue_enabled=crop_rescue_enabled)
     fallback_bone = bone_classifier
@@ -169,6 +170,11 @@ def create_vision_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    monitor = None
+    if diagnostics:
+        from deployment.m2.diagnostics import Monitor, attach
+        monitor = Monitor()
+        attach(app, monitor)
     app.state.pose_runner = pose_runner
     app.state.extractor = extractor
     app.state.bone_classifier = fallback_bone
@@ -241,6 +247,9 @@ def create_vision_app(
 
     @app.post("/api/vision/pose-reset")
     def vision_pose_reset(session_id: str | None = None):
+        if monitor is not None:
+            from anyio import from_thread
+            from_thread.run_sync(monitor.reset)
         pose_runner.reset(session_id=session_id)
         stream_buffer.reset(session_id or "default")
         reset_stream = getattr(extractor, "reset_stream_models", None)
@@ -384,6 +393,8 @@ def create_vision_app(
                 try:
                     landmarks = extractor.phase_landmarks(packed, bgr.shape[0] / bgr.shape[1])
                     metadata["front_dtw_v1"] = tcn.push(ts, landmarks)
+                    if monitor is not None:
+                        monitor.observe(sid, ts, landmarks, metadata["front_dtw_v1"], pose_s)
                 except ValueError as exc:
                     raise HTTPException(400, str(exc)) from exc
         else:
@@ -497,6 +508,8 @@ def main() -> None:
         action="store_true",
         help="Disable SL-GCN fallback classification endpoint (/api/vision/classify-clip)",
     )
+    parser.add_argument("--diagnostics", action="store_true",
+                        help="Enable the laptop-only /diagnostics monitor for front_dtw_v1")
     args = parser.parse_args()
 
     import uvicorn
@@ -505,6 +518,7 @@ def main() -> None:
         bundle=args.bundle,
         enable_fallback_classifier=not args.no_fallback_classifier,
         crop_rescue_enabled=args.crop_rescue,
+        diagnostics=args.diagnostics,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 
