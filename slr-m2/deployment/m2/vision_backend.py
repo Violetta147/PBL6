@@ -142,8 +142,10 @@ def create_vision_app(
     crop_rescue_enabled: bool = False,
     causal_phase_graph: Path | None = None,
     causal_phase_lookahead: int = 0,
+    experimental_active_hand_roi: bool = False,
 ) -> FastAPI:
-    extractor = vision_extractor or VisionExtractor(crop_rescue_enabled=crop_rescue_enabled)
+    extractor = vision_extractor or VisionExtractor(crop_rescue_enabled=crop_rescue_enabled,
+                                                       active_hand_roi=experimental_active_hand_roi)
     fallback_bone = bone_classifier
     causal_phase_model = None
     if causal_phase_graph is not None:
@@ -499,6 +501,8 @@ def main() -> None:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8767)
     parser.add_argument("--bundle", type=Path, default=DEFAULT_BUNDLE)
+    parser.add_argument("--experimental-active-hand-roi", action="store_true",
+                        help="Enable experimental per-segment active-hand ROI recovery")
     parser.add_argument("--causal-phase-graph", type=Path,
                         help="Experimental phase ONNX for isolated replay")
     parser.add_argument("--causal-phase-lookahead", type=int, choices=(0, 1), default=0,
@@ -522,6 +526,7 @@ def main() -> None:
         crop_rescue_enabled=args.crop_rescue,
         causal_phase_graph=args.causal_phase_graph,
         causal_phase_lookahead=args.causal_phase_lookahead,
+        experimental_active_hand_roi=args.experimental_active_hand_roi,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 

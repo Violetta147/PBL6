@@ -1169,3 +1169,26 @@ class LinuxCameraProbeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_active_hand_roi_preserves_full_detector_slots():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from deployment.m2.hand_roi import ActiveHandROI
+
+    pose = np.full((3, 8, 3), .5, dtype=np.float32)
+    pose[:, 0, 0], pose[:, 1, 0] = .3, .7
+    pose[:, 5, 0] = (.4, .55, .7)
+    observed = np.broadcast_to(np.array([True, False])[None, :, None], (3, 2, 21))
+    full = {
+        "raw_pose_xyz": pose,
+        "raw_pose_visibility": np.ones((3, 8), dtype=np.float32),
+        "associated_hand_observed": observed,
+        "hand_candidate_offsets": np.arange(0, 8, 2),
+    }
+    entries = [SimpleNamespace(bgr=np.zeros((12, 16, 3), dtype=np.uint8)) for _ in pose]
+    roi = ActiveHandROI()
+    assert roi.recover(entries, [None] * len(entries), full, None, None) is full
+    assert roi.graph is None

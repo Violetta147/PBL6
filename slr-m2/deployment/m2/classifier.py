@@ -362,7 +362,7 @@ class SessionStreamBuffer:
 class VisionExtractor:
     """Stage A (Vision backend): MediaPipe extraction, crop rescue, and normalization."""
 
-    def __init__(self, *, crop_rescue_enabled: bool = False) -> None:
+    def __init__(self, *, crop_rescue_enabled: bool = False, active_hand_roi: bool = False) -> None:
         for path_str in (str(ROOT / "extraction"), str(ROOT / "preprocessing")):
             if path_str not in sys.path:
                 sys.path.insert(0, path_str)
@@ -389,6 +389,10 @@ class VisionExtractor:
         self._pose_model: Any = None
         self._hands_model: Any = None
         self._crop_hands_model: Any = None
+        self._active_hand_roi = None
+        if active_hand_roi:
+            from deployment.m2.hand_roi import ActiveHandROI
+            self._active_hand_roi = ActiveHandROI()
         self._pool: ThreadPoolExecutor | None = ThreadPoolExecutor(
             max_workers=2,
             thread_name_prefix="m2-vis",
@@ -424,7 +428,7 @@ class VisionExtractor:
 
     def close(self) -> None:
         with self._mp_lock:
-            for attr in ("_pose_model", "_hands_model", "_crop_hands_model"):
+            for attr in ("_pose_model", "_hands_model", "_crop_hands_model", "_active_hand_roi"):
                 model = getattr(self, attr, None)
                 if model is not None:
                     close_fn = getattr(model, "close", None)
@@ -561,6 +565,11 @@ class VisionExtractor:
                 packed_list.append(entry.packed)
 
             full = self._extract_raw.assemble_frames(packed_list, None, height / width)
+            if self._active_hand_roi is not None and not self._should_rescue(full, eff_fps):
+                full = self._active_hand_roi.recover(
+                    ordered, packed_list, full, self._extract_raw.assemble_frames,
+                    self._rescue_candidates.pack_candidates,
+                )
             full["frame_indices"] = np.arange(len(ordered), dtype=np.int32)
             full["decoder_timestamps"] = ts_arr.copy()
             full["timestamps"] = ts_arr
