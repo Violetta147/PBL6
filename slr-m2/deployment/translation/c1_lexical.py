@@ -64,5 +64,9 @@ class C1Lexical:
         posterior = softmax(logits, axis=1)
         alternative = posterior[:, 1:].argmax(axis=1) + 1
         rows = np.arange(n)
-        use = posterior[rows, alternative] - posterior[:, 0] > self.rule["threshold"]
+        clears_threshold = posterior[rows, alternative] - posterior[:, 0] > self.rule["threshold"]
+        # Slots 1 and 2 hold log P(candidate) - log P(fused winner).
+        # Require support for this exact alternative from at least one stream.
+        corroborated = (streams[rows, :, alternative] > 0).any(axis=1)
+        use = clears_threshold & corroborated
         return shortlist[rows, np.where(use, alternative, 0)].tolist()
