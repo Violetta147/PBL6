@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
+import ctypes
 import inspect
 import json
 import math
@@ -40,6 +41,42 @@ TIMESTAMP_TOLERANCE = 1e-9
 LIVE_CAPTURE_FPS = 25
 MAX_PENDING_POSE_FRAMES = 1
 _extract_pose_8 = extract_pose_8
+
+
+def _log_memory(session_id, phase, **extra):
+    """Keep diagnostics independent of video export, including failed trials."""
+    if platform.system() != "Linux":
+        return
+    try:
+        fields = {}
+        for path, keys in (("/proc/self/status", ("VmRSS", "VmSwap")),
+                           ("/proc/meminfo", ("MemAvailable", "SwapTotal", "SwapFree"))):
+            for line in Path(path).read_text().splitlines():
+                name, _, value = line.partition(":")
+                if name in keys:
+                    fields[name] = int(value.split()[0])
+        print("SLR_MEMORY", json.dumps(dict(
+            session_id=session_id, phase=phase, timestamp=time.time(),
+            rss_kib=fields["VmRSS"], process_swap_kib=fields["VmSwap"],
+            available_kib=fields["MemAvailable"],
+            system_swap_kib=fields["SwapTotal"] - fields["SwapFree"], **extra)), flush=True)
+    except (OSError, KeyError, IndexError, ValueError):
+        # Missing procfs or a closed output stream must not block session teardown.
+        return
+
+
+def _release_memory(session_id):
+    _log_memory(session_id, "before_trim")
+    trimmed = None
+    if platform.system() == "Linux":
+        try:
+            trim = ctypes.CDLL(None).malloc_trim
+            trim.argtypes = [ctypes.c_size_t]
+            trim.restype = ctypes.c_int
+            trimmed = bool(trim(0))
+        except (AttributeError, OSError):
+            pass  # Non-glibc systems may not provide malloc_trim.
+    _log_memory(session_id, "cleanup", trimmed=trimmed)
 
 
 class PoseBacklog:
@@ -478,6 +515,7 @@ class LiveSessionManager:
                 self._backlog = PoseBacklog(self._segmenter_type is PhaseSegmenter)
                 self._camera_origin = None
             self._last_streamed_seq = 0
+            _log_memory(self._session_id, "start", recording=record_trial)
             return self._session_id
 
     def start_manual_session(self) -> str:
@@ -776,6 +814,10 @@ class LiveSessionManager:
     def _complete_stop(self, recorder) -> dict[str, Any]:
         with self._state_lock:
             epoch = self._epoch
+            _log_memory(self._session_id, "drained")
+            self._ring.clear()
+            if recorder is None:
+                _release_memory(self._session_id)
             self._recording_pending = recorder is not None
             self._trial_recording = {"pending": True} if recorder is not None else None
             self._recorder = None
@@ -802,6 +844,7 @@ class LiveSessionManager:
                 save_trial(result["video"], snapshot, metrics.report(False) if metrics else {})
             except Exception as error:
                 result["log_error"] = str(error)
+        _release_memory(snapshot["session_id"])
         with self._state_lock:
             self._recording_pending = False
             if self._epoch == epoch:
