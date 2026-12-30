@@ -36,13 +36,16 @@ def tracked(row):
     return mask[:4].all() and (mask[4] or mask[8]) and (mask[5] or mask[29])
 
 
-def experimental_causal_session(graph):
+def experimental_causal_session(graph, *, lookahead=0):
     """Load only an operator-selected candidate with the existing phase tensor contract."""
     import onnxruntime as ort
 
     options = ort.SessionOptions()
     options.intra_op_num_threads = options.inter_op_num_threads = 1
-    model = ort.InferenceSession(str(graph), options, providers=["CPUExecutionProvider"])
+    if lookahead not in (0, 1):
+        raise ValueError("The experimental phase graph supports zero or one lookahead tick")
+    source = graph if isinstance(graph, bytes) else str(graph)
+    model = ort.InferenceSession(source, options, providers=["CPUExecutionProvider"])
     inputs, outputs = model.get_inputs(), model.get_outputs()
     if (len(inputs) != 1 or inputs[0].name != "features" or inputs[0].type != "tensor(float)"
             or len(inputs[0].shape) != 3 or inputs[0].shape[-1] != 56
@@ -53,17 +56,18 @@ def experimental_causal_session(graph):
     probe = np.random.default_rng(1).normal(size=(1, 64, 56)).astype(np.float32)
     full = model.run(["logits"], {"features": probe})[0]
     prefix = model.run(["logits"], {"features": probe[:, :32].copy()})[0]
+    stable = 32 - lookahead
     if (full.shape != (1, 64, 5) or prefix.shape != (1, 32, 5)
             or not np.isfinite(full).all() or not np.isfinite(prefix).all()
-            or not np.allclose(prefix, full[:, :32], rtol=1e-4, atol=1e-5)):
+            or not np.allclose(prefix[:, :stable], full[:, :stable], rtol=1e-4, atol=1e-5)):
         raise ValueError("The experimental graph failed the causal prefix check")
     return model
 
 
 class LiveTCN:
-    def __init__(self, *, causal_model=None):
+    def __init__(self, *, causal_model=None, causal_lookahead=0):
         self.model = session() if causal_model is None else causal_model
-        self.lookahead = LOOKAHEAD if causal_model is None else 0
+        self.lookahead = LOOKAHEAD if causal_model is None else causal_lookahead
         self.previous = None
         self.intervals = deque(maxlen=9)
         # Keep an extra sample for the oldest velocity and space for a catch-up batch.
