@@ -402,6 +402,10 @@ test('paired phone records locally, reviews and sends to a blank kiosk thread', 
   await expect(page.getByTestId('message-card')).toHaveCount(0);
   await review.fill('Chào bạn, bạn cần gì?');
   await phone.getByRole('button', {name:'Gửi tin nhắn'}).click();
+  if (process.env.PBL6_TEXT_TO_SIGN === '1') {
+    await expect(page.getByTestId('message-card')).toHaveCount(0);
+    await phone.getByRole('button', { name: 'Xác nhận chỉ gửi chữ' }).click();
+  }
   await expect(page.getByTestId('message-text')).toHaveText('Chào bạn, bạn cần gì?');
   await page.getByTestId('composer-textarea').fill('Tôi cần giúp đỡ.');
   await page.getByTestId('send-button').click();

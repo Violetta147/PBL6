@@ -28,7 +28,7 @@ async function typeAndSend(phone: Page, message: string, send = true) {
 test.beforeEach(async ({ page }) => {
   // Generate signed-looking placeholders from a canvas. This uses only color and digits.
   await page.goto('/');
-  const ids = [35, 36, 107, 169, 348, 285];
+  const ids = [35, 36, 107, 169, 348, 285, 128];
   const clips = await page.evaluate(async ids => {
     if (!MediaRecorder.isTypeSupported('video/mp4')) throw Error('Chromium requires MediaRecorder MP4 support');
     const canvas = document.createElement('canvas');
@@ -171,4 +171,12 @@ test('receiving during signing waits, and new conversation cancels playback', as
   await page.getByTestId('new-conversation-button').click();
   await expect(stage).toHaveCount(0);
   await expect(page.getByTestId('message-card')).toHaveCount(0);
+});
+
+test('hay plays immediately and tuyệt keeps its spelling confirmation', async ({page, context}) => {
+  const phone = await setup(page, context);
+  await typeAndSend(phone, 'Quá hay quá tuyệt vời Quá đã');
+  await expect(phone.getByRole('button', {name: 'Xác nhận đánh vần'})).toHaveCount(6);
+  await expect(phone.getByRole('button', {name: 'Xác nhận chỉ gửi chữ'})).toBeVisible();
+  await expect(phone.getByText('Hay (khen)')).toHaveCount(0);
 });

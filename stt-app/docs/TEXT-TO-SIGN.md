@@ -70,7 +70,7 @@ Dùng catalog.json trong thư mục clip bổ sung. Ví dụ dưới đây là m
   "spelling": { "approved": false, "reviewer": "" },
   "names": [],
   "sentences": {},
-  "protectedPhrases": ["sữa chua"],
+  "protectedPhrases": [],
   "aliases": {},
   "context": [],
   "clips": {}
@@ -94,7 +94,7 @@ Khi chạy bằng dịch vụ, đặt biến cho đúng tiến trình Kiosk rồ
 
 - **Quân** ghép điện thoại, thu hoặc nhập “Em muốn uống sữa.”, sửa nháp rồi gửi. Pi tự phát đúng 107 → 169 → 348 → 285. Thử “cao”, chọn giữa người và vật, rồi thử sửa chữ sau xác nhận. Thử bỏ nháp, gửi chỉ chữ, gửi lại khi mất phản hồi. Kiểm tra mỗi thao tác tạo đúng một tin.
 - **Minh** kiểm tra trên Pi cổng 3100 với màn 1024 × 600. Thử hai tin tới liên tiếp, tạm dừng, phát chậm, xem lại, rút mạng và chuyển sang ký. Kiểm tra luồng ký → chữ → loa, LED, Đối chiếu và Web Admin. Đo thời gian tới khung đầu, khoảng hở giữa clip và RAM sau 20 lượt. Mục tiêu tham khảo là khung đầu dưới 1 giây và khoảng hở p95 dưới 250 ms.
-- **Khoa** đối chiếu nghĩa bốn clip mẫu, kiểm tra tên, câu hỏi, phủ định và mời người dùng VSL đánh giá. Câu hỏi, số, giờ và phủ định có phạm vi cần clip cả câu được duyệt ở bản này.
+- **Khoa** đối chiếu nghĩa bốn clip mẫu, kiểm tra tên, câu hỏi, phủ định và mời người dùng VSL đánh giá. Chỉ cao, đẹp và xấu cần chọn nghĩa trong bộ từ mặc định. Câu hỏi và phủ định dùng các clip theo thứ tự từ. Viết số bằng chữ nếu thiếu clip.
 
 ## Chạy kiểm thử phần mềm
 

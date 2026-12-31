@@ -32,13 +32,11 @@ const glosses = new Map<string, Entry[]>();
 for (const [id, { label, text }] of Object.entries(lexicon)) {
   const word = normalizeLookup(text);
   const entries = glosses.get(word) ?? [];
-  entries.push({ key: 'vsl07b:' + id, label });
+  entries.push({ key: 'vsl07b:' + id, label: id === '128' ? 'hay' : label });
   glosses.set(word, entries);
 }
 const labels = new Map(Object.entries(lexicon).map(([id, value]) => ['vsl07b:' + id, value.label]));
 export const glossLabel = (key: string) => labels.get(key);
-
-const ambiguousSingleWords = new Set(['năm', 'đá', 'hay', 'gối']);
 
 type Part = { start: number; end: number; surface: string; normalized: string };
 type Match = { part: Part; next: number; entries?: Entry[]; knownName?: boolean; protected?: boolean };
@@ -56,12 +54,9 @@ export function planTextToSign(text: string, policy: Policy = {}, decisions: Dec
     segments: [{ start: 0, end: text.length, kind: 'sentence', keys: [policy.sentences![sentence]], label: text }],
   };
 
-  // Without a reviewed sentence, preserve any markers whose scope can't be represented reliably.
-  const bare = sentence.replace(/[.!]+$/u, '').trimEnd();
-  if (/[?\p{N}]/u.test(sentence) || /[^\p{L}\p{M}\s.,!]/u.test(sentence) ||
-    /(^|[ .,])(?:hơn|kém|bằng|bao nhiêu|tại sao|vì sao|thế nào|được không|phải không|đúng không|à|ư|nhỉ|ai|gì)(?=$|[ .,!])/u.test(sentence) ||
-    (bare !== 'không cần' && /(^|[ .,])(?:không|chưa|đừng|chớ|cấm|chẳng)(?=$|[ .,!])/u.test(sentence))) {
-    return fail(whole, 'Câu có phủ định, câu hỏi, so sánh, số hoặc ký hiệu chưa được duyệt. Hãy giữ nguyên ý khi diễn đạt lại.');
+  // Keep unsupported tokens visible instead of silently omitting them from the clip sequence.
+  if (/[^\p{L}\p{M}\s.,!?]/u.test(sentence)) {
+    return fail(whole, 'Chưa có video cho số hoặc ký tự đặc biệt. Hãy viết bằng chữ hoặc gửi chỉ chữ.');
   }
 
   const words = [...text.matchAll(/[\p{L}\p{M}]+/gu)].map(m => ({
@@ -69,7 +64,7 @@ export function planTextToSign(text: string, policy: Policy = {}, decisions: Dec
   }));
   if (!words.length) return fail(whole, 'Chưa tìm thấy từ có thể biểu diễn.');
   const names = new Set(policy.names);
-  const protectedPhrases = new Set(['sữa chua', ...(policy.protectedPhrases ?? [])]);
+  const protectedPhrases = new Set(policy.protectedPhrases);
   const maxLength = Math.max(1, ...[...glosses.keys(), ...Object.keys(policy.aliases ?? {}), ...names, ...protectedPhrases]
     .map(word => word.split(' ').length));
   type Path = { cost: number[]; match?: Match; ambiguous?: boolean };
@@ -119,7 +114,7 @@ export function planTextToSign(text: string, policy: Policy = {}, decisions: Dec
       (!c.before || words[i - 1]?.normalized === c.before) && (!c.after || words[next]?.normalized === c.after));
     const contextKey = new Set(cues.map(c => c.key)).size === 1 ? cues[0]?.key : undefined;
     const entry = entries?.find(e => e.key === (value ?? contextKey)) ??
-      (entries?.length === 1 && !ambiguousSingleWords.has(part.normalized) ? entries[0] : undefined);
+      (entries?.length === 1 ? entries[0] : undefined);
     if (entry) {
       segments.push({ start: part.start, end: part.end, keys: [entry.key], kind: 'gloss', label: entry.label });
     } else if (entries?.length && entries.length > 1) {

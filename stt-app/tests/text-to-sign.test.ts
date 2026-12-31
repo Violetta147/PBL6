@@ -1,3 +1,4 @@
+import lexicon from '../src/lib/glossLexicon07b.json';
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -49,7 +50,7 @@ test('reviewed complete sentence wins and punctuation, digits and UTF-16 spans s
   assert.deepEqual(plan.segments[0].keys, ['phrase:help']);
   assert.equal(text.slice(plan.segments[0].start, plan.segments[0].end), text);
   assert.equal(planTextToSign('Cần 5 lít').status, 'unavailable');
-  assert.equal(planTextToSign('Chưa cần').status, 'unavailable');
+  assert.equal(planTextToSign('Chưa cần').status, 'needs_resolution');
   assert.equal(planTextToSign('Hà Nội', { names: ['hà nội'] }).status, 'unavailable');
   assert.equal(spellWord('Zola'), null);
   assert.deepEqual(spellWord('ĐĂÔ'), ['abc:dd', 'abc:aw', 'abc:oo']);
@@ -182,4 +183,37 @@ test('Kiosk media checking and serving accept only local manifest entries', asyn
   assert.equal((await get('abc:k.mp4')).status, 404);
   await writeFile(join(folder,'abc_k.mp4'), Buffer.alloc(0));
   assert.equal((await get('abc:k')).status, 404);
+});
+
+test('hay plays automatically and tuyệt keeps the dot below', () => {
+  const text = 'Quá hay quá tuyệt vời Quá đã';
+  const initial = planTextToSign(text, policy);
+  assert.equal(initial.status, 'needs_resolution');
+  assert.equal(initial.issues.length, 6);
+  assert.ok(initial.issues.every(i => i.options?.[0].value === 'spell'));
+  assert.equal(planTextToSign('hay').segments[0].label, 'hay');
+  const choices = initial.issues.map(({start, end, options}) => ({start, end, value: options![0].value}));
+  assert.equal(planTextToSign(text, policy, choices).issues[0].options?.[0].value, 'long');
+  const plan = planTextToSign(text, policy, choices, true);
+  assert.equal(plan.status, 'ready');
+  assert.deepEqual(plan.segments[1].keys, ['vsl07b:128']);
+  const keys = ['abc:t', 'abc:u', 'abc:y', 'abc:ee', 'abc:t', 'tone:nang'];
+  assert.deepEqual(plan.segments[3].keys, keys);
+  assert.deepEqual(spellWord('tuyệt'.normalize('NFD')), keys);
+});
+
+test('only duplicated vocabulary entries require a meaning choice', () => {
+  const choices = new Set(['cao', 'đẹp', 'xấu']);
+  for (const [id, row] of Object.entries(lexicon)) {
+    const plan = planTextToSign(row.text, policy);
+    if (choices.has(row.text)) {
+      assert.equal(plan.status, 'needs_resolution', row.text);
+      assert.ok(plan.issues[0].options?.some(o => o.value === 'vsl07b:' + id));
+    } else {
+      assert.equal(plan.status, 'ready', row.text);
+      assert.deepEqual(plan.segments.flatMap(s => s.keys), ['vsl07b:' + id], row.text);
+    }
+  }
+  assert.equal(planTextToSign('Đá', policy).issues[0].options?.[0].value, 'spell');
+  assert.equal(planTextToSign('Em đẹp hơn?', policy).issues[0].surface, 'đẹp');
 });

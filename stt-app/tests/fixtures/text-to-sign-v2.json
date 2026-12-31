@@ -99,27 +99,27 @@
     },
     {
       "text": "Em không muốn uống sữa.",
-      "blockSequence": true,
-      "reason": "không có clip phủ định trọn ý, không phát câu khẳng định",
-      "preflight": "unavailable",
+      "reason": "Xác nhận đánh vần từ không trước khi phát.",
+      "preflight": "needs_resolution",
       "autoplay": false,
       "recipientChoices": false
     },
     {
       "text": "Em muốn uống sữa không?",
-      "blockSequence": true,
-      "reason": "câu hỏi chưa duyệt",
-      "preflight": "unavailable",
+      "reason": "Xác nhận đánh vần từ không trước khi phát.",
+      "preflight": "needs_resolution",
       "autoplay": false,
       "recipientChoices": false
     },
     {
       "text": "Sữa chua",
-      "blockSequence": true,
-      "reason": "cụm đa tiếng chưa có ánh xạ",
-      "preflight": "unavailable",
-      "autoplay": false,
-      "recipientChoices": false
+      "preflight": "ready",
+      "autoplay": true,
+      "recipientChoices": false,
+      "ids": [
+        285,
+        39
+      ]
     },
     {
       "text": "cao",
@@ -353,11 +353,12 @@
     },
     {
       "text": "Em không muốn uống sữa.",
-      "preflight": "unavailable",
+      "preflight": "needs_resolution",
       "sendTextOnlyConfirmed": true,
       "storedStatus": "text_only",
       "autoplay": false,
-      "recipientChoices": false
+      "recipientChoices": false,
+      "reason": "Xác nhận đánh vần từ không trước khi phát."
     },
     {
       "text": "Sữa",
