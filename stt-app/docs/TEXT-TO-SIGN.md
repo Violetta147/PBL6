@@ -15,20 +15,48 @@ Bỏ --ids để kiểm kê 400 clip. sources.json ánh xạ ID 07b 0–399 sang
 
 ## Clip câu và bộ chữ
 
-### Tải bộ chữ để duyệt trên Pi
+### Bật đánh vần để kiểm thử trên Pi
 
-Minh hoặc Quân chạy trong `stt-app` trên nhánh `feat/text-to-sign-v2`. Cần Internet, Python 3 và FFmpeg có libx264. Có thể xem thử độc lập với kiosk.
+Minh hoặc Quân chạy trong `stt-app` trên nhánh `feat/text-to-sign-v2`. Cần Python 3, FFmpeg có libx264 và kết nối Internet lúc chuẩn bị. Dùng bản kiosk đã cài và build theo mục bên dưới. Nếu kiosk đang chạy dưới dạng dịch vụ, đặt hai biến môi trường cho đúng dịch vụ, dùng đường dẫn tuyệt đối và khởi động lại. Tránh chạy thêm tiến trình trùng cổng 3100.
 
 ~~~bash
-python3 scripts/prepare-vsl-alphabet.py
+# Chỉ chạy lần đầu. Không ghi đè catalog đã tạo.
+python3 scripts/prepare-vsl-alphabet.py --kiosk-test
+
+# Khởi chạy thủ công khi cổng 3100 trống
+PBL6_TEXT_TO_SIGN=1 PBL6_TEXT_TO_SIGN_DIR="$PWD/.local/viesign-kiosk-test" npm start
 ~~~
 
-Công cụ lấy khoảng 45 MB từ bản v1 của [VieSign-10K](https://zenodo.org/records/23610105) do Thang Cap Pham Dinh chú thích. Công cụ kiểm tra SHA-256, chuyển WebM có logo QIPEDC sang MP4 H.264 không tiếng, giữ trọn khung hình và giải mã lại từng tệp. Kết quả nằm trong `.local/viesign-review/`. Nếu thư mục đã tồn tại, công cụ dừng để giữ nguyên kết quả duyệt trước đó.
+Ghép điện thoại với kiosk, gửi từng tên từ Companion và kiểm tra thứ tự phát.
 
-1. Mở `Khoa.m3u` trong VLC, hoặc mở lần lượt `abc_k.mp4`, `abc_h.mp4`, `abc_o.mp4`, `abc_a.mp4`. Kiểm tra đúng thứ tự, hình tay và khoảng nghỉ. Bước này chưa bật đánh vần trên kiosk.
-2. Danh mục có **34 ứng viên**. 24 nhãn có trong `ISLR_447_all_rows.csv`. Các nhãn E, K, L, O, Q, S, V, X, Y và dấu nặng được suy ra từ hình và thứ tự tệp, có trường `labelBasis` là `visual-candidate`. Riêng D0528 cần kiểm tra kỹ vì hình tay khác minh họa trong [bảng chữ cái và dấu thanh, trang 6 PDF](https://congbaocdn.chinhphu.vn/CongBaoCP/VanBan/2020/6/31603/31697-1-2020671-67217-2020-tt-bgddt.pdf#page=6). Kiểm tra cả biến thể vùng miền với người dùng VSL. Thay clip chưa phù hợp.
-3. Trang Zenodo ghi CC BY 4.0, còn mục quyền sử dụng trong `VieSign10K/README_447.md` yêu cầu đối chiếu điều kiện của từng nguồn video. Xác minh với [QIPEDC](https://qipedc.moet.gov.vn/slang2) trước khi trình chiếu hoặc chia sẻ lại. Git chỉ lưu công cụ. Tất cả clip và tính năng đánh vần trong danh mục mới đều chưa duyệt.
-4. Để thử tên **Khoa** sau khi xác minh quyền và được người dùng VSL duyệt, sao chép bốn MP4 và ghép bốn mục tương ứng trong `catalog.json` vào thư viện thử nghiệm bên dưới. Giữ nguyên các mục sẵn có. Điền thông tin duyệt thật cho từng mục, bật bốn mục này và `spelling`, thêm `"khoa"` vào `names`. Giữ nguyên các mục chưa duyệt ở trạng thái tắt. Thử gửi tên từ Companion và kiểm tra thứ tự trên kiosk.
+| Nội dung | Clip mong đợi |
+| --- | --- |
+| Khoa | K → H → O → A |
+| Minh | M → I → N → H |
+| Quân | Q → U → Â → N |
+| Hà Nội | H → A → huyền, sau đó N → Ô → I → nặng |
+
+Kiểm tra tin chỉ xuất hiện một lần và phát lại được. Các tên trên nằm trong danh sách thử tự động. Với từ lạ phù hợp, người gửi cần chọn **Xác nhận đánh vần**. Nếu thiếu clip, kiosk phải chặn chuỗi thiếu. Thử thêm “Em muốn uống sữa.” với VSL400 để kiểm tra luồng theo từ. Khi kết thúc, dừng bản thử và khôi phục hai biến về giá trị cũ trước khi chạy lại. Thư viện VSL400 được giữ nguyên. Trong phiên thử, danh mục mới thay thế danh mục bổ sung của tiến trình đó nên các clip câu hay quy tắc riêng trước đây sẽ không được nạp.
+
+Để kiểm tra tự động trên máy phát triển có Chrome, sau khi tạo bộ thử và build, chạy riêng:
+
+~~~bash
+PBL6_TEXT_TO_SIGN=1 PBL6_TEXT_TO_SIGN_DIR="$PWD/.local/viesign-kiosk-test" npm run test:ui -- tests/ui/fingerspelling.spec.ts
+~~~
+
+### Căn cứ xác minh và giới hạn sử dụng
+
+Công cụ tải khoảng 45 MB từ [VieSign-10K v1](https://zenodo.org/records/23610105), kiểm tra SHA-256, chuyển WebM sang MP4 H.264 không tiếng rồi giải mã lại từng tệp. Đã đối chiếu cả 34 tên WebM với danh sách video và cặp `_id` / `word` của [Danh mục QIPEDC, Bộ GD&ĐT](https://qipedc.moet.gov.vn/slang2) trong [dữ liệu WebGL](https://qipedc.moet.gov.vn/Build/AppDanhMucKHNN-Web.data.unityweb). Hậu tố vùng miền của tệp được giữ trong trường nguồn. Mã tra từ điển gồm D và bốn chữ số.
+
+| Nhãn thiếu trong ISLR_447_all_rows.csv | E | K | L | O | Q | S | V | X | Y | Dấu nặng |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Tệp gốc, bỏ đuôi .webm | D0496 | D0502 | D0503 | D0506 | D0510 | D0512 | D0516 | D0517N | D0518N | D0528 |
+
+QIPEDC ghi rõ D0528 là “dấu nặng”. Clip dùng nắm tay đi xuống, khác hình ngón út trong [Thông tư 17/2020/TT-BGDĐT, trang 6 PDF](https://congbao.cdnchinhphu.vn/CongBaoCP/VanBan/2020/6/31603/31697-1-2020671-67217-2020-tt-bgddt.pdf#page=6). Cần người dùng VSL đánh giá biến thể, nhịp và độ dễ hiểu trước khi triển khai chính thức.
+
+Danh mục `--kiosk-test` ghi rõ phạm vi kiểm thử học tập nội bộ và người đối chiếu là Codex. Cờ `approved` ở đây chỉ bật phát thử theo nhãn đã đối chiếu. Không sao chép danh mục này vào bản chính thức. Trang Zenodo ghi CC BY 4.0, còn `VieSign10K/README_447.md` yêu cầu kiểm tra điều kiện của từng nguồn. Xác minh quyền với QIPEDC trước khi trình chiếu công khai hoặc phân phối lại. Git chỉ lưu công cụ, tài liệu và kiểm thử.
+
+Nếu chỉ cần xem và duyệt từng clip, chạy `python3 scripts/prepare-vsl-alphabet.py` không kèm tùy chọn. Danh mục ở `.local/viesign-review/` vẫn tắt đánh vần. Mở `Khoa.m3u` trong VLC để xem thử.
 
 ### Cấu hình thư viện đã duyệt
 

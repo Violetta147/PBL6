@@ -1,5 +1,6 @@
-"""Build an unapproved, local review set from the public VieSign-10K v1 archive."""
+"""Prepare VieSign-10K v1 for review or an opt-in, local kiosk test."""
 import argparse
+from datetime import date
 import hashlib
 import json
 from pathlib import Path
@@ -15,8 +16,8 @@ URL = RECORD + '/files/VieSign10K.zip?download=1'
 # Exact contiguous ZIP entries D0489 through D0528 in this release only.
 START, END = 1376051582, 1421141824
 DIGEST = '66d3cf9325e88442873978a965858d65f9dfa4cbe2c10f9e1e5ee952ddb9fc85'
-RELATIVE = Path('.local') / 'viesign-review'
-OUTPUT = Path(__file__).resolve().parents[1] / RELATIVE
+QIPEDC = 'https://qipedc.moet.gov.vn/slang2'
+REVIEWER = 'Codex (QIPEDC label comparison only, no human VSL review)'
 LETTERS = {
     'a': '489', 'aw': '490N', 'aa': '491N', 'b': '492', 'c': '493',
     'd': '494', 'dd': '495', 'e': '496', 'ee': '497N', 'g': '498N',
@@ -26,8 +27,6 @@ LETTERS = {
     'uw': '515N', 'v': '516', 'x': '517N', 'y': '518N',
 }
 TONES = {'huyen': '524B', 'sac': '525B', 'hoi': '526N', 'nga': '527N', 'nang': '528'}
-# Missing from ISLR_447_all_rows.csv. Visual candidates only, never auto-approved.
-INFERRED = {'496', '502', '503', '506', '510', '512', '516', '517N', '518N', '528'}
 
 
 def download():
@@ -55,7 +54,7 @@ def extract(data, wanted):
             yield wanted[name], zlib.decompress(data[start:end], -15)
 
 
-def prepare(data, directory, ffmpeg):
+def prepare(data, directory, ffmpeg, kiosk_test=False):
     ids = {'abc:' + k: v for k, v in LETTERS.items()}
     ids.update({'tone:' + k: v for k, v in TONES.items()})
     wanted = {f'VieSign10K/video_raw/D0{v}.webm': k for k, v in ids.items()}
@@ -70,17 +69,20 @@ def prepare(data, directory, ffmpeg):
         subprocess.run(command + ['-i', str(target), '-map', '0:v:0', '-f', 'null', '-'],
                        timeout=90, check=True)
         clips[key] = {
-            'approved': False, 'source': f'{RECORD} VieSign10K/video_raw/D0{ids[key]}.webm',
-            'permissions': '', 'reviewer': '', 'date': '',
-            'labelBasis': 'visual-candidate' if ids[key] in INFERRED else 'ISLR_447_all_rows.csv',
+            'approved': kiosk_test, 'source': f'{RECORD} VieSign10K/video_raw/D0{ids[key]}.webm',
+            'permissions': ('Local educational test only. No clearance for public use or redistribution.'
+                            if kiosk_test else ''),
+            'reviewer': REVIEWER if kiosk_test else '', 'date': date.today().isoformat() if kiosk_test else '',
+            'labelBasis': f'{QIPEDC} D0{ids[key][:3]}',
         }
         if key == 'tone:nang':
-            clips[key]['warning'] = 'Check D0528 handshape and regional variant before use.'
+            clips[key]['warning'] = 'QIPEDC labels D0528 as dấu nặng. Handshape differs from Circular 17/2020.'
         print(f'{len(clips):02d}/{len(ids)} {target.name}', flush=True)
     if clips.keys() != ids.keys():
         raise ValueError('Incomplete set of candidates.')
-    catalog = {'version': 1, 'spelling': {'approved': False, 'reviewer': ''},
-               'names': [], 'clips': clips}
+    catalog = {'version': 1, 'scope': 'local-educational-test' if kiosk_test else 'review',
+               'spelling': {'approved': kiosk_test, 'reviewer': REVIEWER if kiosk_test else ''},
+               'names': ['khoa', 'minh', 'quân', 'hà nội'] if kiosk_test else [], 'clips': clips}
     (directory / 'catalog.json').write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8')
     (directory / 'Khoa.m3u').write_text(''.join(f'abc_{c}.mp4\n' for c in 'khoa'), encoding='utf-8')
 
@@ -88,21 +90,29 @@ def prepare(data, directory, ffmpeg):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ffmpeg', default='ffmpeg', help='Path to FFmpeg with libx264')
+    parser.add_argument('--kiosk-test', action='store_true',
+                        help='Enable spelling in an isolated catalog for local educational testing only.')
     args = parser.parse_args()
-    if OUTPUT.exists() or OUTPUT.is_symlink():
-        parser.error(f'Review folder already exists. Move it first to preserve your work: {RELATIVE}')
+    relative = Path('.local') / ('viesign-kiosk-test' if args.kiosk_test else 'viesign-review')
+    output = Path(__file__).resolve().parents[1] / relative
+    if output.exists() or output.is_symlink():
+        parser.error(f'Folder already exists. Move it first to preserve your work: {relative}')
     if not shutil.which(args.ffmpeg):
         parser.error('Install FFmpeg with libx264 or specify --ffmpeg.')
-    OUTPUT.parent.mkdir(exist_ok=True)
+    output.parent.mkdir(exist_ok=True)
     try:
-        with tempfile.TemporaryDirectory(dir=OUTPUT.parent) as work:
+        with tempfile.TemporaryDirectory(dir=output.parent) as work:
             stage = Path(work) / 'review'
             stage.mkdir()
-            prepare(download(), stage, args.ffmpeg)
-            stage.rename(OUTPUT)
+            prepare(download(), stage, args.ffmpeg, args.kiosk_test)
+            stage.rename(output)
     except (OSError, ValueError, subprocess.SubprocessError, zlib.error) as error:
         parser.error(str(error))
-    print(f'Review only. Kiosk unchanged. Open {RELATIVE / "Khoa.m3u"} in VLC.')
+    if args.kiosk_test:
+        print('Local test only. From stt-app on Pi, run:')
+        print('PBL6_TEXT_TO_SIGN=1 PBL6_TEXT_TO_SIGN_DIR="$PWD/.local/viesign-kiosk-test" npm start')
+    else:
+        print(f'Review only. Kiosk unchanged. Open {relative / "Khoa.m3u"} in VLC.')
 
 
 if __name__ == '__main__':
