@@ -75,6 +75,7 @@ export async function correctClosedTurn(glosses: SignGloss[], summaries: unknown
 }
 
 export async function requestNeuralDraft(ids: readonly number[], signal: AbortSignal): Promise<NeuralDraft> {
+  if (process.env.PBL6_VIT5 === '0') return { status: 'disabled' };
   if (ids.length < MIN_GLOSSES_FOR_TRANSLATION) return { status: 'skipped' };
   const port = process.env.PBL6_TRANSLATION_PORT?.trim();
   if (!port) return { status: 'disabled' };

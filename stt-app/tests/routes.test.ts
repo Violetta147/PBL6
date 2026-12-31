@@ -593,3 +593,23 @@ test('#13: retry with same clientRequestId keeps one message; new clientRequestI
   const detailData = await detail.json();
   assert.equal(detailData.messages.length, 3);
 });
+
+test('rules-only kiosk finalizes the turn without requesting a ViT5 draft', async t => {
+  const previous = process.env.PBL6_VIT5;
+  process.env.PBL6_VIT5 = '0';
+  t.after(() => {
+    if (previous === undefined) delete process.env.PBL6_VIT5;
+    else process.env.PBL6_VIT5 = previous;
+  });
+  const { saveSignTurn } = await import('../src/server/storage');
+  const { requestNeuralDraft } = await import('../src/server/signTranslation');
+  const ids = [201, 87, 348, 69];
+  const labels = ['Mẹ', 'Cần', 'Uống', 'Cà phê'];
+  const { message } = await saveSignTurn(null, 'rules', ids.map((labelId, i) => ({
+    labelId, label: labels[i], originalLabel: labels[i], segmentId: String(i),
+    utteranceId: '1', top3: [], status: 'unconfirmed',
+  })));
+  assert.equal(message.signTurn?.status, 'rules');
+  assert.equal(message.signSentence?.model, 'local-gloss-rules');
+  assert.deepEqual(await requestNeuralDraft(ids, new AbortController().signal), {status:'disabled'});
+});

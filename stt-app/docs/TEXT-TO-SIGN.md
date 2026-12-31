@@ -108,3 +108,11 @@ PBL6_TEXT_TO_SIGN=1 PBL6_VSL400_DIR="$PBL6_TEXT_TO_SIGN_TEST_DIR" npm run test:u
 ~~~
 
 Playwright tạo video MP4 màu có số trong thư mục fixture. Dùng thư mục dành riêng cho test vì ca thiếu video sẽ xóa một file tại đó. Kiểm thử này xác nhận luồng phần mềm. Đánh giá khả năng hiểu ký hiệu, tốc độ và RAM cần thiết bị và video được phép sử dụng.
+
+## Kiosk chỉ dùng quy tắc
+
+Đặt `PBL6_VIT5=0` khi chạy dịch vụ để tạo câu bằng quy tắc ngay khi lưu.
+Giữ `PBL6_TRANSLATION_PORT` để sửa từ bằng B0. Companion không hiển thị
+trạng thái ViT5 trong tin mới hoặc lịch sử. Với Text-to-Sign, “hay” dùng
+clip 128 và hiển thị “hay”. Thử “Quá hay quá tuyệt vời Quá đã”, xác nhận
+đánh vần sáu từ còn lại rồi xác nhận phát toàn bộ chuỗi.

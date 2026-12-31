@@ -11,6 +11,7 @@ interface MessageCardProps {
   message: Message;
   compact?: boolean;
   hideSpeakButton?: boolean;
+  hideTranslationStatus?: boolean;
   textToSign?: boolean;
   onReplaySign?: (message: Message) => void;
 }
@@ -48,7 +49,7 @@ export function TranslationStatus({ message }: MessageCardProps) {
   </div>;
 }
 
-export function MessageCard({ message, compact, hideSpeakButton, textToSign, onReplaySign }: MessageCardProps) {
+export function MessageCard({ message, compact, hideSpeakButton, hideTranslationStatus, textToSign, onReplaySign }: MessageCardProps) {
   const [readStatus, setReadStatus] = useState('');
   const voice = message.sources.includes('voice');
   const label = voice ? 'Giọng nói' : message.sources.includes('sign') ? 'Ký hiệu' : 'Văn bản';
@@ -76,7 +77,7 @@ export function MessageCard({ message, compact, hideSpeakButton, textToSign, onR
         )}
       </div>
       {textToSign && message.textToSign?.status === 'text_only' && <span className="text-xs text-slate-700">⚠ Tin chỉ có văn bản</span>}
-      <TranslationStatus message={message}/>
+      {!hideTranslationStatus && <TranslationStatus message={message}/>}
       {readStatus && <p aria-live="polite" className="mt-1 text-[13px] text-[#4F5D6B]">{readStatus}</p>}
     </article>
   );

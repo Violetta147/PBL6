@@ -5,7 +5,7 @@ import type { Message } from '../../src/contracts';
 import { LiveGlosses } from '../../src/components/LiveSigningCard';
 import { PhoneRecorder } from '../../src/components/PhoneRecorder';
 import { useCompanion } from '../../src/lib/companion';
-import { MessageCard, MessageText, TranslationStatus } from '../../src/components/MessageCard';
+import { MessageCard, MessageText } from '../../src/components/MessageCard';
 import { formatUserFacingState } from '../../src/lib/slrClient';
 
 export default function CompanionPage() {
@@ -76,14 +76,13 @@ export default function CompanionPage() {
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
         {history ? <>
           {!messages.length && <p>Chưa có tin nhắn.</p>}
-          {messages.map(m => <MessageCard key={m.id} message={m} compact/>)}
+          {messages.map(m => <MessageCard key={m.id} message={m} compact hideTranslationStatus/>)}
         </> : <>
           <section aria-live="polite" className="rounded-3xl bg-teal-100 p-5 text-teal-950">
             <p className="text-sm font-semibold text-teal-800">{latest ? 'Tin nhắn mới nhất' : 'Đã ghép điện thoại'}</p>
             <p className="mt-2 whitespace-pre-wrap break-words text-[28px] font-semibold leading-tight">
               {latest ? <MessageText message={latest}/> : 'Chờ tin nhắn đầu tiên'}
             </p>
-            {latest && <TranslationStatus message={latest}/>}
           </section>
           {live && <section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">

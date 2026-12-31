@@ -35,7 +35,7 @@ export type Message = {
   signSentence?: SignSentence;
   signTurn?: {
     key: string;
-    status: 'literal' | 'pending' | 'translated' | 'abstain' | 'unavailable';
+    status: 'literal' | 'rules' | 'pending' | 'translated' | 'abstain' | 'unavailable';
     warnings?: import('./lib/signTranslation').DraftWarning[];
   };
 };

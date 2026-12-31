@@ -405,6 +405,12 @@ export function saveSignTurn(conversationId: string | null, session: string, glo
       text, signGlosses: items,
       signTurn: { key, status: items.length < MIN_GLOSSES_FOR_TRANSLATION ? 'literal' : 'pending' },
     };
+    if (process.env.PBL6_VIT5 === '0' && message.signTurn?.status === 'pending') {
+      message.text = translateGlosses(items.map(g => g.labelId))?.text || text;
+      message.signTurn.status = 'rules';
+      message.signSentence = { sourceGlossText: text, generatedText: message.text,
+        requestId: message.id, model: 'local-gloss-rules' };
+    }
     conversation.messageCount++;
     conversation.updatedAt = now;
     data.messages.push(message);
@@ -425,7 +431,7 @@ export function finishSignTranslation(conversationId: string, messageId: string,
     const translated = result.status === 'translated';
     const fallback = translated ? null : translateGlosses(message.signGlosses.map(g => g.labelId));
     message.text = translated ? result.text : fallback?.text || source;
-    message.signTurn.status = translated ? 'translated' : result.status === 'abstain' ? 'abstain' : 'unavailable';
+    message.signTurn.status = translated ? 'translated' : result.status === 'disabled' && process.env.PBL6_VIT5 === '0' ? 'rules' : result.status === 'abstain' ? 'abstain' : 'unavailable';
     if (translated) message.signTurn.warnings = result.warnings;
     message.signSentence = {
       sourceGlossText: source, generatedText: message.text, requestId: message.id,
