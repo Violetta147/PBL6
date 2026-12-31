@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import lexicon from '../../src/lib/glossLexicon07b.json';
 import { type Slot, status } from './alignment';
 import { ArrowLeftIcon } from '../../src/components/Icons';
@@ -8,6 +8,75 @@ import { ArrowLeftIcon } from '../../src/components/Icons';
 const ids = new Map(Object.entries(lexicon).map(([id, item]) => [item.label, id]));
 const sides = ['expected', 'predicted'] as const;
 type Side = typeof sides[number];
+type RecordedVideoProp = { status: 'pending' | 'ready' | 'error'; url?: string } | null;
+
+function clipBounds(v: HTMLVideoElement, trim: number) {
+  const rawStart = Number(v.dataset.start);
+  const rawEnd = Number(v.dataset.end);
+  if (v.dataset.start !== undefined && v.dataset.end !== undefined &&
+      Number.isFinite(rawStart) && Number.isFinite(rawEnd) && rawEnd > rawStart) {
+    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : rawEnd;
+    const start = Math.max(0, Math.min(rawStart, Math.max(0, dur - 0.05)));
+    const end = Math.max(start + 0.05, Math.min(rawEnd, dur));
+    return { start, end, span: end - start };
+  }
+  const t = v.duration > 2 * trim + 0.05 ? trim : 0;
+  const start = t;
+  const end = Math.max(start + 0.05, v.duration - t);
+  return { start, end, span: end - start };
+}
+
+function RecordedVideo({ url, label, segment, onFailed }: {
+  url: string;
+  label?: string;
+  segment?: { start: number; end: number };
+  onFailed: () => void;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const failedRef = useRef(onFailed);
+  failedRef.current = onFailed;
+  const active = Boolean(label && segment);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const el = video.current!;
+    let objectUrl = '';
+    const timer = setTimeout(() => controller.abort(), 15000);
+    void fetch(url, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw Error();
+        const blob = await response.blob();
+        if (!controller.signal.aborted) el.src = objectUrl = URL.createObjectURL(blob);
+      }).catch(() => {
+        if (!controller.signal.aborted) failedRef.current();
+      }).finally(() => clearTimeout(timer));
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      el.removeAttribute('src');
+      el.load();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [url]);
+
+  useEffect(() => {
+    if (!active) video.current?.pause();
+  }, [active]);
+
+  return <video
+    ref={video}
+    muted
+    playsInline
+    preload="auto"
+    aria-label={label ?? 'Video vừa ký'}
+    aria-hidden={!active}
+    data-current={active}
+    data-offset={0}
+    data-start={segment?.start}
+    data-end={segment?.end}
+    onError={onFailed}
+  />;
+}
 
 // Preload the next pair into the same DOM nodes that will play it.
 function Clip({ label, offset }: { label: string; offset: number }) {
@@ -38,8 +107,8 @@ function Clip({ label, offset }: { label: string; offset: number }) {
     aria-hidden={!active} data-current={active} data-offset={offset} onError={() => setFailed(true)} />;
 }
 
-export function Player({ slots, comparing, action }: {
-  slots: Slot[]; comparing: boolean; action: React.ReactNode;
+export function Player({ slots, comparing, recordedVideo = null, action }: {
+  slots: Slot[]; comparing: boolean; recordedVideo?: RecordedVideoProp; action: React.ReactNode;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
@@ -48,13 +117,23 @@ export function Player({ slots, comparing, action }: {
   const [speed, setSpeed] = useState(1);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState(0);
+  const [realVideoFailed, setRealVideoFailed] = useState(false);
   const position = useRef(0);
   const single = useRef(false);
   const slot = slots[index];
   const result = status(slot);
+  const hasSegments = slots.some(s => s.segment);
+  const useRealVideo = comparing && recordedVideo?.status === 'ready' && !!recordedVideo.url && !realVideoFailed && hasSegments;
+  const awaitingRealVideo = comparing && recordedVideo?.status === 'pending' && hasSegments;
   // Only trim one 25 Hz frame at each seam. Single-sign inspection retains every frame.
   const trim = single.current ? 0 : 0.04;
   const ended = progress >= 1 && !playing;
+
+  useEffect(() => {
+    setRealVideoFailed(false);
+  }, [recordedVideo?.url]);
+
+  const handleRealVideoFailed = useCallback(() => setRealVideoFailed(true), []);
 
   function select(i: number, onlyOne: boolean, fraction = 0, play = true) {
     single.current = onlyOne;
@@ -64,7 +143,10 @@ export function Player({ slots, comparing, action }: {
     setPlaying(play);
     if (i === index) {
       stage.current?.querySelectorAll<HTMLVideoElement>('video[data-current=true]').forEach(v => {
-        if (v.readyState >= 2) v.currentTime = single.current ? fraction * v.duration : 0.04 + fraction * (v.duration - 0.08);
+        if (v.readyState >= 2) {
+          const b = clipBounds(v, single.current ? 0 : 0.04);
+          v.currentTime = Math.min(b.end - 0.001, b.start + fraction * b.span);
+        }
       });
     }
   }
@@ -86,11 +168,13 @@ export function Player({ slots, comparing, action }: {
       }
       setLoading(false);
       // Match relative time within each pair. The longer clip sets the duration.
-      const duration = videos.length ? Math.max(...videos.map(v => v.duration)) - 2 * trim : 1.5;
+      const bounds = new Map(videos.map(v => [v, clipBounds(v, trim)]));
+      const duration = videos.length ? Math.max(...videos.map(v => bounds.get(v)!.span)) : 1.5;
       for (const v of videos) {
-        const target = Math.min(trim + position.current * (v.duration - 2 * trim), v.duration - 0.001);
+        const b = bounds.get(v)!;
+        const target = Math.min(b.start + position.current * b.span, b.end - 0.001);
         if (Math.abs(v.currentTime - target) > 0.03) v.currentTime = target;
-        v.playbackRate = speed * (v.duration - 2 * trim) / duration;
+        v.playbackRate = Math.min(16, Math.max(0.0625, speed * b.span / duration));
       }
       if (!playing) return;
       const tick = (now: number) => {
@@ -99,8 +183,11 @@ export function Player({ slots, comparing, action }: {
         last = now;
         const p = Math.min(1, position.current);
         for (const v of videos) {
-          const target = trim + p * (v.duration - 2 * trim);
-          if (!v.ended && !v.seeking && Math.abs(v.currentTime - target) > 0.085) {
+          const b = bounds.get(v)!;
+          const target = Math.min(b.end - 0.001, b.start + p * b.span);
+          if (v.currentTime >= b.end - 0.01) {
+            if (!v.paused) v.pause();
+          } else if (!v.ended && !v.seeking && Math.abs(v.currentTime - target) > 0.085) {
             v.currentTime = target;
           }
         }
@@ -122,22 +209,32 @@ export function Player({ slots, comparing, action }: {
       cancelAnimationFrame(raf);
       videos.forEach(v => v.pause());
     };
-  }, [index, speed, playing, slots.length, trim]);
+  }, [index, speed, playing, slots.length, trim, recordedVideo?.status, recordedVideo?.url, realVideoFailed]);
 
   function pane(side: Side) {
     const label = slot[side];
+    const isReal = side === 'predicted' && useRealVideo;
+    const isAwaitingReal = side === 'predicted' && awaitingRealVideo;
     return <div className="vc-pane" key={side}>
       <div className="vc-film">
-        {[-1, 0, 1].map(offset => {
+        {isReal ? (
+          <RecordedVideo
+            url={recordedVideo!.url!}
+            label={label}
+            segment={slot.segment}
+            onFailed={handleRealVideoFailed}
+          />
+        ) : !isAwaitingReal && [-1, 0, 1].map(offset => {
           const item = slots[index + offset]?.[side];
           if (!item || (offset < 0 && (!label || single.current))) return null;
           return <Clip key={index + offset} label={item} offset={offset} />;
         })}
         {!label && <span>{side === 'expected' ? 'Ngoài câu mẫu' : 'Không có kết quả'}</span>}
-        {loading && label && <div className="vc-loading" role="status">Đang tải video…</div>}
+        {isAwaitingReal && label && <div className="vc-loading" role="status">Đang xuất video vừa ký…</div>}
+        {!isAwaitingReal && loading && label && (!isReal || slot.segment) && <div className="vc-loading" role="status">Đang tải video…</div>}
       </div>
       <div className="vc-caption">
-        <span>{side === 'expected' ? 'Mẫu VSL400' : 'Dự đoán của mô hình'}</span>
+        <span>{side === 'expected' ? 'Mẫu VSL400' : (isReal || isAwaitingReal) ? 'Video vừa ký' : 'Dự đoán của mô hình'}</span>
         <strong>{label ?? '—'}</strong>
         {comparing && side === 'predicted' && <b data-match={result === 'Khớp'}>{result}</b>}
       </div>

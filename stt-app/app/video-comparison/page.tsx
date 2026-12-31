@@ -4,12 +4,30 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeftIcon, CameraIcon, SquareIcon } from '../../src/components/Icons';
 import { fetchSlrState, signingIndicator, type SlrSnapshot } from '../../src/lib/slrClient';
 import { loadSlrSettings, resolveSlrBaseUrl } from '../../src/lib/slrSettings';
-import { align } from './alignment';
+import { align, type PredictedSegment } from './alignment';
 import { Player } from './Player';
 import samples from './samples.json';
 import './comparison.css';
 
-type Snapshot = SlrSnapshot & { comparison?: boolean; incomplete_events?: {reason: string}[] };
+type ComparisonVideoInfo = {
+  session_id: string;
+  status: 'pending' | 'ready' | 'error';
+  url?: string;
+  media_type?: string;
+  duration?: number;
+  error?: string;
+};
+type RecordedVideoState = {
+  base: string;
+  sessionId: string;
+  status: 'pending' | 'ready' | 'error';
+  url?: string;
+};
+type Snapshot = SlrSnapshot & {
+  comparison?: boolean;
+  comparison_video?: ComparisonVideoInfo | null;
+  incomplete_events?: { reason: string }[];
+};
 type Session = { base: string; id: string };
 const stopUrl = (s: Session) => s.base + '/api/comparison/stop?session_id=' + encodeURIComponent(s.id);
 
@@ -23,7 +41,8 @@ async function post(url: string): Promise<Snapshot> {
 
 export default function Comparison() {
   const [choice, setChoice] = useState(0);
-  const [prediction, setPrediction] = useState<string[] | null>(null);
+  const [prediction, setPrediction] = useState<PredictedSegment[] | null>(null);
+  const [recordedVideo, setRecordedVideo] = useState<RecordedVideoState | null>(null);
   const [active, setActive] = useState<Session | null>(null);
   const [snap, setSnap] = useState<Snapshot>();
   const [busy, setBusy] = useState(false);
@@ -69,9 +88,42 @@ export default function Comparison() {
     return () => { gone = true; clearTimeout(timer); };
   }, [active, busy]);
 
+  useEffect(() => {
+    if (!recordedVideo || recordedVideo.status !== 'pending' || active) return;
+    let gone = false;
+    let timer: number;
+    const deadline = Date.now() + 60_000;
+    const poll = async () => {
+      try {
+        const state: Snapshot = await fetchSlrState(recordedVideo.base);
+        if (gone) return;
+        const info = state.comparison_video;
+        if (state.session_id !== recordedVideo.sessionId || !info) {
+          setRecordedVideo(null);
+          return;
+        }
+        if (info.status === 'ready' && info.url) {
+          setRecordedVideo({ ...recordedVideo, status: 'ready', url: recordedVideo.base + info.url });
+          return;
+        }
+        if (info.status === 'error') {
+          setRecordedVideo({ ...recordedVideo, status: 'error' });
+          return;
+        }
+      } catch {
+        // Keep polling briefly while the background export finishes.
+      }
+      if (!gone && Date.now() < deadline) timer = window.setTimeout(poll, 300);
+      else if (!gone) setRecordedVideo({ ...recordedVideo, status: 'error' });
+    };
+    timer = window.setTimeout(poll, 300);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [recordedVideo, active]);
+
   function choose(n: number) {
     setChoice(n % samples.length);
     setPrediction(null);
+    setRecordedVideo(null);
     setError('');
     setSnap(undefined);
   }
@@ -91,6 +143,7 @@ export default function Comparison() {
         setActive(current.current);
         setSnap(started);
         setPrediction(null);
+        setRecordedVideo(null);
       } else {
         const final = await post(stopUrl(active));
         if (final.session_id !== active.id || !final.comparison || final.running || final.draining) {
@@ -99,7 +152,14 @@ export default function Comparison() {
         current.current = null;
         setActive(null);
         setSnap(final);
-        setPrediction(final.glosses.map(g => g.raw.top1_label));
+        setPrediction(final.glosses.map(g => ({ label: g.raw.top1_label, start: g.start, end: g.end })));
+        const info = final.comparison_video;
+        setRecordedVideo(info ? {
+          base: active.base,
+          sessionId: final.session_id,
+          status: info.status,
+          url: info.url ? active.base + info.url : undefined,
+        } : null);
         if (final.last_error || final.queue_depth) setError('Phiên ký bị gián đoạn. Kết quả có thể chưa đầy đủ.');
         else if (final.incomplete_events?.some(e => e.reason === 'end_of_file')) setError('Đoạn cuối chưa chốt. Hạ tay và chờ Sẵn sàng trước khi kết thúc.');
       }
@@ -144,8 +204,14 @@ export default function Comparison() {
           <button className="vc-stop" onClick={toggle}><SquareIcon size={20} />Kết thúc ký</button>
         </div>
       </> :
-      <Player key={sample.id + comparing} slots={slots} comparing={comparing} action={<>
-        <button className="vc-start" onClick={toggle}><CameraIcon size={22} />{comparing ? 'Ký lại' : 'Bắt đầu ký'}</button>
-      </>} />}
+      <Player
+        key={sample.id + '-' + String(comparing) + '-' + (snap?.session_id ?? '')}
+        slots={slots}
+        comparing={comparing}
+        recordedVideo={recordedVideo}
+        action={<>
+          <button className="vc-start" onClick={toggle}><CameraIcon size={22} />{comparing ? 'Ký lại' : 'Bắt đầu ký'}</button>
+        </>}
+      />}
   </main>;
 }
