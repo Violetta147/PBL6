@@ -77,8 +77,14 @@ export function SlrDock({
         /> : <span className="text-[18px] text-white">Camera đã dừng · Không ghi hình</span>}
 
         {running && wsConnected && remaining != null && remaining > 0 && (
-          <div data-testid="rest-timer" role="timer" className="absolute right-3 top-3 rounded-full bg-slate-950/90 px-4 py-2 text-lg font-semibold tabular-nums text-white">
-            Chốt câu sau {Math.ceil(remaining)} giây
+          <div data-testid="rest-timer" role="timer"
+            aria-label={`Chốt câu sau ${Math.ceil(remaining)} giây`}
+            className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 text-white"
+            style={{ containerType: 'size' }}>
+            <span className="font-bold tabular-nums leading-none"
+              style={{ fontSize: 'min(105cqh, 120cqw)', textShadow: '0 2px 10px #0009' }}>
+              {Math.ceil(remaining)}
+            </span>
           </div>
         )}
         {showDiagnostics && (

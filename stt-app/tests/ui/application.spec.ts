@@ -137,7 +137,15 @@ test('camera uses full portrait width with compact status and server rest timer'
   await expect(status).toHaveAttribute('data-state', 'ready');
   await expect(status).toHaveCSS('background-color', 'rgb(221, 247, 233)');
   live!.send(JSON.stringify({ type: 'status', segmenter_state: 'READY', arms: ['rest', 'rest'], rest_remaining_seconds: 2.1 }));
-  await expect(video.getByRole('timer')).toHaveText('Chốt câu sau 3 giây');
+  const timer = video.getByRole('timer');
+  await expect(timer).toHaveAccessibleName('Chốt câu sau 3 giây');
+  await expect(timer).toHaveText('3');
+  const panel = (await video.boundingBox())!;
+  const overlay = (await timer.boundingBox())!;
+  expect(overlay.width).toBeGreaterThan(panel.width * 0.95);
+  expect(overlay.height).toBeGreaterThan(panel.height * 0.95);
+  live!.send(JSON.stringify({ type: 'status', segmenter_state: 'READY', arms: ['rest', 'rest'], rest_remaining_seconds: 1.7 }));
+  await expect(timer).toHaveText('2');
   await page.screenshot({ path: info.outputPath('portrait-camera-status.png') });
   sendState('CAPTURING', ['active', 'rest']);
   await expect(video.getByRole('timer')).toHaveCount(0);
