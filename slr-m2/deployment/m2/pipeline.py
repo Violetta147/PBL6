@@ -12,6 +12,7 @@ import os
 import platform
 import queue
 import random
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -25,6 +26,7 @@ from deployment.m1.common import ROOT
 from deployment.m1.segmenter import Config, Segmenter, TrackingSegmenter, arm_states
 from deployment.m1.phase_segmenter import PhaseArms, PhaseSegmenter
 from deployment.m2.classifier import POSE_SLOTS, extract_pose_8
+from deployment.m2.comparison_video import ComparisonVideoRecorder, public_comparison_video
 from deployment.m2.pose_metrics import PoseMetrics
 from deployment.m2.remote_clients import ExtractionUnavailable
 from deployment.m2.trial_recorder import TrialRecorder
@@ -312,6 +314,11 @@ class LiveSessionManager:
         self._lite_match = None
         self.default_pose_fps_limit = None
         self._recording_pending = False
+        self._comparison_video_dir = Path(
+            os.environ.get("PBL6_COMPARISON_VIDEO_DIR") or (Path(tempfile.gettempdir()) / "pbl6-comparison-videos")
+        )
+        self._comparison_recorder: ComparisonVideoRecorder | None = None
+        self._comparison_video: dict[str, Any] | None = None
         self._running = False
         self._draining = False
         self._stop_event = threading.Event()
@@ -430,6 +437,20 @@ class LiveSessionManager:
             action()
             return True
 
+    def get_comparison_video(self, session_id: str) -> tuple[Path, str] | None:
+        with self._state_lock:
+            info = self._comparison_video
+            if (
+                info is None
+                or info.get("status") != "ready"
+                or info.get("session_id") != session_id
+                or not info.get("path")
+            ):
+                return None
+            path = Path(info["path"])
+            media_type = str(info.get("media_type", "video/mp4"))
+        return (path, media_type) if path.is_file() else None
+
     def snapshot(self) -> dict[str, Any]:
         with self._state_lock:
             return {
@@ -450,6 +471,7 @@ class LiveSessionManager:
                 "config": asdict(self.config),
                 "glosses": list(self._glosses),
                 "comparison": self._comparison,
+                "comparison_video": public_comparison_video(self._comparison_video),
                 "lite_match": self._lite_match,
                 "utterances": list(self._utterances),
                 "incomplete_events": [{"crop_rescue": None, **event} for event in self._incomplete_events],
@@ -505,6 +527,8 @@ class LiveSessionManager:
             self._last_error = None
             self._trial_recording = None
             self._recorder: TrialRecorder | None = None
+            self._comparison_recorder = None
+            self._comparison_video = None
             self._consecutive_pose_errors = 0
             self._capture_open_event = threading.Event()
             self._capture_open_error = None
@@ -566,13 +590,20 @@ class LiveSessionManager:
         self._worker_thread.start()
 
         if video_path:
-            self._capture_thread = threading.Thread(
-                target=self._capture_loop,
-                args=(session_id, epoch, camera_index, video_path, realtime_video),
-                daemon=True,
-                name="m2-capture-pose",
-            )
-            self._capture_thread.start()
+            with self._state_lock:
+                if not self._running or self._epoch != epoch:
+                    raise RuntimeError("Camera session stopped during startup.")
+                if comparison:
+                    self._comparison_recorder = ComparisonVideoRecorder(
+                        self._comparison_video_dir, session_id, LIVE_CAPTURE_FPS
+                    )
+                self._capture_thread = threading.Thread(
+                    target=self._capture_loop,
+                    args=(session_id, epoch, camera_index, video_path, realtime_video, self._comparison_recorder),
+                    daemon=True,
+                    name="m2-capture-pose",
+                )
+                self._capture_thread.start()
             self._capture_open_event.wait(timeout=3.0)
             if self._capture_open_error is not None:
                 err = self._capture_open_error
@@ -588,9 +619,13 @@ class LiveSessionManager:
                     raise RuntimeError("Camera session stopped during startup.")
                 if record_trial:
                     self._recorder = TrialRecorder(Path(recording_dir) / f"{session_id}.mkv", LIVE_CAPTURE_FPS)
+                if comparison:
+                    self._comparison_recorder = ComparisonVideoRecorder(
+                        self._comparison_video_dir, session_id, LIVE_CAPTURE_FPS
+                    )
                 self._capture_thread = threading.Thread(
                     target=self._camera_reader_loop,
-                    args=(session_id, epoch, camera_index, self._recorder),
+                    args=(session_id, epoch, camera_index, self._recorder, self._comparison_recorder),
                     daemon=True,
                     name="m2-capture-reader",
                 )
@@ -775,6 +810,7 @@ class LiveSessionManager:
             pose_thread = self._pose_thread
             worker_thread = self._worker_thread
             recorder = self._recorder
+            comparison_recorder = self._comparison_recorder
 
         with self._pose_cond:
             self._pose_frames.clear()
@@ -791,6 +827,10 @@ class LiveSessionManager:
             if capture_thread is not None and capture_thread.is_alive():
                 recorder.fail("Camera capture did not finish cleanly.")
             recorder.close()
+        if comparison_recorder is not None:
+            if capture_thread is not None and capture_thread.is_alive():
+                comparison_recorder.fail("Camera capture did not finish cleanly.")
+            comparison_recorder.close()
 
         # Mark any open movement incomplete (end_of_file), keeping already-queued completed segments.
         for ev in self._segmenter.finish():
@@ -802,25 +842,34 @@ class LiveSessionManager:
         if worker_thread is not None and worker_thread.is_alive() and worker_thread is not threading.current_thread():
             worker_thread.join(timeout=wait_timeout)
         if worker_thread is not None and worker_thread.is_alive():
-            threading.Thread(target=self._wait_for_recognition_stop, args=(worker_thread, recorder),
-                             name="m2-stop-drain", daemon=True).start()
+            threading.Thread(
+                target=self._wait_for_recognition_stop,
+                args=(worker_thread, recorder, comparison_recorder),
+                name="m2-stop-drain",
+                daemon=True,
+            ).start()
             return self.snapshot()
-        return self._complete_stop(recorder)
+        return self._complete_stop(recorder, comparison_recorder)
 
-    def _wait_for_recognition_stop(self, worker_thread, recorder) -> None:
+    def _wait_for_recognition_stop(self, worker_thread, recorder, comparison_recorder=None) -> None:
         worker_thread.join()
-        self._complete_stop(recorder)
+        self._complete_stop(recorder, comparison_recorder)
 
-    def _complete_stop(self, recorder) -> dict[str, Any]:
+    def _complete_stop(self, recorder, comparison_recorder=None) -> dict[str, Any]:
         with self._state_lock:
             epoch = self._epoch
-            _log_memory(self._session_id, "drained")
+            session_id = self._session_id
+            _log_memory(session_id, "drained")
             self._ring.clear()
-            if recorder is None:
-                _release_memory(self._session_id)
+            if recorder is None and comparison_recorder is None:
+                _release_memory(session_id)
             self._recording_pending = recorder is not None
             self._trial_recording = {"pending": True} if recorder is not None else None
             self._recorder = None
+            self._comparison_video = (
+                {"session_id": session_id, "status": "pending"} if comparison_recorder is not None else None
+            )
+            self._comparison_recorder = None
             self._draining = False
             self._capture_thread = None
             self._pose_thread = None
@@ -832,7 +881,34 @@ class LiveSessionManager:
         if recorder is not None:
             threading.Thread(target=self._export_recording, args=(recorder, epoch, snapshot, metrics),
                              name="m2-recording-export", daemon=True).start()
+        if comparison_recorder is not None and session_id is not None:
+            threading.Thread(
+                target=self._export_comparison_video,
+                args=(comparison_recorder, epoch, session_id),
+                name="m2-comparison-video-export",
+                daemon=True,
+            ).start()
         return snapshot
+
+    def _export_comparison_video(
+        self, comparison_recorder: ComparisonVideoRecorder, epoch: int, session_id: str
+    ) -> None:
+        try:
+            result = comparison_recorder.finish()
+        except Exception as error:
+            result = {"session_id": session_id, "status": "error", "error": f"Cannot export comparison video: {error}"}
+        _release_memory(session_id)
+        stale_path: Path | None = None
+        with self._state_lock:
+            if self._epoch == epoch:
+                self._comparison_video = result
+            elif result.get("path"):
+                stale_path = Path(result["path"])
+        if stale_path is not None:
+            try:
+                stale_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def _export_recording(self, recorder, epoch, snapshot, metrics) -> None:
         try:
@@ -1062,6 +1138,7 @@ class LiveSessionManager:
         epoch: int,
         camera_index: int,
         recorder: TrialRecorder | None = None,
+        comparison_recorder: ComparisonVideoRecorder | None = None,
     ) -> None:
         cap = None
         metrics = self.pose_metrics
@@ -1105,6 +1182,8 @@ class LiveSessionManager:
                 self._ring.append(ts, bgr)
                 if recorder is not None:
                     recorder.offer(ts, bgr)
+                if comparison_recorder is not None:
+                    comparison_recorder.offer(ts, bgr)
                 with self._frame_lock:
                     self._latest_frame = bgr.copy()
 
@@ -1134,9 +1213,13 @@ class LiveSessionManager:
             self._emit("error", {"message": str(error)})
             if recorder is not None:
                 recorder.fail(f"Camera capture failed: {error}")
+            if comparison_recorder is not None:
+                comparison_recorder.fail(f"Camera capture failed: {error}")
         finally:
             if recorder is not None:
                 recorder.close()
+            if comparison_recorder is not None:
+                comparison_recorder.close()
             if cap is not None:
                 cap.release()
             if metrics is not None:
@@ -1316,6 +1399,7 @@ class LiveSessionManager:
         camera_index: int,
         video_path: str | None,
         realtime_video: bool,
+        comparison_recorder: ComparisonVideoRecorder | None = None,
     ) -> None:
         cap = None
         try:
@@ -1382,6 +1466,8 @@ class LiveSessionManager:
                             ts = last_ts + 1e-4
                     last_ts = ts
                     frame_idx += 1
+                    if comparison_recorder is not None:
+                        comparison_recorder.offer(ts, bgr)
 
                     with self._state_lock:
                         want_hands = (
@@ -1415,7 +1501,11 @@ class LiveSessionManager:
             with self._state_lock:
                 self._last_error = str(error)
             self._emit("error", {"message": str(error)})
+            if comparison_recorder is not None:
+                comparison_recorder.fail(f"Camera capture failed: {error}")
         finally:
+            if comparison_recorder is not None:
+                comparison_recorder.close()
             if cap is not None:
                 cap.release()
             # Ensure failed or finished capture loops never leave a zombie running=True session.

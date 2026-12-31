@@ -398,6 +398,14 @@ def create_app(
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
+    @app.get("/api/comparison/video")
+    def comparison_video(session_id: str):
+        resolved = manager.get_comparison_video(session_id)
+        if resolved is None:
+            raise HTTPException(status_code=404, detail="Comparison video not found")
+        path, media_type = resolved
+        return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, no-store"})
+
     @app.post("/api/session/start")
     async def session_start(req: StartSessionRequest | None = None):
         payload = req or StartSessionRequest()
@@ -479,7 +487,7 @@ def create_app(
             snap = manager.snapshot()
             if snap["comparison"]:
                 snap.update(session_id=None, running=False, draining=False, glosses=[], utterances=[],
-                            segmenter_state="UNKNOWN", arms=[], incomplete_events=[], last_error=None)
+                            comparison_video=None, segmenter_state="UNKNOWN", arms=[], incomplete_events=[], last_error=None)
             await websocket.send_text(json.dumps({"type": "snapshot", "snapshot": snap}, ensure_ascii=False))
             while True:
                 # Keep connection alive; ignore client ping/text payloads.
