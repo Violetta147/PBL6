@@ -163,6 +163,44 @@ test('missing file after preflight rejects send, absence/denied paths cannot ent
     await restoreClips();
   }
 });
+test('a known gloss and an unknown word send together unless an approved spelling clip is missing', async () => {
+  const { phone, kiosk } = await pair();
+  const clip = { approved: true, source: 'Fixture', permissions: 'Synthetic', reviewer: 'Test', date: '2026-12-31' };
+  const letterKeys = ['abc:dd', 'abc:aa', 'abc:u', 'tone:nang'];
+  const extraClips = Object.fromEntries(letterKeys.map(key => [key, clip]));
+  await writeFile(join(folder, 'catalog.json'), JSON.stringify({
+    version: 1, spelling: { approved: true, reviewer: 'Test' }, clips: extraClips,
+  }));
+  const toneFile = join(folder, 'tone_nang.mp4');
+  try {
+    for (const key of letterKeys.slice(0, -1)) {
+      await writeFile(join(folder, key.replace(':', '_') + '.mp4'), Buffer.from([1]));
+    }
+    const body = { text: 'Em uống sữa đậu.' };
+    const missing = await (await send('sign-preflight', body, phone)).json();
+    assert.equal(missing.status, 'unavailable');
+    assert.deepEqual(missing.segments, []);
+    assert.equal(missing.issues[0].surface, 'đậu');
+    assert.match(missing.issues[0].reason, /Thiếu video/);
+    const commit = { ...body, ticket: missing.ticket, requestId: 'request-000000003', mode: 'ready' };
+    assert.equal((await send('send', commit, phone)).status, 409);
+
+    await writeFile(toneFile, Buffer.from([1]));
+    const ready = await (await send('sign-preflight', body, phone)).json();
+    assert.equal(ready.status, 'ready');
+    assert.equal(ready.mode, 'fingerspelling');
+    assert.deepEqual(ready.issues, []);
+    assert.deepEqual(ready.segments.map((segment: { keys: string[] }) => segment.keys),
+      [['vsl07b:107'], ['vsl07b:348'], ['vsl07b:285'], letterKeys]);
+    assert.equal((await send('send', { ...commit, ticket: ready.ticket }, phone)).status, 200);
+    const received = await (await send('sync', {}, kiosk)).json();
+    assert.equal(received.messages.length, 1);
+    assert.deepEqual(received.messages[0].textToSign.segments, ready.segments);
+  } finally {
+    await rm(join(folder, 'catalog.json'), { force: true });
+    for (const key of letterKeys) await rm(join(folder, key.replace(':', '_') + '.mp4'), { force: true });
+  }
+});
 test('Kiosk media checking and serving accept only local manifest entries', async () => {
   const req = (keys: string[], headers: Record<string,string> = {}) => new Request(host + '/api/text-to-sign', {
     method: 'POST', body: JSON.stringify(keys), headers: { 'sec-fetch-site': 'same-origin', ...headers },

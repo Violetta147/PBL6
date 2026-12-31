@@ -17,7 +17,7 @@ Bỏ --ids để kiểm kê 400 clip. sources.json ánh xạ ID 07b 0–399 sang
 
 ### Bật đánh vần để kiểm thử trên Pi
 
-Minh hoặc Quân chạy trong `stt-app` trên nhánh `feat/text-to-sign-v2`. Cần Python 3, FFmpeg có libx264 và kết nối Internet lúc chuẩn bị. Dùng bản kiosk đã cài và build theo mục bên dưới. Nếu kiosk đang chạy dưới dạng dịch vụ, đặt hai biến môi trường cho đúng dịch vụ, dùng đường dẫn tuyệt đối và khởi động lại. Tránh chạy thêm tiến trình trùng cổng 3100.
+Minh hoặc Quân chạy trong `stt-app` trên nhánh `feat/text-to-sign-auto-spelling`. Cần Python 3, FFmpeg có libx264 và kết nối Internet khi tải bộ chữ lần đầu. Có thể dùng lại thư mục `.local/viesign-kiosk-test` đã tạo ở nhánh trước. Build lại kiosk theo mục bên dưới. Nếu kiosk đang chạy dưới dạng dịch vụ, đặt hai biến môi trường cho đúng dịch vụ, dùng đường dẫn tuyệt đối và khởi động lại. Tránh chạy thêm tiến trình trùng cổng 3100.
 
 ~~~bash
 # Chỉ chạy lần đầu. Không ghi đè catalog đã tạo.
@@ -35,10 +35,11 @@ Ghép điện thoại với kiosk, gửi từng tên từ Companion và kiểm t
 | Minh | M → I → N → H |
 | Quân | Q → U → Â → N |
 | Hà Nội | H → A → huyền, sau đó N → Ô → I → nặng |
+| Em uống sữa đậu. | Clip Em → Uống → Sữa, sau đó Đ → Â → U → nặng |
 
-Kiểm tra tin chỉ xuất hiện một lần và phát lại được. Các tên trên nằm trong danh sách thử tự động. Với từ lạ phù hợp, người gửi cần chọn **Xác nhận đánh vần**. Nếu thiếu clip, kiosk phải chặn chuỗi thiếu. Thử thêm “Em muốn uống sữa.” với VSL400 để kiểm tra luồng theo từ. Khi kết thúc, dừng bản thử và khôi phục hai biến về giá trị cũ trước khi chạy lại. Thư viện VSL400 được giữ nguyên. Trong phiên thử, danh mục mới thay thế danh mục bổ sung của tiến trình đó nên các clip câu hay quy tắc riêng trước đây sẽ không được nạp.
+Với câu trộn từ trong và ngoài bộ 400, người gửi chỉ bấm **Gửi tin nhắn**. Kiosk phát clip theo từ hoặc cụm có trong bộ 400 và tự đánh vần phần còn lại khi đủ clip chữ và dấu. Nếu thiếu clip, Companion cho sửa câu hoặc xác nhận gửi chỉ chữ. Bước chọn nghĩa từ mơ hồ và xác nhận chuỗi dài vẫn áp dụng. Kiểm tra tin chỉ xuất hiện một lần và phát lại được. Khi kết thúc, dừng bản thử và khôi phục hai biến về giá trị cũ trước khi chạy lại. Trong phiên thử, danh mục mới thay thế danh mục bổ sung của tiến trình đó nên các clip câu hay quy tắc riêng trước đây sẽ không được nạp.
 
-Để kiểm tra tự động trên máy phát triển có Chrome, sau khi tạo bộ thử và build, chạy riêng:
+Để kiểm tra tự động trên máy phát triển có Chrome, chuẩn bị bộ chữ thử và thư viện VSL400 có các clip 107, 348 và 285. Đặt `PBL6_VSL400_DIR` nếu thư viện nằm ngoài `.local/vsl400`. Sau khi build, chạy bài kiểm thử riêng.
 
 ~~~bash
 PBL6_TEXT_TO_SIGN=1 PBL6_TEXT_TO_SIGN_DIR="$PWD/.local/viesign-kiosk-test" npm run test:ui -- tests/ui/fingerspelling.spec.ts

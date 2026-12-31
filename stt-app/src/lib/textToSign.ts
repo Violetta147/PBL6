@@ -2,7 +2,7 @@ import lexicon from './glossLexicon07b.json';
 import { spellWord } from './fingerspell';
 
 export const PLAYLIST_LIMIT = 80;
-export const policyVersion = 1;
+export const policyVersion = 2;
 
 export type Mode = 'reviewed_sentence' | 'vocabulary' | 'fingerspelling';
 export type Segment = { start: number; end: number; keys: string[]; kind: 'sentence' | 'gloss' | 'spell'; label: string };
@@ -110,7 +110,7 @@ export function planTextToSign(text: string, policy: Policy = {}, decisions: Dec
   const issues: Issue[] = [];
   let blocked = false;
   for (let i = 0; i < words.length;) {
-    const { part, next, entries, knownName, protected: guarded } = best[i].match!;
+    const { part, next, entries } = best[i].match!;
     const issue = (reason: string, options?: Issue['options']) =>
       issues.push({ start: part.start, end: part.end, surface: part.surface, reason, options });
     if (best[i].ambiguous) return fail(whole, 'Có nhiều cách tách từ. Hãy diễn đạt rõ hơn.');
@@ -124,7 +124,7 @@ export function planTextToSign(text: string, policy: Policy = {}, decisions: Dec
       segments.push({ start: part.start, end: part.end, keys: [entry.key], kind: 'gloss', label: entry.label });
     } else if (entries?.length && entries.length > 1) {
       issue('Chọn nghĩa của từ trong câu.', entries.map(e => ({ value: e.key, label: e.label })));
-    } else if (knownName || (!entries && !guarded && value === 'spell')) {
+    } else if (!entries) {
       const units = words.slice(i, next);
       const keysByWord = units.map(word => policy.spelling ? spellWord(word.normalized) : null);
       if (keysByWord.some(keys => !keys)) {
@@ -135,9 +135,6 @@ export function planTextToSign(text: string, policy: Policy = {}, decisions: Dec
           start: unit.start, end: unit.end, keys: keysByWord[index]!, kind: 'spell', label: unit.surface,
         }));
       }
-    } else if (!entries && !guarded) {
-      issue('Chưa có ký hiệu phù hợp. Chỉ chọn đánh vần nếu đây là tên hoặc từ thích hợp để đánh vần.',
-        [{ value: 'spell', label: 'Xác nhận đánh vần' }]);
     } else {
       issue('Chưa có ký hiệu được duyệt đúng nghĩa cho từ hoặc cụm này.');
       blocked = true;

@@ -115,10 +115,10 @@
     },
     {
       "text": "Sữa chua",
-      "blockSequence": true,
-      "reason": "cụm đa tiếng chưa có ánh xạ",
-      "preflight": "unavailable",
-      "autoplay": false,
+      "reason": "đánh vần cả cụm chưa có ánh xạ",
+      "spell": [["S", "Ư", "A", "nga"], ["C", "H", "U", "A"]],
+      "preflight": "ready",
+      "autoplay": true,
       "recipientChoices": false
     },
     {
@@ -345,11 +345,10 @@
     {
       "text": "Bác sĩ Zola",
       "unknownName": true,
-      "preflight": "needs_resolution",
-      "choiceSurface": "companion",
+      "preflight": "unavailable",
       "autoplay": false,
       "recipientChoices": false,
-      "reason": "Không đoán tên hoặc thay Z bằng chữ khác; sau xác nhận vẫn thiếu chữ Z nếu kho chưa hỗ trợ."
+      "reason": "Kho đánh vần chưa hỗ trợ chữ Z."
     },
     {
       "text": "Em không muốn uống sữa.",
